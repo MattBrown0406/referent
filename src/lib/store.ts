@@ -84,6 +84,8 @@ export type FollowUp = {
   assignedTo?: string | null;
   completedBy?: string; // server-stamped; never written by the client
   checkInDays?: number; // 7 | 30 | 90 when kind='check_in'; server-written
+  /** A fictional sample record seeded for a new workspace (docs/SAMPLE_WORKSPACE.md). Set by the server only; never written by the app. */
+  isSample?: boolean;
 };
 
 /**
@@ -117,6 +119,9 @@ export type PartnerScorecard = {
   // is never rated). Counted from the loaded referrals; absent on cached cards
   // from older builds, where matching falls back to the decided cases.
   ratedCases?: number;
+  // A sample program's card (docs/SAMPLE_WORKSPACE.md): matching keeps it out
+  // of every real program's prior.
+  isSample?: boolean;
 };
 
 // Patch for the v2 outcome-enrichment columns on referrals (admitted,
@@ -1861,6 +1866,8 @@ type PartnerRow = {
   // part of any directory field list.
   financial_relationship?: string | null;
   financial_relationship_note?: string | null;
+  // Sample workspace (20261128140000). Read only: no ...ToRow function sends it.
+  is_sample?: boolean | null;
 };
 
 type ReferralRow = {
@@ -1883,6 +1890,7 @@ type ReferralRow = {
   completed_on?: string | null;
   still_enrolled?: boolean | null;
   last_check_in_at?: string | null;
+  is_sample?: boolean | null;
 };
 
 type MatchRow = {
@@ -1904,6 +1912,7 @@ type MatchRow = {
   must_have_therapies?: string[] | null;
   population?: string | null;
   location_preference?: string | null;
+  is_sample?: boolean | null;
 };
 
 type TouchRow = {
@@ -1937,6 +1946,7 @@ type FollowUpRow = {
   assigned_to?: string | null;
   completed_by?: string | null;
   check_in_days?: number | null;
+  is_sample?: boolean | null;
 };
 
 type ScorecardRow = {
@@ -2041,7 +2051,13 @@ function mapPartnerRow(row: PartnerRow, balance: BalanceRow | undefined): Partne
     directoryReviewNote: row.directory_review_note || undefined,
     financialRelationship: sanitizeFinancialRelationship(row.financial_relationship),
     financialRelationshipNote: row.financial_relationship_note || undefined,
+    ...sampleFlag(row),
   };
+}
+
+// Only a sample row carries the key, so real rows map exactly as before.
+function sampleFlag(row: { is_sample?: boolean | null }): { isSample?: true } {
+  return row.is_sample === true ? { isSample: true } : {};
 }
 
 const financialRelationships = new Set<FinancialRelationship>(['none', 'consulting_fee', 'marketing_agreement', 'speaking_fee', 'shared_ownership', 'other']);
@@ -2079,6 +2095,7 @@ function mapReferralRow(row: ReferralRow): Referral {
     completedOn: row.completed_on || undefined,
     stillEnrolled: row.still_enrolled ?? null,
     lastCheckInAt: row.last_check_in_at || undefined,
+    ...sampleFlag(row),
   };
 }
 
@@ -2103,6 +2120,7 @@ function mapMatchRow(row: MatchRow): ReferralMatch {
     assignedPartnerId: row.assigned_partner_id || undefined,
     referralId: row.referral_id || undefined,
     caseId: row.case_id || undefined,
+    ...sampleFlag(row),
   };
 }
 
@@ -2135,6 +2153,7 @@ function mapFollowUpRow(row: FollowUpRow): FollowUp {
     assignedTo: row.assigned_to ? String(row.assigned_to).toLowerCase() : undefined,
     completedBy: row.completed_by ? String(row.completed_by).toLowerCase() : undefined,
     checkInDays: row.check_in_days ?? undefined,
+    ...sampleFlag(row),
   };
 }
 
@@ -2910,9 +2929,10 @@ async function fetchSnapshot(windowStart = touchWindowStart()): Promise<Snapshot
     if (row.direction === 'outbound' && row.family_experience != null) ratedByPartner.set(row.partner_id, (ratedByPartner.get(row.partner_id) ?? 0) + 1);
   }
 
+  const samplePartners = new Set(partnerRows.filter((row) => row.is_sample === true).map((row) => row.id));
   const scorecards: Record<string, PartnerScorecard> = {};
   for (const row of scorecardRows) {
-    const card = { ...mapScorecardRow(row), ratedCases: ratedByPartner.get(row.partner_id) ?? 0 };
+    const card: PartnerScorecard = { ...mapScorecardRow(row), ratedCases: ratedByPartner.get(row.partner_id) ?? 0, ...(samplePartners.has(row.partner_id) ? { isSample: true } : {}) };
     const listingId = listingByPartner.get(row.partner_id);
     const network = listingId ? networkByListing.get(listingId) : undefined;
     scorecards[row.partner_id] = network ? { ...card, network } : card;

@@ -85,6 +85,8 @@ export type Partner = {
   /** Disclosed financial relationship with the practice. Never published to the directory; never affects ranking. */
   financialRelationship?: FinancialRelationship;
   financialRelationshipNote?: string;
+  /** A fictional sample record seeded for a new workspace (docs/SAMPLE_WORKSPACE.md). Set by the server only; never written by the app. */
+  isSample?: boolean;
 };
 
 export type Referral = {
@@ -108,6 +110,8 @@ export type Referral = {
   completedOn?: string; // YYYY-MM-DD
   stillEnrolled?: boolean | null;
   lastCheckInAt?: string; // ISO timestamptz, server-stamped by record_placement_outcome
+  /** A fictional sample record seeded for a new workspace (docs/SAMPLE_WORKSPACE.md). Set by the server only; never written by the app. */
+  isSample?: boolean;
 };
 
 export type ReferralMatch = {
@@ -130,6 +134,8 @@ export type ReferralMatch = {
   assignedPartnerId?: string;
   referralId?: string;
   caseId?: string; // v3 case-files linkage
+  /** A fictional sample record seeded for a new workspace (docs/SAMPLE_WORKSPACE.md). Set by the server only; never written by the app. */
+  isSample?: boolean;
 };
 
 export const partnerTypes: PartnerType[] = [

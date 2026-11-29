@@ -269,6 +269,25 @@ export function isRecoveryRedirect(redirect: AuthRedirect | null): boolean {
   return !!redirect && redirect.kind !== 'error' && redirect.type === 'recovery';
 }
 
+/**
+ * What Create account sends with a sign-up (Supabase user metadata).
+ * handle_new_user() makes the workspace from the two names.
+ *
+ * sample_workspace: 1 asks for the sample workspace (docs/SAMPLE_WORKSPACE.md).
+ * The server seeds only a sign-up that carries it, so a build from before
+ * the sample workspace (which sends the two names alone) opens to an empty
+ * workspace as it always did: it has no "Sample" badge and no "Remove sample
+ * data" to show. The marker lives here, in the same bundle as that UI, on
+ * the phone and on the web. Do not send it from a build that lacks the UI.
+ */
+export const SAMPLE_WORKSPACE_MARKER = 1;
+
+export type SignUpMetadata = { practice_name: string; display_name: string; sample_workspace: typeof SAMPLE_WORKSPACE_MARKER };
+
+export function signUpMetadata(practiceName: string, displayName: string): SignUpMetadata {
+  return { practice_name: practiceName, display_name: displayName, sample_workspace: SAMPLE_WORKSPACE_MARKER };
+}
+
 export function normalizeEmail(value: string): string {
   return value.trim().toLowerCase();
 }

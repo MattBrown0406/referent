@@ -139,7 +139,7 @@ const loginSource = readFileSync(path.join(repoRoot, 'src/lib/LoginScreen.tsx'),
 for (const text of [
   'supabase.auth.signInWithPassword(',
   'supabase.auth.signUp(',
-  'data: { practice_name: practice, display_name: name }',
+  'data: signUpMetadata(practice, name),',
   "emailRedirectTo: authRedirectUrl('confirmed', currentWebOrigin())",
   'supabase.auth.resend(',
   'supabase.auth.resetPasswordForEmail(',

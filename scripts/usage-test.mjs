@@ -599,7 +599,7 @@ assert.match(panelSource, /export async function usageAvailable\(\): Promise<boo
 
 // ─── 6. In the test chain ───────────────────────────────────────────────────
 const pkg = JSON.parse(read('package.json'));
-assert.match(pkg.scripts.test, /node scripts\/usage-test\.mjs && node scripts\/offline-sync-test\.mjs$/, 'npm test runs this, just before the offline sync test');
+assert.ok(pkg.scripts.test.indexOf('node scripts/usage-test.mjs') > 0 && pkg.scripts.test.indexOf('node scripts/usage-test.mjs') < pkg.scripts.test.indexOf('node scripts/offline-sync-test.mjs') && pkg.scripts.test.endsWith('node scripts/offline-sync-test.mjs'), 'npm test runs this, before the offline sync test (which stays last)');
 
 console.log('Usage count tests passed.');
 // The module under test holds a 30-second send timer: do not wait for it.

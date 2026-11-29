@@ -126,6 +126,13 @@ your name, email, password (8+ characters), confirm password →
 metadata. `handle_new_user()` turns that into the workspace name and the
 owner's display name. Password is never logged or echoed.
 
+Since 20261128140000 the form also sends `sample_workspace: 1`
+(`signUpMetadata` in `src/lib/auth-flows.ts`). A sign-up that carries that
+marker and a practice name is given the sample workspace: a few fictional
+cases and programs, each marked Sample, removed with one tap. A build from
+before that sends no marker and opens to an empty workspace, as it always
+did. See [SAMPLE_WORKSPACE.md](SAMPLE_WORKSPACE.md).
+
 **Forgot password**: `supabase.auth.resetPasswordForEmail(email, { redirectTo:
 authRedirectUrl('recovery', currentWebOrigin()) })` — `referralfit://auth/recovery`
 on a phone, `https://app.referralfit.com/auth/recovery` in a browser. Opening

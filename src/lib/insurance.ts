@@ -341,7 +341,8 @@ export function vobChaseTitle(programName: string): string {
 // requested to answered over answered requests, by the date requested, in
 // the period. Workspace totals only; never per person.
 
-export type VobTiming = Pick<VobRequest, 'requestedAt' | 'answeredAt'>;
+// caseId lets the Business dashboard leave a sample case's checks out (docs/SAMPLE_WORKSPACE.md).
+export type VobTiming = Pick<VobRequest, 'requestedAt' | 'answeredAt'> & { caseId?: string };
 
 export type VobTurnaroundMetric = {
   requested: number;
