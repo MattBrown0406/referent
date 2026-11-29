@@ -8,7 +8,12 @@
 //   * ReferralFit emails the program, after a confirmation that shows
 //     exactly what is sent and to which address;
 //   * a link the practice sends itself (a text, its own email), shown with
-//     Copy and Share, for a partner with no usable address.
+//     Copy and Share. It is always offered. It is the only way when
+//     ReferralFit does not email for this practice yet (a practice under a
+//     week old, or with no case and fewer than three partners of its own),
+//     when the address is not one ReferralFit emails, or when ReferralFit
+//     cannot email the address (the card never says why: that would tell a
+//     practice what the program or another practice did).
 //
 // An invitation names the practice and the program's own listing and says
 // nothing about a client. It never affects matching or ranking. Renders

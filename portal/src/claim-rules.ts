@@ -107,7 +107,7 @@ export function toProgramInvite(row: Record<string, unknown> | null | undefined)
     listingName: row.listing_name,
     place: [row.city, row.state].filter((part) => typeof part === 'string' && part).join(', '),
     website: typeof row.website === 'string' ? row.website : '',
-    practiceName: typeof row.practice_name === 'string' && row.practice_name ? row.practice_name : 'A practice on ReferralFit',
+    practiceName: typeof row.practice_name === 'string' && row.practice_name ? row.practice_name : 'A practice that uses ReferralFit',
     status: INVITE_STATUSES.includes(row.status as InviteStatus) ? row.status as InviteStatus : 'unavailable',
     expiresAt: typeof row.expires_at === 'string' ? row.expires_at : '',
   };
@@ -169,12 +169,27 @@ export function registrableDomain(host: string): string {
   return parts.slice(n - 2).join('.');
 }
 
-/** Mirrors public.program_domain_denied. */
+/**
+ * Mirrors public.program_domain_denied: not a plain host name, on the list,
+ * a government, school or military site, or a United States state or
+ * locality name (anything at or under a two-letter state label, such as
+ * state.mn.us, k12.or.us and portland.or.us, and the reserved fed, nsn, dni,
+ * isa and kids).
+ */
 export function domainDenied(host: string): boolean {
   const value = host.trim().toLowerCase();
   const registrable = registrableDomain(value);
   return registrable === '' || CLAIM_DENIED_DOMAINS.includes(registrable) || CLAIM_DENIED_DOMAINS.includes(value)
-    || /\.(gov|edu|mil)(\.[a-z]{2})?$/.test(value) || /^([^.]+\.){2,}[a-z]{2}\.us$/.test(value);
+    || /\.(gov|edu|mil)(\.[a-z]{2})?$/.test(value) || /^([^.]+\.)*([a-z]{2}|fed|nsn|dni|isa|kids)\.us$/.test(value);
+}
+
+/**
+ * A website that is a page on a larger site: a path or a query follows the
+ * host. Mirrors public.program_website_is_page.
+ */
+export function websiteIsPage(website: string): boolean {
+  const rest = website.trim().toLowerCase().replace(/^[a-z][a-z0-9+.-]*:\/\//, '').replace(/^[^/?#]*/, '').split('#')[0].replace(/^\/+/, '');
+  return rest !== '' && rest !== '?';
 }
 
 /** The address's domain is the website's own host or under it. Mirrors public.program_email_at_website. */
@@ -195,6 +210,7 @@ export function workEmailHint(email: string, website: string): string {
   if (!domain) return 'Check the email address.';
   if (domainDenied(domain)) return 'That is a personal or shared email address, so ReferralFit will review your request by hand. To be approved right away, use your address at your program.';
   const host = websiteHost(website);
+  if (host && websiteIsPage(website)) return 'The website on the listing is a page on a larger site, so ReferralFit will review your request by hand.';
   if (host && !domainDenied(host) && !emailAtWebsite(domain, host)) {
     return `That address is not at ${host}, the website on the listing, so ReferralFit will review your request by hand.`;
   }
@@ -210,11 +226,15 @@ export function reviewMessage(reason: string): string {
     domain_mismatch: 'That address is not at the website on your program\'s listing. If you have one that is, enter it below.',
     no_website: 'The listing has no website to check your email against.',
     shared_website: 'The listing\'s website is on a shared site, so an email address cannot show that you work at the program.',
-    website_changed_recently: 'The website on the listing changed not long ago, so ReferralFit checks it first.',
+    website_page: 'The listing\'s website is a page on a larger site, so an email address cannot show that you work at the program.',
+    website_unconfirmed: 'ReferralFit has not yet checked the website on the listing, so it checks it first.',
+    website_confirmed: 'ReferralFit has checked the website on the listing and is looking at your request.',
+    auto_claims_off: 'ReferralFit approves every request for this listing by hand.',
     workspace_claim_waiting: 'Someone else also asked to manage this listing, so ReferralFit decides.',
+    other_request_waiting: 'Someone else also asked to manage this listing, so ReferralFit decides.',
     already_claimed: 'Another account manages this listing now.',
     already_manages: 'This account already manages another listing.',
-    address_opted_out: 'That address asked not to get email from ReferralFit, so no code was sent. Use another address at your program.',
+    address_opted_out: 'We could not send a code to that address. Use another address at your program.',
     too_many_codes: 'Too many codes were sent today, so no code was sent.',
     listing_unavailable: 'The listing is not live right now.',
   };

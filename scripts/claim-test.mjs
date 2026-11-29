@@ -51,9 +51,15 @@ check(() => {
     contact_phone: '', note: '', created_at: '2026-11-08T10:00:00Z',
   });
   assert.equal(row.place, 'Bend, OR');
-  assert.equal(row.emailMatchesWebsite, true);
+  assert.equal(row.requesterEmail, 'a@juniperridge.example');
+  // 20261128130000: the sign-in email is not confirmed, so an older server's
+  // comparison of it with the website is not read, and proves nothing.
+  assert.equal('emailMatchesWebsite' in row, false);
+  assert.equal(row.verifiedBy, '');
+  assert.equal(app.proofLine(row), '', 'a sign-in email at the program\'s domain is not proof');
+  assert.match(app.approveDialog(row).body, /^Nothing was proved\. The sign-in email \(a@juniperridge\.example\) is not confirmed and proves nothing\./);
   assert.equal(app.mapClaimRequest({}).listingName, 'A program');
-  assert.equal(app.mapClaimRequest({ email_matches_website: 'yes' }).emailMatchesWebsite, false);
+  assert.equal(app.mapClaimRequest({ verified_by: 'code', verified_email: 'ana@juniperridge.example' }).verifiedBy, 'code');
 });
 check(() => {
   const now = new Date('2026-11-08T12:00:00Z');
@@ -96,8 +102,10 @@ check(() => assert.match(workspace, /const claims = admin \? await fetchProgramC
 check(() => assert.match(directory, /isPlatformAdmin && !listing\.claimed && !isIndividualProfessional\(listing\.types\)/),
   'the button shows only to admins, on unclaimed program listings');
 check(() => assert.match(directory, /Issue claim code \(ReferralFit admin\)/));
-check(() => assert.match(queue, /Alert\.alert\(\s*`Let this account manage \$\{item\.listingName\}\?`/), 'approving asks first');
-check(() => assert.match(queue, /does not match the program's website\. Approve only if you confirmed it/), 'a mismatch is called out');
+check(() => assert.match(queue, /const dialog = approveDialog\(item\);\s*Alert\.alert\(dialog\.title, dialog\.body, \[/), 'approving asks first');
+check(() => assert.match(read('src/lib/claim-requests.ts'), /const title = `Let this account manage \$\{item\.listingName\}\?`;/));
+check(() => assert.match(read('src/lib/claim-requests.ts'), /Approve only if you called the main number on the program's website\./), 'a request with nothing proved is called out');
+check(() => assert.doesNotMatch(queue, /matches the program|does not match/), 'the unconfirmed sign-in email is never called a match');
 
 // ─── Portal ─────────────────────────────────────────────────────────────────
 const rules = require(transpileTo('portal/src/claim-rules.ts', 'portal/claim-rules.js'));
