@@ -18,6 +18,8 @@ import {
   updateFollowUp,
   updatePartner,
 } from '../../lib/store';
+import { countUse } from '../../lib/usage';
+import { blockedForSample } from '../../lib/SampleGuardNotice';
 import { CaseEvent } from '../../lib/cases';
 import { LIST_ROWS_SHOWN, emptyReferral } from '../constants';
 import { localDateStamp, addDaysStamp } from '../helpers/dates';
@@ -29,6 +31,7 @@ import type { TodayActionsModel } from './today';
 import type { ShellStateModel } from './shell';
 import type { PacketStateModel, PacketActionsModel } from './packets';
 import type { MatchFormStateModel, MatchActionsModel } from './match';
+import type { SampleStateModel } from './samples';
 
 // The referral ledger's form, search and filters, and the outcome sheet.
 export function useReferralState() {
@@ -155,6 +158,7 @@ export function useOutcomeActions(
       },
       'The outcome',
     ).then((saved) => {
+      if (saved) countUse('outcome_logged');
       // Pull the server-created check-ins onto Today (no-op when offline:
       // they arrive with the next successful refresh after the queue flushes).
       if (saved && admission) void refreshFromServer('pull');
@@ -188,12 +192,14 @@ export function useReferralActions(
   packetState: PacketStateModel,
   referralState: ReferralStateModel,
   matchFormState: MatchFormStateModel,
+  sampleState: SampleStateModel,
   snapshotSync: SnapshotSyncModel,
   caseFile: CaseFileModel,
   matchActions: MatchActionsModel,
   packetActions: PacketActionsModel,
 ) {
   const { tab, setTab } = shellState;
+  const { sampleIdx } = sampleState;
   const { activeUserId, afterSheetCloses } = sessionState;
   const {
     partners, setPartners, referrals, setReferrals, referralMatches, setReferralMatches, touches, setTouches, setSelectedPartner, showAddReferral,
@@ -219,6 +225,11 @@ export function useReferralActions(
       return;
     }
     const chosenPartner = partners.find((item) => item.id === referralForm.partnerId);
+    // Assign & refer to or from a sample row: nothing is assigned.
+    if (activeReferralMatchId && chosenPartner && blockedForSample('send_packet', {
+      partner: chosenPartner,
+      match: referralMatches.find((item) => item.id === activeReferralMatchId) ?? null,
+    }, sampleIdx)) return;
     if (activeReferralMatchId && chosenPartner) {
       // Assigning from a match: a pick below the top needs a reason, and a
       // program with a disclosed relationship needs one more tap.
@@ -371,7 +382,9 @@ export function useReferralActions(
         setMatchLocationPreference(previousReferralUi.matchLocationPreference);
       },
       'The referral',
-    );
+    ).then((saved) => {
+      if (saved) countUse('referral_logged');
+    });
   }
 
   function saveTouch() {

@@ -44,6 +44,7 @@ import {
   type SafetyFlag,
 } from './level-of-care';
 import { newAssessmentId, saveCaseAssessment, type SavedAssessment } from './level-of-care-api';
+import { countUse } from './usage';
 import { WEB_PAGE } from './web-layout';
 
 // The level-of-care assessment, opened from the case file. CONTENT ONLY: the
@@ -217,6 +218,7 @@ export default function LevelOfCareSheet({ caseId, seed = null, names, previous,
     setSaveNotice('');
     try {
       const result = await saveCaseAssessment(id, caseId, prepared.input);
+      countUse('level_of_care_rated');
       if (!mountedRef.current) return;
       setSavedResult(result);
       setStep(SAVED);

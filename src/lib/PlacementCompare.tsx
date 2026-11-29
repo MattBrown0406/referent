@@ -59,6 +59,7 @@ import {
   type PlacementRequest,
   type PlacementRequestView,
 } from './placement-requests';
+import { countUse } from './usage';
 import { useWideWeb, WEB_PAGE } from './web-layout';
 
 // The answers, side by side in a wide browser: one card per program in the practice's own
@@ -236,6 +237,7 @@ export default function PlacementCompare({
     setLog({ ...log, problem: '', saving: true });
     try {
       const saved = await logManualAnswer(log.recipient.id, checked.fields);
+      countUse('placement_answer_logged');
       if (generationRef.current !== generation) return;
       placement.replace(withRecipient(view, saved));
       setLog(null);

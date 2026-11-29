@@ -5,6 +5,7 @@ import { describeError } from '../../lib/errors';
 import { type NewLeadDraft } from '../../lib/NewLeadSheet';
 import { DEFAULT_LEAD_SETTINGS, fetchLeadSettings, type LeadSettings } from '../../lib/org';
 import { FollowUp } from '../../lib/store';
+import { countUse } from '../../lib/usage';
 import { leadsToRetryQuietly, mergePendingLeads, parsePendingLeads, pendingLeadInput, pendingLeadsKey, serializePendingLeads } from '../../lib/pending-leads';
 import { CaseContact, CaseRecord, createLead, leadCallerRelationship, leadCaseTitle, leadFollowUpTitle } from '../../lib/cases';
 import type { LeadRetry, CaseRetry } from '../types';
@@ -268,6 +269,7 @@ export function useLeadActions(
       // reached: it is in leadRetries now, and is written from there.
       if (activeUserIdRef.current === leadUserId) void persistPendingLeads(leadUserId);
       if (saved) setLeadRetries((current) => current.filter((item) => item.ids.caseId !== ids.caseId));
+      if (saved) countUse('lead_created');
     });
   }
 
@@ -309,6 +311,7 @@ export function useLeadActions(
           await createLead(pendingLeadInput(lead, localDateStamp()), userId);
           if (!stillCurrent()) break;
           savedAny = true;
+          countUse('lead_created');
           leadRetriesRef.current = leadRetriesRef.current.filter((item) => item.ids.caseId !== lead.ids.caseId);
           setLeadRetries((current) => current.filter((item) => item.ids.caseId !== lead.ids.caseId));
         } catch (error) {

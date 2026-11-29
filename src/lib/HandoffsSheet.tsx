@@ -33,6 +33,7 @@ import {
   revokeHandoff,
   type ReferralHandoff,
 } from './handoffs';
+import { countUse } from './usage';
 import { WEB_PAGE } from './web-layout';
 
 // Referrals > Handoffs: send a program a private link after referring a
@@ -151,6 +152,7 @@ export default function HandoffsSheet({ visible, referrals, partnersById, caseNa
         recipientDisplay: recipient,
         recipientEmail: email,
       });
+      countUse('handoff_sent');
       setLink({ url: created.link, alias: alias.trim(), handoffId: created.handoffId });
       setComposing(false);
       onChanged();

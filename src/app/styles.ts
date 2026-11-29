@@ -496,4 +496,12 @@ export const styles = StyleSheet.create({
   orphanMatchActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8 },
   quickMatchBanner: { backgroundColor: COLORS.white, borderWidth: 1, borderColor: COLORS.line },
   quickMatchTitle: { color: COLORS.forest },
+  // Sample workspace: the "Sample" badge under a row's title, under a
+  // centered header, the Home banner, and the notice shown in place of an
+  // action that is never taken for a sample row.
+  sampleBadgeBelow: { marginTop: 4 },
+  sampleBadgeInRow: { alignSelf: 'center' },
+  sampleBadgeCentered: { alignSelf: 'center', marginTop: 8 },
+  sampleBanner: { marginBottom: 16 },
+  sampleNotice: { marginTop: 12 },
 });

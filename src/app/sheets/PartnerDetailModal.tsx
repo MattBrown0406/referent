@@ -13,6 +13,11 @@ import { memberDisplayName } from '../../lib/org';
 import { directoryCostLabel, directoryMissingFields, directoryMissingFieldsMessage, PRIVATE_PAY_ONLY } from '../../lib/directory-submission';
 import { billsOutOfNetwork, formatDays, formatRate } from '../../lib/outcomes';
 import CredentialsCard, { credentialProgramForPartner } from '../../lib/CredentialsCard';
+import ProgramInviteCard from '../../lib/ProgramInviteCard';
+import SampleBadge from '../../lib/SampleBadge';
+import SampleGuardNotice from '../../lib/SampleGuardNotice';
+import { partnerIsSample, sampleSendBlock } from '../../lib/sample-data';
+import { countUse } from '../../lib/usage';
 import { IS_WEB } from '../../lib/web-layout';
 import { localDayOf } from '../helpers/dates';
 import { partnerTypeLabel } from '../helpers/partners';
@@ -28,9 +33,12 @@ export function PartnerDetailModal({ app }: { app: AppModel }) {
   const {
     touches, selectedPartner, setSelectedPartner, followUps, scorecards, activeCaseId, outreach, members, todayStamp, directorySubmitBusy,
     listingBeds, activeUserId, lastReferralByPartner, credentialIndex, openReferral, quickRequestVob, openOutreachForPartner, openEditPartner,
-    sharePartner, submitPartnerForDirectory, openTouchLogger, toggleFavorite,
+    sharePartner, submitPartnerForDirectory, openTouchLogger, toggleFavorite, sampleIdx,
   } = app;
   if (!selectedPartner) return null;
+  // Sample workspace: a fictional program. It is marked, is never invited to
+  // claim a listing, and never goes to the shared Directory.
+  const samplePartner = partnerIsSample(selectedPartner, sampleIdx);
   return (
     <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setSelectedPartner(null)}>
       <SafeAreaView style={styles.modalPage}>
@@ -45,6 +53,7 @@ export function PartnerDetailModal({ app }: { app: AppModel }) {
             <Initials name={selectedPartner.organization} size={68} />
             <Text style={styles.profileOrg}>{selectedPartner.organization}</Text>
             <Text style={styles.profileName}>{selectedPartner.name}</Text>
+            <SampleBadge sample={samplePartner} style={styles.sampleBadgeCentered} />
             <View style={styles.profileMeta}><View style={[styles.typeBadge, styles.partnerTypeBadge]}><Text numberOfLines={2} style={styles.typeBadgeText}>{partnerTypeLabel(selectedPartner)}</Text></View><Text style={styles.metaText}>{selectedPartner.city}, {selectedPartner.state}</Text></View>
           </View>
 
@@ -97,6 +106,16 @@ export function PartnerDetailModal({ app }: { app: AppModel }) {
               </View>
             );
           })()}
+          {/* Their directory listing: invite the program to claim it and keep it current
+              (docs/PROGRAM_INVITES.md). After "Beds today", above "Shared directory" (the
+              card points there for a partner not listed yet). Never for a sample program. */}
+          {samplePartner ? null : (
+            <ProgramInviteCard
+              key={`invite-${selectedPartner.id}`}
+              partner={selectedPartner}
+              onInvited={() => countUse('program_invited')}
+            />
+          )}
           <CredentialsCard
             key={selectedPartner.id}
             program={credentialProgramForPartner(selectedPartner)}
@@ -193,6 +212,8 @@ export function PartnerDetailModal({ app }: { app: AppModel }) {
 
           <Text style={styles.infoTitleStandalone}>Shared directory</Text>
           {(() => {
+            // A sample program is never submitted: the reason, in place of the button.
+            if (samplePartner) return <SampleGuardNotice message={sampleSendBlock('directory', { partner: selectedPartner }, sampleIdx)} style={styles.sampleNotice} />;
             // Linked to a listing: imported, already approved, or waiting for review.
             if (selectedPartner.globalPartnerId) {
               const status = selectedPartner.globalListingStatus;

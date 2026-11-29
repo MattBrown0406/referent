@@ -2,6 +2,8 @@ import React from 'react';
 import { Alert, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { formatMoney } from '../../data';
 import { CaseRecord, isOpenCase } from '../../lib/cases';
+import SampleBadge from '../../lib/SampleBadge';
+import { caseIsSample } from '../../lib/sample-data';
 import { LIST_ROWS_SHOWN, CASE_STATUS_COLORS } from '../constants';
 import { relativeActivity } from '../helpers/dates';
 import { styles } from '../styles';
@@ -17,7 +19,7 @@ import { renderRefreshControl, renderHeader, renderRefreshNotice, renderSavedCop
 // placement work shows it on one line: "Matching" or "Referred to <program>"
 // (src/lib/case-hub.ts).
 export function CaseRow(app: AppModel, { record, lastInGroup }: { record: CaseRecord; lastInGroup?: boolean }) {
-  const { primaryContactByCase, casePlacements, openCase } = app;
+  const { primaryContactByCase, casePlacements, openCase, sampleIdx } = app;
   const placement = casePlacements.get(record.id);
   const colors = CASE_STATUS_COLORS[record.status];
   const primary = primaryContactByCase.get(record.id);
@@ -26,6 +28,7 @@ export function CaseRow(app: AppModel, { record, lastInGroup }: { record: CaseRe
       <View style={[styles.caseRowIcon, { backgroundColor: colors.bg }]}><AppIcon name="folder" size={17} color={colors.fg} /></View>
       <View style={{ flex: 1 }}>
         <Text numberOfLines={1} style={styles.caseRowTitle}>{record.title}</Text>
+        <SampleBadge sample={caseIsSample(record, sampleIdx)} style={styles.sampleBadgeBelow} />
         <View style={styles.caseRowMetaLine}>
           <View style={[styles.caseChip, { backgroundColor: colors.bg }]}><Text style={[styles.caseChipText, { color: colors.fg }]}>{record.status}</Text></View>
           <View style={[styles.caseChip, { backgroundColor: COLORS.mintPale }]}><Text style={[styles.caseChipText, { color: COLORS.forest }]}>{record.paidAmount > 0 ? `${formatMoney(record.paidAmount)} paid` : record.paymentStatus === 'none' ? 'no payment' : record.paymentStatus}</Text></View>
@@ -43,7 +46,7 @@ export function CaseRow(app: AppModel, { record, lastInGroup }: { record: CaseRe
 export function CasesScreen({ app }: { app: AppModel }) {
   const {
     cases, caseListSource, showClosedCases, setShowClosedCases, closedCaseLimit, setClosedCaseLimit, caseSearch, setCaseSearch, caseSearchResults,
-    caseSearching, setShowBusinessDashboard, entitlements, refreshBusiness, openCase, openNewCaseForm,
+    caseSearching, setShowBusinessDashboard, entitlements, refreshBusiness, openCase, openNewCaseForm, sampleIdx,
   } = app;
   const openCases = cases.filter(isOpenCase).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const closedCases = cases.filter((item) => !isOpenCase(item)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -119,6 +122,7 @@ export function CasesScreen({ app }: { app: AppModel }) {
               <View style={[styles.caseRowIcon, { backgroundColor: CASE_STATUS_COLORS[record.status].bg }]}><AppIcon name="folder" size={17} color={CASE_STATUS_COLORS[record.status].fg} /></View>
               <View style={{ flex: 1 }}>
                 <Text numberOfLines={1} style={styles.caseRowTitle}>{record.title}</Text>
+                <SampleBadge sample={caseIsSample(record, sampleIdx)} style={styles.sampleBadgeBelow} />
                 <Text numberOfLines={1} style={styles.caseRowMeta}>{record.status} · last activity {relativeActivity(record.updatedAt)}</Text>
               </View>
               <AppIcon name="chevron-forward" size={16} color={COLORS.gray} />

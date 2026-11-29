@@ -3,6 +3,7 @@ import { financialRelationshipLabel, Partner } from '../../data';
 import { hasFinancialRelationship } from '../../lib/matching';
 import { ShieldChip } from '../../lib/CredentialsCard';
 import { type ProgramIntegrity } from '../../lib/integrity';
+import SampleBadge from '../../lib/SampleBadge';
 import { styles } from '../styles';
 import { Initials } from './Initials';
 import { AppIcon } from './AppIcon';
@@ -16,6 +17,7 @@ export function PartnerCard({
   compact = false,
   lastReferralOn,
   integrity,
+  sample,
 }: {
   partner: Partner;
   onPress: () => void;
@@ -24,6 +26,8 @@ export function PartnerCard({
   lastReferralOn?: string;
   // Credentials on file (Program Integrity Watch); undefined hides the chip.
   integrity?: ProgramIntegrity;
+  // A fictional sample program (docs/SAMPLE_WORKSPACE.md): shown with the "Sample" badge.
+  sample?: boolean;
 }) {
   const insurancePlanCount = partner.insurance.filter((plan) => plan !== 'Cash pay').length;
   return (
@@ -34,6 +38,7 @@ export function PartnerCard({
           <View style={styles.partnerCardIdentity}>
             <Text style={styles.partnerOrg} numberOfLines={1}>{partner.organization}</Text>
             <Text style={styles.partnerName} numberOfLines={1}>{partner.name}</Text>
+            <SampleBadge sample={sample} style={styles.sampleBadgeBelow} />
           </View>
           {partner.favorite ? <AppIcon name="heart" size={18} color={COLORS.coral} /> : <AppIcon name="chevron-forward" size={18} color={COLORS.gray} />}
         </View>

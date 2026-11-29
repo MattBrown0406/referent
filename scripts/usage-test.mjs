@@ -5,7 +5,7 @@
 // be sent), the app-facing src/lib/usage.ts over a fake Supabase, the staff
 // report mapping, and the shape of the migration.
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -597,7 +597,152 @@ for (const expected of [
 assert.match(panelSource, /export default function UsagePanel\(\{ onBack \}: Props\)/);
 assert.match(panelSource, /export async function usageAvailable\(\): Promise<boolean>/);
 
-// ─── 6. In the test chain ───────────────────────────────────────────────────
+// ─── 6. Wired into the app ──────────────────────────────────────────────────
+// Every count is one call in a handler, taken when the thing has happened
+// (docs/USAGE_COUNTS.md, "Wiring"). The table below is the whole list: a call
+// added anywhere else, a second call for the same action, or a call moved out
+// of its success path fails here.
+
+// Code only: comments may name a key without counting it.
+const codeOf = (source) => source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/[^\n]*/g, '$1');
+// A function's text, from `function name(` to the closing brace at its own indentation.
+function fn(source, name) {
+  const at = source.search(new RegExp(`(?:^|\\n)[ \\t]*(?:export )?(?:async )?function ${name}\\(`));
+  assert.ok(at >= 0, `function ${name} is there`);
+  const start = source.indexOf(`function ${name}(`, at);
+  const lineStart = source.lastIndexOf('\n', start) + 1;
+  const indent = source.slice(lineStart, start).match(/^[ \t]*/)[0];
+  const end = source.indexOf(`\n${indent}}\n`, start);
+  assert.ok(end > start, `function ${name} ends`);
+  return source.slice(start, end + indent.length + 2);
+}
+function walk(dir) {
+  const out = [];
+  for (const name of readdirSync(path.join(repoRoot, dir)).sort()) {
+    const rel = `${dir}/${name}`;
+    if (statSync(path.join(repoRoot, rel)).isDirectory()) out.push(...walk(rel));
+    else if (/\.tsx?$/.test(name)) out.push(rel);
+  }
+  return out;
+}
+
+const MODEL = 'src/app/model';
+// [key, file, function (null: anywhere in the file), what the call must look like there]
+const WIRING = [
+  ['lead_created', `${MODEL}/leads.ts`, 'saveNewLead', /\.then\(\(saved\) => \{[\s\S]{0,700}if \(saved\) countUse\('lead_created'\);\s*\}\);/],
+  ['lead_created', `${MODEL}/leads.ts`, 'retryPendingLeadsQuietly', /await createLead\(pendingLeadInput\(lead, localDateStamp\(\)\), userId\);\s*if \(!stillCurrent\(\)\) break;\s*savedAny = true;\s*countUse\('lead_created'\);/],
+  ['case_created', `${MODEL}/cases.ts`, 'saveNewCase', /\)\.then\(\(saved\) => \{\s*if \(!saved\) return;\s*countUse\('case_created'\);/],
+  ['case_closed', `${MODEL}/cases.ts`, 'changeCaseStatus', /\)\.then\(\(saved\) => \{\s*if \(saved && inactive\(status\) && !inactive\(record\.status\)\) countUse\('case_closed'\);/],
+  ['case_closed', `${MODEL}/today.ts`, 'closeLoopWithStatus', /\)\.then\(\(saved\) => \{\s*if \(!saved\) return;\s*if \(reopening\) readBackReopenedCase\(\);\s*if \(status !== 'keep' && inactive\(updatedCase\.status\) && !inactive\(record\.status\)\) countUse\('case_closed'\);/],
+  ['partner_added', `${MODEL}/directory.ts`, 'savePartner', /\)\.then\(\(saved\) => \{\s*(\/\/[^\n]*\n\s*)*if \(saved && !existing\) \{\s*countUse\('partner_added'\);/],
+  ['partner_added', 'App.tsx', null, /onImported=\{\(importedPartner, _globalId, initiatingUserId\) => \{\s*if \(activeUserIdRef\.current !== initiatingUserId\) return;\s*(\/\/[^\n]*\n\s*)*countUse\('partner_added'\);/],
+  ['partners_imported', 'App.tsx', null, /onImported=\{\(result\) => \{\s*(\/\/[^\n]*\n\s*)*if \(result\.added \|\| result\.linked\) countUse\('partners_imported'\);/],
+  ['match_started', `${MODEL}/match.ts`, 'startMatchForCase', /^function startMatchForCase\([^)]*\) \{\s*countUse\('match_started'\);/],
+  ['match_started', `${MODEL}/match.ts`, 'openQuickMatch', /^function openQuickMatch\(\) \{\s*countUse\('match_started'\);/],
+  ['match_started', `${MODEL}/match.ts`, 'startNewReferralMatch', /^function startNewReferralMatch\(\) \{\s*countUse\('match_started'\);/],
+  ['match_saved', `${MODEL}/match.ts`, 'saveCurrentReferralMatch', /const saved = await settleOptimisticWrite\([\s\S]*?'The match',\s*\);\s*if \(saved\) countUse\('match_saved'\);\s*return saved \? referralMatch : null;/],
+  ['match_from_assessment', `${MODEL}/match.ts`, 'startMatchFromAssessment', /const fill = \(\) => \{\s*countUse\('match_from_assessment'\);/],
+  ['explain_opened', 'src/lib/MatchExplanationSheet.tsx', null, /if \(!visible\) \{ countedOpenRef\.current = false; return; \}\s*(\/\/[^\n]*\n\s*)*if \(!countedOpenRef\.current\) \{ countedOpenRef\.current = true; countUse\('explain_opened'\); \}/],
+  ['explain_shared', 'src/lib/MatchExplanationSheet.tsx', 'share', /await Share\.share\(\{ message: body \}\);\s*countUse\('explain_shared'\);/],
+  ['explain_shared', 'src/lib/MatchExplanationSheet.tsx', 'copy', /await Clipboard\.setStringAsync\(body\);\s*countUse\('explain_shared'\);/],
+  ['placement_request_sent', 'src/lib/PlacementRequestSheet.tsx', 'send', /keepSendKey\(match\.id, NEW_SEND_KEY\);\s*setSent\(view\);\s*setStage\('sent'\);\s*(\/\/[^\n]*\n\s*)*countUse\('placement_request_sent'\);\s*\} catch/],
+  ['placement_answer_logged', 'src/lib/PlacementCompare.tsx', 'saveLog', /const saved = await logManualAnswer\(log\.recipient\.id, checked\.fields\);\s*countUse\('placement_answer_logged'\);/],
+  ['packet_shared', `${MODEL}/packets.ts`, 'finalizePacketSend', /'The packet log',\s*\)\.then\(\(saved\) => \{\s*if \(!saved\) return;\s*countUse\('packet_shared'\);/],
+  ['referral_logged', `${MODEL}/packets.ts`, 'finalizePacketSend', /countUse\('packet_shared'\);\s*(\/\/[^\n]*\n\s*)*if \(assignOnSend\) countUse\('referral_logged'\);/],
+  ['referral_logged', `${MODEL}/referrals.ts`, 'addReferral', /'The referral',\s*\)\.then\(\(saved\) => \{\s*if \(saved\) countUse\('referral_logged'\);\s*\}\);/],
+  ['outcome_logged', `${MODEL}/referrals.ts`, 'saveOutcome', /'The outcome',\s*\)\.then\(\(saved\) => \{\s*if \(saved\) countUse\('outcome_logged'\);/],
+  ['follow_up_sent', `${MODEL}/outreach.ts`, 'recordOutreach', /'The follow-up',\s*\);\s*if \(saved\) countUse\('follow_up_sent'\);\s*return saved \? next : null;/],
+  ['ai_draft', 'src/lib/OutreachSheet.tsx', 'draftWithAi', /await requestOutreachDraft\(buildDraftRequest\(\{[\s\S]*?\}\), apiKey\);\s*countUse\('ai_draft'\);/],
+  ['ai_draft', 'src/lib/MatchExplanationSheet.tsx', 'rewriteWarmer', /const result = await requestExplanationRewrite\(facts, key\);\s*countUse\('ai_draft'\);/],
+  ['ai_draft', 'src/lib/FamilyAssessmentSheet.tsx', 'runSuggestion', /const suggestion = await requestLevelSuggestion\(levelOfCareFacts\(assessment\.answers\), key\);\s*(\/\/[^\n]*\n\s*)*countUse\('ai_draft'\);/],
+  ['day_review_run', 'src/lib/DayReviewSheet.tsx', 'find', /if \(!narrowed\) throw failure;\s*answer = narrowed;\s*\}\s*(\/\/[^\n]*\n\s*)*countUse\('day_review_run'\);/],
+  ['day_review_approved', 'src/lib/DayReviewSheet.tsx', 'approve', /if \(any\) onSaved\(\);\s*if \(any\) countUse\('day_review_approved'\);/],
+  ['recorder_connected', 'src/lib/DayReviewSheet.tsx', 'connect', /const status = await connectRecorder\(recorder, userId, options\);\s*countUse\('recorder_connected'\);/],
+  ['recorder_connected', `${MODEL}/session.ts`, null, /void finishWebConnect\(userId\)\.then\(\(done\) => \{\s*if \(!done \|\| generation !== authGenerationRef\.current\) return;\s*countUse\('recorder_connected'\);/],
+  ['share_received', `${MODEL}/live.ts`, null, /void readSharedNote\(payload\)\.then\(\(note\) => \{\s*if \(!note\) \{[\s\S]{0,120}return;\s*\}\s*countUse\('share_received'\);/],
+  ['voice_note', 'src/lib/voice-note.ts', null, /const text = joinSpoken\(session\.committed, session\.interim\);\s*if \(text\) countUse\('voice_note'\);\s*sessionRef\.current = null;/],
+  ['assessment_sent', 'src/lib/FamilyAssessmentSheet.tsx', 'send', /const sent = await sendFamilyAssessment\(caseId, who, address, how === 'email'\);\s*countUse\('assessment_sent'\);/],
+  ['case_brief_shared', 'src/lib/FamilyAssessmentSheet.tsx', 'shareBrief', /await Share\.share\(\{ message: body \}\);\s*countUse\('case_brief_shared'\);/],
+  ['case_brief_shared', 'src/lib/FamilyAssessmentSheet.tsx', 'copyBrief', /await Clipboard\.setStringAsync\(body\);\s*countUse\('case_brief_shared'\);/],
+  ['case_brief_shared', `${MODEL}/packets.ts`, 'addCaseBriefToPacket', /setPacketText\(\(current\) => \(current\.includes\(BRIEF_HEADER\) \? current : [^\n]*\);\s*countUse\('case_brief_shared'\);/],
+  ['card_read', 'src/lib/FamilyAssessmentSheet.tsx', 'runCardReading', /const reading = await requestCardReading\(assessment\.id, cardSides\(assessment\), carriers, key\);\s*countUse\('card_read'\);/],
+  ['level_of_care_rated', 'src/lib/LevelOfCareSheet.tsx', 'save', /const result = await saveCaseAssessment\(id, caseId, prepared\.input\);\s*countUse\('level_of_care_rated'\);/],
+  ['benefits_saved', `${MODEL}/benefits.ts`, 'saveBenefits', /\)\.then\(\(ok\) => \{\s*if \(!ok \|\| !saved\) return;\s*countUse\('benefits_saved'\);/],
+  ['vob_requested', `${MODEL}/benefits.ts`, 'submitVobRequest', /\)\.then\(\(ok\) => \{\s*if \(!ok \|\| !saved\) return;\s*countUse\('vob_requested'\);/],
+  ['handoff_sent', 'src/lib/HandoffsSheet.tsx', 'create', /const created = await createHandoff\(\{[\s\S]*?\}\);\s*countUse\('handoff_sent'\);/],
+  ['intake_link_shared', 'src/lib/WorkspaceScreen.tsx', 'copyIntakeLink', /await Clipboard\.setStringAsync\(intakeUrl\);\s*countUse\('intake_link_shared'\);/],
+  ['intake_link_shared', 'src/lib/WorkspaceScreen.tsx', 'shareIntakeLink', /await Share\.share\(\{[^\n]*\}\)\.catch\(\(\) => undefined\);\s*countUse\('intake_link_shared'\);/],
+  ['directory_viewed', 'src/lib/GlobalDirectoryScreen.tsx', null, /if \(!visible \|\| !entitled\) \{ if \(!visible\) countedOpenRef\.current = false; return; \}\s*(\/\/[^\n]*\n\s*)*if \(!countedOpenRef\.current\) \{ countedOpenRef\.current = true; countUse\('directory_viewed'\); \}/],
+  ['directory_submitted', `${MODEL}/directory.ts`, 'submitPartnerForDirectory', /if \(!result\.linked\) \{[\s\S]{0,260}return;\s*\}\s*countUse\('directory_submitted'\);/],
+  ['directory_submitted', `${MODEL}/directory.ts`, 'saveOrgProfile', /if \(activeUserIdRef\.current !== userId\) return;\s*countUse\('directory_submitted'\);\s*closeOrgProfileForm\(\);/],
+  ['sample_removed', `${MODEL}/samples.ts`, 'afterSamplesRemoved', /if \(!initiatingUserId \|\| activeUserIdRef\.current !== initiatingUserId\) return;\s*countUse\('sample_removed'\);/],
+  ['program_invited', 'src/app/sheets/PartnerDetailModal.tsx', null, /<ProgramInviteCard\s*key=\{`invite-\$\{selectedPartner\.id\}`\}\s*partner=\{selectedPartner\}\s*onInvited=\{\(\) => countUse\('program_invited'\)\}\s*\/>/],
+];
+for (const [key, file, name, shape] of WIRING) {
+  assert.ok(APP.includes(key), `${key} is a key the app may count`);
+  const source = read(file);
+  assert.match(name ? fn(source, name) : source, shape, `${key}: counted in ${file}${name ? `, ${name}` : ''}, where the doc says`);
+}
+// Every key the app counts is wired (app_opened is counted by usage.ts itself).
+assert.deepEqual([...new Set(WIRING.map(([key]) => key))].sort(), APP.filter((key) => key !== 'app_opened').sort(), 'every app key has its call');
+assert.match(codeOf(coreSource), /add\(bucket, 'app_opened', 1\);/, 'app_opened is counted inside the counter, once per day');
+
+// ...and nowhere else: each file holds exactly the calls in the table, each with a key from the list.
+const expectedCalls = {};
+for (const [key, file] of WIRING) expectedCalls[`${file} ${key}`] = (expectedCalls[`${file} ${key}`] || 0) + 1;
+const foundCalls = {};
+for (const file of ['App.tsx', ...walk('src')]) {
+  if (file === 'src/lib/usage.ts' || file === 'src/lib/usage-core.ts') continue;
+  for (const call of codeOf(read(file)).matchAll(/\bcountUse\(([^)]*)\)/g)) {
+    const literal = call[1].match(/^'([a-z0-9_]+)'$/);
+    assert.ok(literal, `${file}: countUse takes one key written out, nothing else (found countUse(${call[1]}))`);
+    foundCalls[`${file} ${literal[1]}`] = (foundCalls[`${file} ${literal[1]}`] || 0) + 1;
+  }
+}
+assert.deepEqual(foundCalls, expectedCalls, 'the count calls in the app are exactly the ones in the table, once each');
+
+// Never on a render: no screen counts anything, and the one call in a sheet is a callback.
+for (const file of walk('src/app/screens')) assert.doesNotMatch(codeOf(read(file)), /countUse\(/, `${file} counts nothing while it draws`);
+for (const file of walk('src/app/sheets')) {
+  const calls = codeOf(read(file)).match(/[^\n]*countUse\([^\n]*/g) || [];
+  for (const line of calls) assert.match(line, /=\{\(\) => countUse\('[a-z_]+'\)\}|^import /, `${file}: a count in a sheet is inside a handler`);
+}
+// The two counts that sit in an effect are taken once per open, not once per run of the effect.
+for (const file of ['src/lib/MatchExplanationSheet.tsx', 'src/lib/GlobalDirectoryScreen.tsx']) {
+  assert.equal((read(file).match(/const countedOpenRef = useRef\(false\);/g) || []).length, 1, `${file}: one once-per-open mark`);
+}
+// Match starts: from a case, Quick match, and "Start over" (which is startNewReferralMatch and nothing else).
+const matchModel = read(`${MODEL}/match.ts`);
+assert.match(fn(matchModel, 'clearQuickMatch'), /^function clearQuickMatch\(\) \{\s*startNewReferralMatch\(\);\s*\}/);
+assert.equal((codeOf(read('App.tsx') + walk('src/app').map(read).join('\n')).match(/\bstartNewReferralMatch\(\)/g) || []).length, 2, 'startNewReferralMatch is declared once and called once, by Start over');
+assert.match(read('src/app/screens/MatchScreen.tsx'), /accessibilityLabel="Start over: clear this quick match"[^\n]*onPress=\{clearQuickMatch\}/);
+
+// Who is signed in: told once, in the account effect, after the reset; null on sign-out.
+const sessionModel = read(`${MODEL}/session.ts`);
+assert.match(sessionModel, /import \{ countUse, setUsageAccount \} from '..\/..\/lib\/usage';/);
+const accountEffect = sessionModel.slice(sessionModel.indexOf('const generation = ++authGenerationRef.current;'), sessionModel.indexOf('}, [authResolved, session?.user?.id, workspaceEpoch, applySnapshot, resetAccountState]);'));
+assert.ok(accountEffect.length > 1000, 'the account effect is found');
+assert.match(accountEffect, /const userId = session\?\.user\?\.id;\s*resetAccountState\(\);[\s\S]*?setUsageAccount\(userId \?\? null\);\s*if \(!userId\) \{/, 'after the reset, before the signed-out return (so sign-out passes null)');
+assert.equal((codeOf(read('App.tsx') + walk('src/app').map(read).join('\n')).match(/\bsetUsageAccount\(/g) || []).length, 1, 'and nowhere else');
+
+// Sent before sign-out, while the session is still good: first thing in the try.
+const signOut = fn(read(`${MODEL}/workspace.ts`), 'confirmSignOut');
+assert.match(signOut, /onPress: async \(\) => \{\s*try \{\s*(\/\/[^\n]*\n\s*)*await flushUsage\(3000\);/);
+assert.ok(signOut.indexOf('await flushUsage(3000);') < signOut.indexOf('supabase.auth.signOut'), 'before the session ends');
+assert.ok(signOut.indexOf('await flushUsage(3000);') < signOut.indexOf('forceLocalSignOut'), 'on the offline path too');
+
+// The staff screen: beside the other three queues in Workspace, behind the same check.
+const workspaceScreen = read('src/lib/WorkspaceScreen.tsx');
+assert.match(workspaceScreen, /import UsagePanel, \{ usageAvailable \} from '.\/UsagePanel';/);
+const loadBody = workspaceScreen.slice(workspaceScreen.indexOf('const load = useCallback(async () => {'), workspaceScreen.indexOf('}, [userId]);'));
+assert.match(loadBody, /admin = await fetchIsPlatformAdmin\(\);[\s\S]*?const claims = admin \? await fetchProgramClaimRequests\(\) : null;[\s\S]*?setUsageShown\(admin \? await usageAvailable\(\) : false\);\s*$/, 'shown only to a platform admin, on a server that has the counts');
+assert.match(workspaceScreen, /else \{ setReviewOpen\(false\); setCredentialReviewOpen\(false\); setClaimReviewOpen\(false\); setUsageOpen\(false\); \}/, 'closed with the other queues when the sheet hides');
+assert.match(workspaceScreen, /useEffect\(\(\) => \{\s*setUsageShown\(false\);\s*setUsageOpen\(false\);\s*\}, \[userId\]\);/, 'never carried over to another account');
+assert.match(workspaceScreen, /<ClaimRequestQueue onBack=\{\(\) => setClaimReviewOpen\(false\)\} onCountChange=\{setPendingClaims\} \/>\s*\) : usageOpen && usageShown \? \(\s*<UsagePanel onBack=\{\(\) => setUsageOpen\(false\)\} \/>\s*\) : \(/);
+assert.match(workspaceScreen, /\{usageShown \? \(\s*<View style=\{styles\.card\}>\s*<Text style=\{styles\.cardLabel\}>Usage<\/Text>[\s\S]{0,400}onPress=\{\(\) => setUsageOpen\(true\)\}[\s\S]{0,200}See usage[\s\S]{0,200}Only ReferralFit platform admins see this card\./);
+assert.ok(workspaceScreen.indexOf('<Text style={styles.cardLabel}>Program credentials</Text>') < workspaceScreen.indexOf('<Text style={styles.cardLabel}>Usage</Text>'), 'after the Program credentials card');
+
+// ─── 7. In the test chain ───────────────────────────────────────────────────
 const pkg = JSON.parse(read('package.json'));
 assert.ok(pkg.scripts.test.indexOf('node scripts/usage-test.mjs') > 0 && pkg.scripts.test.indexOf('node scripts/usage-test.mjs') < pkg.scripts.test.indexOf('node scripts/offline-sync-test.mjs') && pkg.scripts.test.endsWith('node scripts/offline-sync-test.mjs'), 'npm test runs this, before the offline sync test (which stays last)');
 

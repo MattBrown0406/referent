@@ -14,6 +14,7 @@ import {
   partnerTarget,
 } from '../../lib/outreach';
 import { createFollowUp, FollowUp, loadCaseFile, recordOutreachSent, Snapshot, Touch } from '../../lib/store';
+import { countUse } from '../../lib/usage';
 import { TodayCard } from '../../lib/today';
 import { CaseEvent, CaseRecord } from '../../lib/cases';
 import { localDateStamp } from '../helpers/dates';
@@ -148,6 +149,7 @@ export function useOutreachActions(
       },
       'The follow-up',
     );
+    if (saved) countUse('follow_up_sent');
     return saved ? next : null;
   }
 

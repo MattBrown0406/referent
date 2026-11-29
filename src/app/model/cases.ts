@@ -8,6 +8,8 @@ import { parseWholeDollars, WHOLE_DOLLARS_HINT } from '../../lib/business';
 import { openCallOrText } from '../../lib/phone-actions';
 import { IS_WEB } from '../../lib/web-layout';
 import { FollowUp, isServerUnreachable, loadCaseFile, loadCaseList } from '../../lib/store';
+import { countUse } from '../../lib/usage';
+import { blockedForSample } from '../../lib/SampleGuardNotice';
 import { openStepCount, skipFollowUpsOnCaseClose } from '../../lib/today';
 import * as ImagePicker from 'expo-image-picker';
 import {
@@ -55,6 +57,7 @@ import type { DirectoryStateModel } from './directory';
 import type { WorkspaceStateModel } from './workspace';
 import type { LeadStateModel } from './leads';
 import type { RecordingsModel } from './recordings';
+import type { SampleStateModel } from './samples';
 
 // Cases and the open case file: contacts, events, documents, the case forms,
 // and the follow-up outreach sheet.
@@ -590,6 +593,7 @@ export function useCaseEdits(
       },
     ).then((saved) => {
       if (!saved) return;
+      countUse('case_created');
       // Made for a match: the match is saved to the new case and the screen
       // stays where it was (the Match screen, or Home). Otherwise the new
       // case file opens.
@@ -670,6 +674,7 @@ export function useCaseEdits(
       },
       'The case status change', next, previous,
     ).then((saved) => {
+      if (saved && inactive(status) && !inactive(record.status)) countUse('case_closed');
       if (saved && reopening) readBackReopenedCase();
     });
   }
@@ -1023,8 +1028,15 @@ export type CaseEditsModel = ReturnType<typeof useCaseEdits>;
 
 // Calls, texts and emails from a case file, notes on its timeline, and its
 // documents.
-export function useCaseTimeline(sessionState: SessionStateModel, caseState: CaseStateModel, caseFile: CaseFileModel, caseEdits: CaseEditsModel) {
+export function useCaseTimeline(
+  sessionState: SessionStateModel,
+  caseState: CaseStateModel,
+  sampleState: SampleStateModel,
+  caseFile: CaseFileModel,
+  caseEdits: CaseEditsModel,
+) {
   const { session } = sessionState;
+  const { sampleIdx } = sampleState;
   const {
     activeCaseIdRef, caseEvents, setCaseEvents, setCaseDocuments, timelineDraft, setTimelineDraft, timelineKind, setTimelineKind, quickNoteContact,
     setQuickNoteContact, quickNoteText, setQuickNoteText, docLabel, setDocLabel, setDocUploading, setDocView,
@@ -1136,6 +1148,8 @@ export function useCaseTimeline(sessionState: SessionStateModel, caseState: Case
 
   async function pickCaseDocument() {
     if (!activeCase || !session?.user?.id) return;
+    // No file is kept on a sample case: it would be lost when the samples go.
+    if (blockedForSample('document', { case: activeCase }, sampleIdx)) return;
     let result: ImagePicker.ImagePickerResult;
     try {
       result = await ImagePicker.launchImageLibraryAsync({ quality: 0.8, allowsMultipleSelection: false });

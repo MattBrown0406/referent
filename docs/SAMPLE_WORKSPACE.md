@@ -18,14 +18,12 @@ new iPhone build reaches anyone. That is safe: **seeding is opt-in by the
 client** (see Who is seeded), so builds already out (1.2, 1.4.0) keep
 getting an empty workspace.
 
-The UI pieces exist as standalone components and are **not yet on any
-screen**: `App.tsx` was being split into modules while this was built, so
-the last step is the WIRING section below. **The WIRING has to be in the
-same build as the sign-up marker**, and the marker is already in the Create
-account form on this branch (`signUpMetadata`, `src/lib/auth-flows.ts`). Do
-not cut an iPhone build or redeploy the web app from this code until the
-WIRING is done, or new practices get sample rows with no badge and no Remove
-button.
+The badge, the banner and the guards are on the screens as of
+`feat/wire-1.5` (build 1.5.0): see the WIRING section below. **The WIRING
+has to be in the same build as the sign-up marker** (`signUpMetadata`,
+`src/lib/auth-flows.ts`), and from 1.5.0 it is. Never cut an iPhone build or
+redeploy the web app from code that sends the marker without the WIRING, or
+new practices get sample rows with no badge and no Remove button.
 
 ## What a new practice sees
 
@@ -119,8 +117,9 @@ practice cannot tell from real ones or remove in one tap. The marker says
 - The web app (app.referralfit.com) is one deploy of that same bundle. Until
   it is redeployed it sends no marker and its sign-ups open empty. From the
   redeploy on it sends the marker and has the UI.
-- So the one way to break this is to ship the marker without the WIRING. See
-  the note at the top and the Deploy section.
+- So the one way to break this is to ship the marker without the WIRING. From
+  build 1.5.0 both are in the bundle. See the note at the top and the Deploy
+  section.
 
 Anyone can type the marker into a hand-made sign-up request. All that gets
 them is sample rows in their own new workspace.
@@ -270,7 +269,7 @@ the offline queue is unchanged, for sample rows and real ones.
 | `hasSampleData(sources)`, `sampleCounts(sources)` | is anything sample, and how many |
 | `withoutSamples(sources)` | the same lists without their sample rows |
 | `partnersForMatch(partners, sampleMatch)` | the programs a match may rank |
-| `sampleSendBlock(action, target, index)` | why this cannot be sent, or null |
+| `sampleSendBlock(action, target, index)` | why this cannot be sent, or null (actions: `ask_programs`, `send_packet`, `family_assessment`, `handoff`, `directory`, `document`, `contract`, `benefits_check`) |
 | `removeSampleData(userId)` | the remove call, with its offline handling |
 
 Components, each standalone:
@@ -283,12 +282,16 @@ Components, each standalone:
 
 ## WIRING
 
-`App.tsx` was not edited (it was being split). Everything below names the
-function or component in `App.tsx` as it stood on `feat/build-1.5`, not a
-line number. All imports are from `./src/lib/...`.
+**As wired, 2026-11-28, on `feat/wire-1.5` (build 1.5.0).** `App.tsx` has
+since been split, and the tabs are now Home, Cases, Directory, Referrals
+(`CASE_HUB.md`): the handlers live in `src/app/model/*.ts`, the screens in
+`src/app/screens/` and the sheets in `src/app/sheets/`. Everything below is
+where each piece is now. `scripts/sample-workspace-test.mjs` pins all of it:
+the banner, every badge, every guard.
 
-**0. One index for the screen.** Next to the other memos in the root
-component:
+**0. One index for every screen.** `src/app/model/samples.ts`,
+`useSampleState` (called from `src/app/useAppModel.ts`, so every screen and
+handler reads it as `sampleIdx`):
 
 ```ts
 const sampleIdx = useMemo(
@@ -299,82 +302,126 @@ const showSampleBanner = sampleIdx.cases.size + sampleIdx.partners.size + sample
   + sampleIdx.referrals.size + sampleIdx.matches.size > 0;
 ```
 
-**1. The Home banner.** In `HomeScreen()`, above the Today sections (under
-`renderRefreshNotice()`):
+It is worked out from the lists, with no state of its own, so an account
+switch (which empties the lists) empties it too.
+
+**1. The Home banner.** `src/app/screens/HomeScreen.tsx`, `HomeScreen()`,
+under `renderRefreshNotice()` and above Today:
 
 ```tsx
-<SampleBanner visible={showSampleBanner} userId={activeUserId} onRemoved={afterSamplesRemoved} />
+<SampleBanner key={activeUserId} visible={showSampleBanner} userId={activeUserId}
+  onRemoved={() => afterSamplesRemoved(activeUserId)} style={styles.sampleBanner} />
 ```
 
-and beside `pullToRefresh()`:
+`afterSamplesRemoved(initiatingUserId)` is in `src/app/model/samples.ts`
+(`useSampleActions`). The banner asks first ("Remove sample data?") and
+calls it only after the server has removed the rows. It then:
 
-```ts
-async function afterSamplesRemoved() {
-  countUse('sample_removed'); // src/lib/usage.ts
-  // Off the screen at once, then the server copy.
-  const real = withoutSamples({ partners, cases, referrals, referralMatches, followUps, touches });
-  setPartners(real.partners ?? []);
-  setCases(real.cases ?? []);
-  setReferrals(real.referrals ?? []);
-  setReferralMatches(real.referralMatches ?? []);
-  setFollowUps(real.followUps ?? []);
-  setTouches(real.touches ?? []);
-  if (activeCase && sampleIdx.cases.has(activeCase.id.toLowerCase())) closeCase();
-  await refreshFromServer('pull').catch(() => undefined);
-}
-```
+- stops if another account is signed in by now;
+- counts `countUse('sample_removed')` (`src/lib/usage.ts`);
+- drops the sample rows from the screen at once: programs, cases, referrals,
+  matches, follow-ups, contact history, case contacts and the sample
+  programs' scorecards (each list is filtered as it stands then, so a change
+  made while the removal ran is kept);
+- closes what was open on a sample row: the case file, the partner page, and
+  the match form (cleared with `applyMatchToForm(null)`, not
+  `startNewReferralMatch()`, so no match start is counted; the Match screen
+  goes back to the tab it was opened over);
+- bumps `localChangeSerialRef`, so a refresh that read the server before the
+  removal cannot paint the samples back, and calls
+  `refreshAfterServerChange()` to read the server's copy. With no sample row
+  left the banner goes.
 
-Case contacts are held per case: drop the entries of the removed cases too
-(the state `setCaseContacts` writes to). If a sample match is open in
-`MatchScreen()`, call `startNewReferralMatch()`.
+**2. The badge.** `<SampleBadge sample={...} />` under the title (or beside
+it in a row) in:
 
-**2. The badge.** `<SampleBadge sample={...} />` next to the title in:
-
-| Component | Row | `sample=` |
+| File | Row | `sample=` |
 | --- | --- | --- |
-| `CaseRow` | a case in `CasesScreen()` and on Home | `caseIsSample(record, sampleIdx)` |
-| `CaseDetailModal()` | the case header | `caseIsSample(activeCase, sampleIdx)` |
-| `PartnerCard` (top-level component) | a program in `DirectoryScreen()` | add a `sample` prop, pass `partnerIsSample(partner, sampleIdx)` |
-| `PartnerDetailModal()` | the program header | `partnerIsSample(partner, sampleIdx)` |
-| `TodayCardRow` and `NoNextStepRow` | a Today card (a follow-up, a stay-in-touch card, a case with no next step) | `todayCardIsSample(card, sampleIdx)` |
-| `ReferralsScreen()` | a referral row | `referralIsSample(referral, sampleIdx)` |
-| `MatchScreen()` | a saved match in the list, and the open match's header | `matchIsSample(match, sampleIdx)` |
+| `screens/CasesScreen.tsx` | `CaseRow` (open and closed cases), and a case in the search results | `caseIsSample(record, sampleIdx)` |
+| `sheets/CaseDetailModal.tsx` | the case file header | `sampleCase` (`caseIsSample(record, sampleIdx)`) |
+| `sheets/CasePlacementSection.tsx` | the case's saved match, and each of its referrals | `matchIsSample(placement.match, sampleIdx)`, `referralIsSample(referral, sampleIdx)` |
+| `components/PartnerCard.tsx` | a program in `DirectoryScreen()` (new `sample` prop) | `partnerIsSample(partner, sampleIdx)` |
+| `sheets/PartnerDetailModal.tsx` | the partner page header | `samplePartner` (`partnerIsSample(selectedPartner, sampleIdx)`) |
+| `screens/HomeScreen.tsx` | `TodayCardRow` and `NoNextStepRow` (a follow-up, a stay-in-touch card, a case with no next step) | `todayCardIsSample(card, sampleIdx)` |
+| `screens/HomeScreen.tsx` | Placements in progress | `caseIsSample({ id: row.caseId }, sampleIdx)` |
+| `screens/HomeScreen.tsx` | Matches without a case | `matchIsSample(item, sampleIdx)` |
+| `screens/HomeScreen.tsx` | Credentials to check | `partnerIsSample({ id: item.partnerId }, sampleIdx)` |
+| `screens/HomeScreen.tsx` | "More": Active cases, Partner activity, Recent activity | `caseIsSample`, `partnerIsSample`, `referralIsSample` |
+| `screens/ReferralsScreen.tsx` | a referral row, and Partner activity | `referralIsSample(referral, sampleIdx)`, `partnerIsSample(partner, sampleIdx)` |
+| `screens/MatchScreen.tsx` | the open match (under "Programs for ..."), and each ranked program | `matchFormIsSample`, `partnerIsSample(match.partner, sampleIdx)` |
+| `sheets/QuickAddSheet.tsx` | a case or program picked for a new step | `caseIsSample` / `partnerIsSample` |
+| `sheets/AddReferralModal.tsx`, `sheets/VobRequestModal.tsx` | a program in the picker | `partnerIsSample(partner, sampleIdx)` |
 
-**3. Matching.** In the `draftMatchProfile` memo add
+All under `src/app/`. The saved-match strip of the old Match tab is gone
+(`CASE_HUB.md`): a saved match now shows on its case's Placement card, in
+Placements in progress on Home, and at the top of its Match screen, and each
+of those has the badge.
+
+An edited sample program keeps its mark on screen: `savePartner`
+(`model/directory.ts`) carries `isSample` over to the local copy. It is not
+sent (`store.ts` writes named columns only).
+
+**3. Matching.** `src/app/model/live.ts`:
 
 ```ts
-isSample: Boolean(selectedMatchId && sampleIdx.matches.has(selectedMatchId.toLowerCase()))
-  || Boolean(matchCaseId && sampleIdx.cases.has(matchCaseId.toLowerCase())),
+const matchFormIsSample = Boolean(selectedMatchId && sampleIdx.matches.has(selectedMatchId.toLowerCase()))
+  || Boolean(matchCaseId && sampleIdx.cases.has(matchCaseId.toLowerCase()));
 ```
 
-(move the memo below `matchCaseId`, or compute the case id inline).
-`rankPrograms(draftMatchProfile, partners, scorecards, bedOptions)` then does
-the rest: a real match never lists a sample program. The three direct calls
-`trackRecordPrior(scorecards)` (in the handler that opens the packet from a
-result, in `placementCostLine`, in `fitInputForMatch`) take the match's
-answer as a second argument: `trackRecordPrior(scorecards, match.isSample === true)`.
-Left as they are, they are right for every real match.
+(the `draftMatchProfile` memo moved below `matchCaseId`) and the draft
+carries `isSample` only when that is true.
+`rankPrograms(draftMatchProfile, partners, scorecards, bedOptions)`
+(`model/lookups.ts`, unchanged) then does the rest: a real match, a Quick
+match included, never lists a sample program, and nothing in the app
+filters a second time. The three direct `trackRecordPrior(scorecards)`
+calls now pass the match's kind:
+`trackRecordPrior(scorecards, matchIsSample(match, sampleIdx))` in
+`placementCostLine` (`model/match.ts`), in `fitInputForMatch` and in the
+effect that opens the packet for a program chosen on the answers screen
+(`model/packets.ts`).
 
-**4. Guards.** First line of each handler:
+With only sample programs on file, a real match's list is empty (Decision
+8). The Match screen says why: "No programs of your own yet. Sample programs
+are not shown for a real family..."
 
-| Handler | Line |
-| --- | --- |
-| `openPlacementSheet()` (Ask programs), after `currentOrSavedMatch()` | `if (blockedForSample('ask_programs', { match: saved, case: saved.caseId ? caseById.get(saved.caseId) : null, partners: matches.map((score) => score.partner) }, sampleIdx)) return;` |
-| `openPacketComposer(partner, ...)` and `openPacketForAssigned(matchProfile, ...)` (Send packet) | `if (blockedForSample('send_packet', { partner, match: matchProfile }, sampleIdx)) return;` |
-| the Family assessment row in `CaseDetailModal()` (its `onPress` sets `setFamilyAssessmentCaseId`) | `if (blockedForSample('family_assessment', { case: record }, sampleIdx)) return;` |
-| `<HandoffsSheet referrals={...}>` | pass `referrals.filter((item) => !referralIsSample(item, sampleIdx))`, so a sample referral cannot start a handoff |
-| `submitPartnerForDirectory(partner)` | `if (blockedForSample('directory', { partner }, sampleIdx)) return;` |
-| `pickCaseDocument()`, and wherever a voice recording is saved as a case file | `if (blockedForSample('document', { case: activeCase }, sampleIdx)) return;` |
-| `<CaseIntegrationPanel record={record}>` in `CaseDetailModal()` | for a sample case render `<SampleGuardNotice message={sampleSendBlock('contract', { case: record }, sampleIdx)} />` in its place |
+**4. Guards.** Each shows the reason (`blockedForSample`, an alert) or
+`<SampleGuardNotice>` in place of the control, before anything is sent:
+
+| Action | Where | Line |
+| --- | --- | --- |
+| Ask programs | `openPlacementSheet()`, `model/match.ts`, after the match is saved and the screen is clear (a test pins the lines before it) | `blockedForSample('ask_programs', { match: saved, case: ..., partners: matches.map((score) => score.partner) }, sampleIdx)` |
+| Send packet | `openPacketComposer(partner, ...)`, `model/packets.ts`, right after the case check and before the match is saved | `blockedForSample('send_packet', { ...formSampleTarget, partner }, sampleIdx)` (`formSampleTarget` is the form's saved match and its case) |
+| Send packet, match already referred | `openPacketForAssigned(matchProfile, ...)`, `model/packets.ts` | `blockedForSample('send_packet', { partner, match: matchProfile, case: ... }, sampleIdx)` |
+| Assign & refer | `openMatchedReferral(partnerId)`, `model/match.ts`, right after the case check and before the match is saved | `blockedForSample('send_packet', { ...formSampleTarget, partner }, sampleIdx)` |
+| Assign & refer, program changed on the form | `addReferral()`, `model/referrals.ts`, when it is an assignment | the same, with the program chosen on the form. The form's picker (`sheets/AddReferralModal.tsx`) also offers `partnersForMatch(...)`: programs of the match's own kind only. |
+| Family assessment | the Family assessment row in `sheets/CaseDetailModal.tsx` (the only place that sheet opens) | `blockedForSample('family_assessment', { case: record }, sampleIdx)` |
+| Handoff link | `<HandoffsSheet referrals={handoffReferrals}>` in `App.tsx` | `handoffReferrals` (`model/samples.ts`): the referrals without the sample ones |
+| Submit to directory | `submitPartnerForDirectory(partner)`, `model/directory.ts`, first line; and the Shared directory section of `sheets/PartnerDetailModal.tsx` | `blockedForSample('directory', { partner }, sampleIdx)`; on the page, `<SampleGuardNotice>` in place of the button |
+| Add a document | `pickCaseDocument()`, `model/cases.ts`, before the photo picker opens; and a `<SampleGuardNotice>` above the add row in the case file | `blockedForSample('document', { case: activeCase }, sampleIdx)` |
+| Contract and payment links | `sheets/CaseDetailModal.tsx` | for a sample case, `<SampleGuardNotice message={sampleSendBlock('contract', { case: record }, sampleIdx)} />` in place of `<CaseIntegrationPanel>` |
+| Benefits check | `submitVobRequest()` and `quickRequestVob()`, `model/benefits.ts`, through `vobBlockedForSample(record, partner)` | stops only when the case and the program are not the same kind (`'benefits_check'`, a new action in `sample-data.ts`: "This is sample data: use a real case and a real program for a benefits check") |
+| "Which case is this for?" | `casesToAttach()` in `src/lib/case-hub.ts`; and `attachMatchToCase()`, `model/match.ts` | a sample case is never listed; the write refuses a sample case with a real match (or the reverse) however the case was picked |
 
 Each guard is a courtesy: the server refuses every one of these with the
-same sentence if a guard is missed.
+same sentence if a guard is missed. Assign & refer and a packet between two
+sample rows are not refused by the server (their rows would be sample too):
+the app stops them anyway, so nothing looks sent (Decision 10).
 
-One list to narrow: the program picker of a benefits check
-(`openVobRequest(record, partnerId)` and its `VobRequestModal(record)`)
-offers `partnersForMatch(partners, caseIsSample(record, sampleIdx))`, so a
-real family is not offered a sample program there either. The server
-refuses that pair in any case.
+Lists narrowed so the two kinds never meet:
+
+- the program picker of a benefits check (`sheets/VobRequestModal.tsx`):
+  `partnersForMatch(allPartners, caseIsSample(record, sampleIdx))`;
+- "Which family?" on Request VOB from a program (`quickRequestVob`): open
+  cases of the program's own kind;
+- the family cost panel on a case file: `partnersForMatch(partners, sampleCase)`.
+
+There is no place yet where a voice recording is saved as a case file
+(`uploadCaseFile` has one caller, `pickCaseDocument`). If one is added, it
+needs the `'document'` guard.
+
+Left as they are, on purpose: logging a touch, a follow-up, an outcome or a
+referral by hand on a sample row (what it logs is sample), the level-of-care
+rating on a sample case, and follow-up outreach (Decision 7).
 
 **5. Nothing to wire** for the Business dashboard, reminders, Day review and
 the scorecards: those read `isSample` inside `src/lib`.
@@ -415,11 +462,10 @@ the scorecards: those read `isSample` inside `src/lib`.
 
 4. **No Edge Function changes.** Nothing to deploy there.
 5. **The app.** Order does not matter for the database: older builds send
-   no marker and are not seeded. What matters is inside the app: **finish
-   the WIRING before the next iPhone build and before the web app is
-   redeployed**, because this code already sends the marker. If a build has
-   to go out before the WIRING is done, take `sample_workspace` out of
-   `signUpMetadata` for that build (one line) and put it back with the UI.
+   no marker and are not seeded. What matters is inside the app: the marker
+   and the WIRING go out together, and from build 1.5.0 (`feat/wire-1.5`)
+   they do. If a build ever has to go out without the WIRING, take
+   `sample_workspace` out of `signUpMetadata` for that build (one line).
 6. After the migration is live, with a build already in the store: create a
    throwaway account. Expect an **empty** workspace (no marker). Delete it.
 7. With the new build: create a throwaway account. Expect 5 cases, 8
@@ -449,13 +495,40 @@ the scorecards: those read `isSample` inside `src/lib`.
    is where matching is seen working.
 9. **A teammate who joins a practice leaves their own samples behind.** They
    are deleted when the invite is accepted.
+10. **Send packet and Assign & refer are stopped for sample rows in the app**
+    (added with the wiring), though the server would let a sample match be
+    referred to a sample program. A referral logged by hand to a sample
+    program still works, and is sample. Say so if Assign & refer should be
+    allowed between sample rows so it can be tried.
+11. **A sample case is never offered on "Which case is this for?"**, so a
+    Quick match cannot be saved to one.
 
 ## Not covered
 
-- The badge, banner and guards are not on a screen yet (WIRING), while the
-  Create account form already sends the marker. The two must ship together.
+- The badge, banner and guards were built and tested with the type check,
+  the node tests and web and iOS exports, and tapped through once in a
+  browser (wide layout) against a local Supabase stack, 2026-11-28: Create
+  account seeded the workspace; the banner and the badges showed on Home,
+  Cases, a case file, the Match screen, Directory and a partner page; Family
+  assessment, Ask programs and Send packet stopped with the sample notice;
+  a Quick match listed no sample program and "Which case is this for?" no
+  sample case; Remove sample data emptied the workspace and the banner went.
+  **Not** checked: an iPhone or a narrow phone layout, the Referrals
+  screen, Handoffs, the benefits-check picker, Assign & refer and the
+  document button. Do Deploy step 7 on a phone before the build goes out.
+- The sample match on the Tran case is seeded with a monthly budget beside
+  its insurance plan. The match form keeps a budget only for cash pay, so
+  that match opened saying "Changes not saved yet". Fixed in the app
+  (`matchFormEdited`, `src/app/model/match.ts`: a budget saved beside a plan
+  is not an unsaved change). The seed itself is unchanged.
+- Numbers drawn on the screens themselves still include sample rows while
+  they are there: the count of partners on Directory and Home, the inbound
+  and outbound totals on Referrals, and total paid revenue on Cases. The
+  Business dashboard, benchmarks and every server statistic leave them out.
+  They go with "Remove sample data".
 - The Center Portal and the website do not show sample rows at all.
 - A saved copy of a removed sample case's timeline stays in the device's
   storage until the account's caches are next cleared. Nothing shows it.
-- `countUse('sample_removed')` is in `src/lib/usage.ts`, which another
-  branch adds. It is named in WIRING and not imported here.
+- "Which case is this for?" never lists a sample case, so a saved sample
+  match with no case could not be attached. The one sample match is seeded on
+  its case, so this does not come up.

@@ -14,6 +14,7 @@ import { useRecordings } from './model/recordings';
 import { useLiveData } from './model/live';
 import { useLookups } from './model/lookups';
 import { useOutreachActions } from './model/outreach';
+import { useSampleState, useSampleActions } from './model/samples';
 
 // Everything the screens share: the app's state, what is worked out from it,
 // and every action. App.tsx calls this once; each screen and sheet under
@@ -38,6 +39,8 @@ export function useAppModel() {
   const leadState = useLeadState(sessionState);
   const matchFormState = useMatchFormState();
   const recordings = useRecordings(sessionState);
+  // Which rows are sample ones (a memo over the lists; no state of its own).
+  const sampleState = useSampleState(networkState, caseState);
 
   const snapshotSync = useSnapshotSync(
     shellState, sessionState, networkState, caseState, benefitsState, packetState, referralState, directoryState, workspaceState, todayState,
@@ -48,22 +51,26 @@ export function useAppModel() {
   const serverRefresh = useServerRefresh(sessionState, caseState, benefitsState, workspaceState, leadState, matchFormState, snapshotSync);
   const liveData = useLiveData(
     shellState, sessionState, networkState, caseState, benefitsState, directoryState, workspaceState, todayState, matchFormState, recordings,
-    caseFile, serverRefresh,
+    sampleState, caseFile, serverRefresh,
   );
   const lookups = useLookups(shellState, sessionState, networkState, caseState, referralState, todayState, matchFormState, liveData);
   const matchActions = useMatchActions(
-    shellState, sessionState, networkState, caseState, benefitsState, packetState, referralState, matchFormState, snapshotSync, caseFile, lookups,
+    shellState, sessionState, networkState, caseState, benefitsState, packetState, referralState, matchFormState, sampleState, snapshotSync,
+    caseFile, lookups,
   );
   const packetActions = usePacketActions(
-    shellState, sessionState, networkState, caseState, benefitsState, packetState, matchFormState, snapshotSync, caseFile, lookups, matchActions,
+    shellState, sessionState, networkState, caseState, benefitsState, packetState, matchFormState, sampleState, snapshotSync, caseFile, lookups,
+    matchActions,
   );
-  const benefitActions = useBenefitActions(sessionState, networkState, caseState, benefitsState, matchFormState, snapshotSync, caseFile, liveData);
+  const benefitActions = useBenefitActions(
+    sessionState, networkState, caseState, benefitsState, matchFormState, sampleState, snapshotSync, caseFile, liveData,
+  );
   const caseEdits = useCaseEdits(
     shellState, sessionState, networkState, caseState, packetState, referralState, directoryState, workspaceState, todayState, leadState,
     matchFormState, recordings, snapshotSync, caseFile, serverRefresh,
   );
   const outreachActions = useOutreachActions(sessionState, networkState, caseState, snapshotSync, caseFile);
-  const caseTimeline = useCaseTimeline(sessionState, caseState, caseFile, caseEdits);
+  const caseTimeline = useCaseTimeline(sessionState, caseState, sampleState, caseFile, caseEdits);
   const todayData = useTodayData(sessionState, networkState, caseState, todayState, leadState, snapshotSync, caseFile, serverRefresh, lookups);
   const leadActions = useLeadActions(sessionState, networkState, caseState, leadState, snapshotSync, caseFile, serverRefresh);
   const todayActions = useTodayActions(
@@ -71,13 +78,16 @@ export function useAppModel() {
   );
   const outcomeActions = useOutcomeActions(sessionState, networkState, caseState, referralState, snapshotSync, caseFile, serverRefresh, todayActions);
   const partnerActions = usePartnerActions(
-    sessionState, networkState, caseState, directoryState, workspaceState, snapshotSync, packetActions, outreachActions,
+    sessionState, networkState, caseState, directoryState, workspaceState, sampleState, snapshotSync, packetActions, outreachActions,
   );
   const referralActions = useReferralActions(
-    shellState, sessionState, networkState, caseState, packetState, referralState, matchFormState, snapshotSync, caseFile, matchActions,
-    packetActions,
+    shellState, sessionState, networkState, caseState, packetState, referralState, matchFormState, sampleState, snapshotSync, caseFile,
+    matchActions, packetActions,
   );
   const workspaceActions = useWorkspaceActions(sessionState, snapshotSync);
+  const sampleActions = useSampleActions(
+    shellState, sessionState, networkState, caseState, matchFormState, sampleState, snapshotSync, caseFile, serverRefresh,
+  );
 
   return {
     ...shellState,
@@ -93,6 +103,7 @@ export function useAppModel() {
     ...leadState,
     ...matchFormState,
     ...recordings,
+    ...sampleState,
     ...snapshotSync,
     ...caseFile,
     ...serverRefresh,
@@ -111,6 +122,7 @@ export function useAppModel() {
     ...partnerActions,
     ...referralActions,
     ...workspaceActions,
+    ...sampleActions,
   };
 }
 

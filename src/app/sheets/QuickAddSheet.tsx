@@ -1,6 +1,8 @@
 import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { Partner } from '../../data';
 import { CaseRecord, isOpenCase } from '../../lib/cases';
+import SampleBadge from '../../lib/SampleBadge';
+import { caseIsSample, partnerIsSample } from '../../lib/sample-data';
 import type { TimePeriod } from '../types';
 import { formatTwelveHourInput } from '../helpers/dates';
 import { styles } from '../styles';
@@ -15,7 +17,7 @@ import type { AppModel } from '../useAppModel';
 export function QuickAddSheet({ app }: { app: AppModel }) {
   const {
     partners, cases, showQuickAdd, setShowQuickAdd, quickAddForm, setQuickAddForm, saveQuickAdd, WHEN_OPTIONS, STEP_KIND_OPTIONS,
-    customDateOptions,
+    customDateOptions, sampleIdx,
   } = app;
   if (!showQuickAdd) return null;
   const close = () => setShowQuickAdd(false);
@@ -60,6 +62,7 @@ export function QuickAddSheet({ app }: { app: AppModel }) {
                     return (
                       <TouchableOpacity key={id} onPress={() => setQuickAddForm((current) => ({ ...current, targetId: id }))} style={[styles.dropdownOption, active && styles.dropdownOptionActive]}>
                         <Text numberOfLines={1} style={[styles.dropdownOptionText, active && styles.dropdownOptionTextActive, { flex: 1 }]}>{label}</Text>
+                        <SampleBadge sample={quickAddForm.targetType === 'case' ? caseIsSample(option as CaseRecord, sampleIdx) : partnerIsSample(option as Partner, sampleIdx)} style={styles.sampleBadgeInRow} />
                         {active ? <AppIcon name="checkmark-circle" size={18} color={COLORS.forest} /> : null}
                       </TouchableOpacity>
                     );

@@ -17,6 +17,7 @@ import type {
 import type { ExpoSpeechRecognitionModuleType } from 'expo-speech-recognition/build/ExpoSpeechRecognitionModule.types';
 
 import { REVIEW_TEXT_MAX } from './share-intake';
+import { countUse } from './usage';
 
 type SpeechNative = Pick<ExpoSpeechRecognitionModuleType,
   'start' | 'stop' | 'abort' | 'requestPermissionsAsync' | 'isRecognitionAvailable' | 'supportsOnDeviceRecognition'>
@@ -109,6 +110,7 @@ export function useVoiceNote({ onText, onNotice }: VoiceNoteHandlers) {
     if (!session) return;
     if (session.stopTimer) clearTimeout(session.stopTimer);
     const text = joinSpoken(session.committed, session.interim);
+    if (text) countUse('voice_note');
     sessionRef.current = null;
     setState('idle');
     handlersRef.current.onText(text);

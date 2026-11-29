@@ -209,6 +209,17 @@ check('casesToAttach lists open cases that have no match yet, newest first', () 
   ];
   const matches = [match('m1'), match('m2', { caseId: 'pointed' })];
   assert.deepEqual(hub.casesToAttach(cases, matches).map((item) => item.id), ['b', 'a']);
+  // Sample workspace: a sample case is never offered (a real family's match
+  // must not land on a case that "Remove sample data" takes away).
+  const withSample = [...cases, kase('s', { isSample: true, updatedAt: '2026-11-27T00:00:00Z' }), kase('r', { isSample: false, updatedAt: '2026-11-26T00:00:00Z' })];
+  assert.deepEqual(hub.casesToAttach(withSample, matches).map((item) => item.id), ['r', 'b', 'a'], 'the newest case is a sample one and is left out');
+  assert.deepEqual(hub.casesToAttach([kase('s', { isSample: true })], []), [], 'only sample cases: nothing to pick, so "New case" is the way');
+  // A budget saved beside an insurance plan (the sample match has one) is not
+  // an unsaved change: the form holds a budget only for cash pay, so opening
+  // that match must not say "Changes not saved yet" or ask to save on Back.
+  assert.match(app, /maxBudget: matchInsurance === 'Cash pay' \? parseWholeDollars\(matchBudget\) \|\| undefined : undefined,[\s\S]{0,900}maxBudget: \(selectedSavedMatch\?\.insurance \|\| 'Cash pay'\) === 'Cash pay' \? selectedSavedMatch\?\.maxBudget \|\| undefined : undefined,/);
+  // ...and the write refuses the same pair, however the case was picked.
+  assert.match(body('attachMatchToCase'), /if \(caseIsSample\(record, sampleIdx\) !== Boolean\(match && matchIsSample\(match, sampleIdx\)\)\) \{\s*Alert\.alert\('Sample data',/);
   assert.match(read('src/lib/cases.ts'), /export const CLOSED_CASE_STATUSES: CaseStatus\[\] = \['closed', 'lost'\];/, 'the same two statuses end a case everywhere');
 });
 

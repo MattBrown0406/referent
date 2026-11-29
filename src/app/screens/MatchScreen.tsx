@@ -19,6 +19,8 @@ import { ShieldChip } from '../../lib/CredentialsCard';
 import { latestRequestForMatch, requestProgress } from '../../lib/placement-requests';
 import { matchCriteriaLine, matchStatusLine } from '../../lib/case-hub';
 import { AssessedLevelNote } from '../../lib/LevelOfCareCard';
+import SampleBadge from '../../lib/SampleBadge';
+import { partnerIsSample } from '../../lib/sample-data';
 import { partnerTypeLabel } from '../helpers/partners';
 import { styles } from '../styles';
 import { COLORS } from '../theme';
@@ -45,6 +47,7 @@ export function MatchScreen({ app }: { app: AppModel }) {
     placementAvailable, matchAssessment, integrityByPartner, bedLineForPartner, matches, activeReferralMatches,
     updateMatchTherapies, toggleMustHave, toggleMatchNetworkPreference, removeReferralMatch, saveCurrentReferralMatch,
     openMatchedReferral, openPlacementSheet, openPlacementCompare, familyCostFor, openPacketComposer, openPacketForAssigned, quickRequestVob,
+    partners, sampleIdx, matchFormIsSample,
   } = app;
   const activeMatch = activeReferralMatches.find((item) => item.id === selectedMatchId);
   // No case behind the form: a Quick match. Nothing is saved, sent or asked
@@ -55,6 +58,9 @@ export function MatchScreen({ app }: { app: AppModel }) {
   // Placement Request: the newest request for this match and how many answered.
   const asked = activeMatch && placementAvailable ? latestRequestForMatch(placement.state.requests, activeMatch.id) : null;
   const askedProgress = asked ? requestProgress(asked, new Date()) : null;
+  // Sample workspace: one of the practice's own matches never lists a sample
+  // program, so with only sample programs on file the list is empty. Say why.
+  const onlySamplePrograms = !matchFormIsSample && partners.length > 0 && partners.every((partner) => partnerIsSample(partner, sampleIdx));
   return (
     <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
       {renderHeader(app, undefined, matchCase
@@ -62,6 +68,8 @@ export function MatchScreen({ app }: { app: AppModel }) {
         : { text: `Back to ${originLabel}`, label: `Back to ${originLabel}`, onPress: closeMatchScreen })}
       <View style={styles.screenIntro}>
         <Text accessibilityRole="header" style={styles.screenTitle}>{matchCase ? `Programs for ${matchCase.title}` : quickMatch ? 'Quick match' : 'Programs for this case'}</Text>
+        {/* A sample case's match (or a saved sample match): marked, and it ranks sample programs only. */}
+        <SampleBadge sample={matchFormIsSample} style={styles.sampleBadgeBelow} />
         <Text style={styles.screenSubtitle}>Clinical and financial fit come first. Relationship history is used only when fit is equal.</Text>
       </View>
 
@@ -320,6 +328,7 @@ export function MatchScreen({ app }: { app: AppModel }) {
               <View style={styles.matchTopLine}>
                 <View style={{ flex: 1 }}>
                   <Text numberOfLines={2} style={styles.matchOrg}>{match.partner.organization}</Text>
+                  <SampleBadge sample={partnerIsSample(match.partner, sampleIdx)} style={styles.sampleBadgeBelow} />
                   <Text numberOfLines={1} style={styles.matchLocation}>{partnerTypeLabel(match.partner)} · {match.partner.city}, {match.partner.state}</Text>
                 </View>
                 <View style={styles.scoreBlock}><Text style={styles.scoreNumber}>{Math.round(match.total)}</Text><Text style={styles.scoreLabel}>FIT / 100</Text></View>
@@ -385,7 +394,9 @@ export function MatchScreen({ app }: { app: AppModel }) {
             </TouchableOpacity>
           </View>
         </View>
-      )) : <EmptyState icon="search-outline" title="No eligible matches yet" body="Broaden one of the filters or add another partner to the directory." />}
+      )) : onlySamplePrograms
+        ? <EmptyState icon="search-outline" title="No programs of your own yet" body="Sample programs are not shown for a real family. Add a program in Directory to see matches here. To see matching work, open a sample case and tap Find programs." />
+        : <EmptyState icon="search-outline" title="No eligible matches yet" body="Broaden one of the filters or add another partner to the directory." />}
     </ScrollView>
   );
 }

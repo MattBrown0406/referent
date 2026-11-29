@@ -22,6 +22,9 @@ import {
 import { familyCostForProgram, perProgramNetwork, type FamilyCostEstimate } from '../../lib/family-cost';
 import { parsePlanCostsDraft, parseVobCostsDraft, planCostsDraft, vobCostsDraft, type NetworkBenefitsDraft } from '../../lib/family-cost-form';
 import { FollowUp } from '../../lib/store';
+import { countUse } from '../../lib/usage';
+import { caseIsSample, partnerIsSample } from '../../lib/sample-data';
+import { blockedForSample } from '../../lib/SampleGuardNotice';
 import { PacketFitInput } from '../../lib/packet';
 import { CaseRecord, fetchCaseBenefits, fetchPartnersForPlan, requestVob, saveCaseBenefits, isOpenCase, updateVobStatus } from '../../lib/cases';
 import type { CaseBenefitsFormState, VobRequestFormState, VobAnswerFormState } from '../types';
@@ -32,6 +35,7 @@ import type { SessionStateModel, SnapshotSyncModel } from './session';
 import type { NetworkStateModel } from './network';
 import type { CaseStateModel, CaseFileModel } from './cases';
 import type { MatchFormStateModel } from './match';
+import type { SampleStateModel } from './samples';
 import type { LiveDataModel } from './live';
 
 // Insurance: each case's plan and VOB requests, the plan and VOB forms, plan
@@ -129,11 +133,13 @@ export function useBenefitActions(
   caseState: CaseStateModel,
   benefitsState: BenefitsStateModel,
   matchFormState: MatchFormStateModel,
+  sampleState: SampleStateModel,
   snapshotSync: SnapshotSyncModel,
   caseFile: CaseFileModel,
   liveData: LiveDataModel,
 ) {
   const { activeUserId } = sessionState;
+  const { sampleIdx } = sampleState;
   const { partners, referrals, referralMatches, touches, followUps, setFollowUps, scorecards } = networkState;
   const { cases, activeCaseId, activeCaseIdRef, setCaseEvents } = caseState;
   const {
@@ -290,6 +296,7 @@ export function useBenefitActions(
       'The insurance plan',
     ).then((ok) => {
       if (!ok || !saved) return;
+      countUse('benefits_saved');
       const confirmed = saved as Awaited<ReturnType<typeof saveCaseBenefits>>;
       setBenefitsByCase((current) => ({
         ...current,
@@ -313,10 +320,19 @@ export function useBenefitActions(
   // Creates the request (status requested), the chase follow-up due the
   // next business day and assigned to whoever asked, and the timeline entry,
   // in one server transaction. The optimistic rows match what lands.
+  // Sample workspace: a benefits check ties a case to a program, and the two
+  // must be the same kind (the server refuses a sample row with a real one).
+  // True when they are not: the reason has been shown and nothing is asked.
+  function vobBlockedForSample(record: CaseRecord, partner: Partner | undefined): boolean {
+    if (!partner || caseIsSample(record, sampleIdx) === partnerIsSample(partner, sampleIdx)) return false;
+    return blockedForSample('benefits_check', { case: record, partner }, sampleIdx);
+  }
+
   function submitVobRequest(form: VobRequestFormState) {
     const record = cases.find((item) => item.id === form.caseId);
     if (!record) return;
     const partner = form.partnerId ? partners.find((item) => item.id === form.partnerId) : undefined;
+    if (vobBlockedForSample(record, partner)) return;
     const programName = partner ? partner.organization : form.programName.trim();
     if (!programName) {
       Alert.alert('Which program?', 'Pick a partner or type the program name.');
@@ -382,6 +398,7 @@ export function useBenefitActions(
       'The VOB request',
     ).then((ok) => {
       if (!ok || !saved) return;
+      countUse('vob_requested');
       const confirmed = saved as Awaited<ReturnType<typeof requestVob>>;
       setVobsByCase((current) => ({
         ...current,
@@ -402,6 +419,7 @@ export function useBenefitActions(
     const submit = (targetCaseId: string) => {
       const record = cases.find((item) => item.id === targetCaseId);
       if (!record) return;
+      if (vobBlockedForSample(record, partner)) return;
       const already = (vobsByCase[targetCaseId] || []).find((item) => item.partnerId === partner.id && !isVobAnswered(item.status));
       if (already) {
         Alert.alert('Already asked', `A VOB request to ${partner.organization} is still open on ${record.title}.`);
@@ -420,7 +438,11 @@ export function useBenefitActions(
       submit(caseId);
       return;
     }
-    const candidates = cases.filter(isOpenCase).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 5);
+    // The families offered are the same kind as the program: a real program
+    // is never offered a sample case, nor a sample program a real one.
+    const samplePartner = partnerIsSample(partner, sampleIdx);
+    const candidates = cases.filter(isOpenCase).filter((record) => caseIsSample(record, sampleIdx) === samplePartner)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 5);
     if (!candidates.length) {
       Alert.alert('No open case', 'Open a case file for the family first, then request the VOB from there.');
       return;

@@ -6,6 +6,7 @@ import { describeError, LeadTakenError } from '../../lib/errors';
 import { memberDisplayName } from '../../lib/org';
 import { openCallOrText } from '../../lib/phone-actions';
 import { completeFollowUpWithNext, createFollowUp, FollowUp, FollowUpKind, logContactActivity, Touch, updateFollowUp } from '../../lib/store';
+import { countUse } from '../../lib/usage';
 import { todayLoad } from '../../lib/notifications';
 import {
   buildTodaySections,
@@ -631,6 +632,7 @@ export function useTodayActions(
     ).then((saved) => {
       if (!saved) return;
       if (reopening) readBackReopenedCase();
+      if (status !== 'keep' && inactive(updatedCase.status) && !inactive(record.status)) countUse('case_closed');
       // The original status-pill press has fully settled before dismissing the
       // native sheet, avoiding the stale transparent-overlay race on iOS.
       requestAnimationFrame(() => {

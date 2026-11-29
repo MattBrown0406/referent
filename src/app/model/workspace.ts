@@ -6,6 +6,7 @@ import { describeError } from '../../lib/errors';
 import { removeBrowserRecorderSignIns } from '../../lib/fieldy-api';
 import { removeBrowserAnthropicKeys } from '../../lib/outreach-api';
 import { unregisterThisDevice } from '../../lib/push';
+import { flushUsage } from '../../lib/usage';
 import { type BusinessData } from '../../lib/business';
 import { IS_WEB } from '../../lib/web-layout';
 import {
@@ -66,6 +67,9 @@ export function useWorkspaceActions(sessionState: SessionStateModel, snapshotSyn
       { text: 'Cancel', style: 'cancel' },
       { text: 'Sign out', style: 'destructive', onPress: async () => {
         try {
+          // Usage counts go while the session is still good (three seconds
+          // at most, never throws). What is not sent waits on the device.
+          await flushUsage(3000);
           const userId = activeUserIdRef.current;
           // Best effort: no signal must never trap someone signed in.
           await unregisterThisDevice(userId || undefined).catch(() => undefined);

@@ -1,14 +1,14 @@
 # Usage counts
 
-Approved by Matt on 2026-11-28. Built on `feat/usage-counts`.
+Approved by Matt on 2026-11-28. Built on `feat/usage-counts`; wired into
+the app's screens on `feat/wire-1.5` (build 1.5.0).
 
 ReferralFit counts how often each feature is used, per practice (workspace),
 per day. Only ReferralFit staff can read the counts. The point is to learn
 which features practices use and which practices have gone quiet.
 
-Nothing in this document is applied automatically. The migration, the
-privacy policy and the wiring into the app's screens are separate steps
-(see "Deploy" and "Wiring").
+The app's side is wired (see "Wiring"). The migration and the privacy policy
+are separate steps and are not applied automatically (see "Deploy").
 
 | | |
 | --- | --- |
@@ -127,7 +127,7 @@ by `scripts/usage-test.mjs`, so the three cannot drift apart.
 | `case_closed` | Cases closed | a case moves to closed or lost |
 | `partner_added` | Partners added | a partner is added by hand or from the directory |
 | `partners_imported` | Partner imports | an import from contacts or a file adds or links partners (once per import) |
-| `match_started` | Matches started | a new match is started (Quick match on Home), or Find programs is used on a case |
+| `match_started` | Matches started | Find programs is used on a case, Quick match is opened on Home, or "Start over" is tapped on a quick match |
 | `match_saved` | Matches saved | a match is saved |
 | `match_from_assessment` | Matches from family answers | "See matches from these answers" fills the match form |
 | `explain_opened` | Family explanations opened | the explanation for the family is opened |
@@ -138,7 +138,7 @@ by `scripts/usage-test.mjs`, so the three cannot drift apart.
 | `referral_logged` | Referrals logged | a referral is saved |
 | `outcome_logged` | Outcomes logged | an outcome or check-in answer is saved |
 | `follow_up_sent` | Follow-ups sent | a follow-up text, email or call is logged |
-| `ai_draft` | AI drafts | an AI draft or rewrite comes back |
+| `ai_draft` | AI drafts | an AI draft, rewrite or level-of-care suggestion comes back |
 | `day_review_run` | Day reviews run | Review notes reads a day's notes |
 | `day_review_approved` | Day reviews approved | items from a review are approved and saved |
 | `recorder_connected` | Recorders connected | Fieldy or Plaud is connected |
@@ -155,8 +155,8 @@ by `scripts/usage-test.mjs`, so the three cannot drift apart.
 | `intake_link_shared` | Intake link shared | the practice's intake link is shared or copied |
 | `directory_viewed` | Directory opened | the shared directory is opened |
 | `directory_submitted` | Directory submissions | a partner or the practice's own profile is sent to the directory |
-| `sample_removed` | Sample data removed | the sample workspace is removed (feature on `feat/sample-workspace`) |
-| `program_invited` | Programs invited | a program is invited (feature on `feat/program-invites`) |
+| `sample_removed` | Sample data removed | "Remove sample data" on Home is confirmed and the server has removed it |
+| `program_invited` | Programs invited | a program is invited from its partner page, by email or as a link |
 
 One name differs from the list Matt approved: `match_run` became
 `match_started`. The app has no "run" step (the ranking updates as the form
@@ -170,7 +170,7 @@ Wiring. `node scripts/usage-test.mjs` fails until all of them agree.
 ## Deploy
 
 Do these in order. The app is safe at every step: without the migration it
-drops its counts, and without the wiring it counts nothing.
+drops its counts.
 
 1. **Privacy policy first.** Add the paragraph under "Privacy policy" below
    to referralfit.com/privacy and publish it before a build that counts
@@ -207,8 +207,8 @@ drops its counts, and without the wiring it counts nothing.
    SELECT jobname, schedule FROM cron.job WHERE jobname = 'referralfit-usage-counts-prune-daily';
    ```
 
-5. **Wire the app** (next section) and ship the build. Counts start the first
-   day a practice opens that build.
+5. **Ship the build.** The app is wired (next section) from build 1.5.0.
+   Counts start the first day a practice opens that build.
 6. **Check it** a day later: Workspace > Usage, signed in as a platform
    admin. Or in the SQL editor:
 
@@ -230,34 +230,42 @@ functions `count_use`, `usage_by_practice`, `usage_totals`, `usage_range`,
 
 ## Wiring
 
-Nothing below is wired yet. `App.tsx` was being split into modules while
-this was built, so this feature added no calls to it. The functions are
-named, not line-numbered, so they can be found wherever they now live.
+**As wired, 2026-11-28, on `feat/wire-1.5` (build 1.5.0).** `App.tsx` has
+since been split: the handlers live in `src/app/model/*.ts` and the screens
+in `src/app/screens/` and `src/app/sheets/`. The tables below name each call
+where it is now. `scripts/usage-test.mjs` holds the same list and fails if a
+call is added, removed, doubled or moved out of its success path.
 
-Import: `import { countUse, flushUsage, setUsageAccount } from './src/lib/usage';`
-(from a file in `src/lib`: `from './usage'`).
+Import: `import { countUse } from '../../lib/usage';` from a model file
+(from a file in `src/lib`: `from './usage'`; from `App.tsx`:
+`from './src/lib/usage'`).
 
 Rule of thumb: count when the thing has happened (the save was accepted, the
 share sheet came back), not when a button is tapped. `settleOptimisticWrite`
 resolves `true` when a write was accepted or safely queued: count on that.
+Never on a render. No screen file (`src/app/screens/`) calls `countUse`.
 
-### 1. Tell it who is signed in (required; nothing counts without it)
+### 1. Who is signed in (required; nothing counts without it)
 
-`App.tsx`, in the effect keyed on the signed-in user (it starts
-`if (!authResolved) return undefined;`, bumps `authGenerationRef`, reads
-`const userId = session?.user?.id;` and calls `resetAccountState()`): add
+`src/app/model/session.ts`, `useAuthSession`, the effect keyed on the
+signed-in user (it starts `if (!authResolved) return undefined;`, bumps
+`authGenerationRef`, reads `const userId = session?.user?.id;` and calls
+`resetAccountState()`):
 
 ```ts
 setUsageAccount(userId ?? null);
 ```
 
-right after `resetAccountState()`. This also counts `app_opened` and starts
-the background listener. It runs again with `null` on sign-out.
+It sits after the reset and after the web clean-up block, just before
+`if (!userId) {`, so it also runs with `null` on sign-out. (A test pins the
+lines right after `resetAccountState()`, so it could not go on the very next
+line.) This also counts `app_opened` and starts the background listener. It
+is the only call in the app.
 
-### 2. Send before sign-out
+### 2. Sent before sign-out
 
-`App.tsx`, `confirmSignOut`, first line inside the `try` of the "Sign out"
-button's `onPress` (the session is still good there):
+`src/app/model/workspace.ts`, `confirmSignOut`, first line inside the `try`
+of the "Sign out" button's `onPress` (the session is still good there):
 
 ```ts
 await flushUsage(3000);
@@ -274,64 +282,68 @@ what is waiting; back in front it counts a new day's `app_opened`.
 
 ### 4. One call per feature
 
+`model/` is `src/app/model/`.
+
 | Key | File | Function | Where in it |
 | --- | --- | --- | --- |
 | `app_opened` | `src/lib/usage.ts` | (built in) | Nothing to add: counted by `setUsageAccount` and on return to the front. |
-| `lead_created` | `App.tsx` | `saveNewLead` | In the final `.then((saved) => {`: `if (saved) countUse('lead_created');`. |
-| | `App.tsx` | `retryPendingLeadsQuietly` | Right after `await createLead(pendingLeadInput(lead, localDateStamp()), userId);` passes its `stillCurrent()` check (beside `savedAny = true`). |
-| `case_created` | `App.tsx` | `saveNewCase` | In the final `.then((saved) => {`: `if (saved) countUse('case_created');`. |
-| `case_closed` | `App.tsx` | `changeCaseStatus` | In the `.then((saved) => {` after `settleOptimisticWrite`: `if (saved && inactive(status) && !inactive(record.status)) countUse('case_closed');` (`inactive` is already defined there: closed or lost). |
-| | `App.tsx` | `closeLoopWithStatus` | The same test where its case-status write is accepted, when `status` is not `'keep'`. |
-| `partner_added` | `App.tsx` | `savePartner` | In `.then((saved) => {`: inside `if (saved && !existing)`. |
+| `lead_created` | `model/leads.ts` | `saveNewLead` | In the final `.then((saved) => {`: `if (saved) countUse('lead_created');`. |
+| | `model/leads.ts` | `retryPendingLeadsQuietly` | Right after `await createLead(pendingLeadInput(lead, localDateStamp()), userId);` passes its `stillCurrent()` check (beside `savedAny = true`). |
+| `case_created` | `model/cases.ts` | `saveNewCase` | In the final `.then((saved) => {`, after `if (!saved) return;`. |
+| `case_closed` | `model/cases.ts` | `changeCaseStatus` | In the `.then((saved) => {` after `settleOptimisticWrite`: `if (saved && inactive(status) && !inactive(record.status)) countUse('case_closed');`. |
+| | `model/today.ts` | `closeLoopWithStatus` | The same test in its `.then`, after `if (!saved) return;` and the reopen line, when `status` is not `'keep'`. |
+| `partner_added` | `model/directory.ts` | `savePartner` | In `.then((saved) => {`: inside `if (saved && !existing)`. |
 | | `App.tsx` | `onImported` prop of `<GlobalDirectoryScreen>` | First line after the `activeUserIdRef.current !== initiatingUserId` check (a directory listing was added to the network). |
 | `partners_imported` | `App.tsx` | `onImported` prop of `<PartnerImportSheet>` | `if (result.added \|\| result.linked) countUse('partners_imported');` (once per import, not per partner). |
-| `match_started` | `App.tsx` | `startNewReferralMatch` | First line. |
-| | `App.tsx` | `startMatchForCase` | First line (covers a case's saved match being opened and a new one being started). |
-| | `App.tsx` | `openQuickMatch` | First line. Since the case hub (2026-11-28, `CASE_HUB.md`) a match with no case starts from Quick match on Home; `startNewReferralMatch` is now only "Start over" on a quick match. |
-| `match_saved` | `App.tsx` | `saveCurrentReferralMatch` | After `const saved = await settleOptimisticWrite(`...`)`: `if (saved) countUse('match_saved');`. |
-| `match_from_assessment` | `App.tsx` | `startMatchFromAssessment` | First line of its inner `fill` function (so a cancelled "Update the saved match?" is not counted). |
-| `explain_opened` | `src/lib/MatchExplanationSheet.tsx` | the first `useEffect` (it bumps `openingRef.current`) | Right after `if (!visible) return;`. |
+| `match_started` | `model/match.ts` | `startMatchForCase` | First line (Find programs on a case: its saved match opened, or a new one started). |
+| | `model/match.ts` | `openQuickMatch` | First line (Quick match on Home). |
+| | `model/match.ts` | `startNewReferralMatch` | First line. Its one caller is `clearQuickMatch`: "Start over" on a quick match. |
+| `match_saved` | `model/match.ts` | `saveCurrentReferralMatch` | After `const saved = await settleOptimisticWrite(`...`)`: `if (saved) countUse('match_saved');`. Send packet, Assign & refer and Ask programs save the match first, so each of those counts one too. |
+| `match_from_assessment` | `model/match.ts` | `startMatchFromAssessment` | First line of its inner `fill` function (so a cancelled "Update the saved match?" is not counted). `fill` goes on to `startMatchForCase`, so one `match_started` is counted with it. |
+| `explain_opened` | `src/lib/MatchExplanationSheet.tsx` | the first `useEffect` (it bumps `openingRef.current`) | Right after the `!visible` return, behind `countedOpenRef`: once each time the sheet opens, not once per run of the effect. |
 | `explain_shared` | `src/lib/MatchExplanationSheet.tsx` | `share` | After `await Share.share({ message: body });`. |
 | | `src/lib/MatchExplanationSheet.tsx` | `copy` | After `await Clipboard.setStringAsync(body);` (copying is how it is shared in a browser). |
-| `placement_request_sent` | `src/lib/PlacementRequestSheet.tsx` | `send` | Just before `setSent(view);` / `setStage('sent');`. |
+| `placement_request_sent` | `src/lib/PlacementRequestSheet.tsx` | `send` | Right after `setSent(view);` / `setStage('sent');` (a test pins the two lines before them, so the count follows instead of leading). |
 | `placement_answer_logged` | `src/lib/PlacementCompare.tsx` | `saveLog` | After `const saved = await logManualAnswer(`...`)`. |
-| `packet_shared` | `App.tsx` | `finalizePacketSend` | In the final `.then((saved) => {`, after `if (!saved) return;`. |
-| `referral_logged` | `App.tsx` | `addReferral` | Its `void settleOptimisticWrite(`...`)` has no `.then` yet: add `.then((saved) => { if (saved) countUse('referral_logged'); })`. |
-| | `App.tsx` | `finalizePacketSend` | In the same `.then` as `packet_shared`: `if (referral) countUse('referral_logged');` (a packet sent with "assign" makes a new referral). |
-| `outcome_logged` | `App.tsx` | `saveOutcome` | First line of the `.then((saved) => {`: `if (saved) countUse('outcome_logged');`. |
-| `follow_up_sent` | `App.tsx` | `recordOutreach` | After `const saved = await settleOptimisticWrite(`...`)`: `if (saved) countUse('follow_up_sent');`. |
+| `packet_shared` | `model/packets.ts` | `finalizePacketSend` | In the final `.then((saved) => {`, after `if (!saved) return;`. |
+| `referral_logged` | `model/referrals.ts` | `addReferral` | `.then((saved) => { if (saved) countUse('referral_logged'); })` on its `settleOptimisticWrite`. |
+| | `model/packets.ts` | `finalizePacketSend` | In the same `.then` as `packet_shared`: `if (assignOnSend) countUse('referral_logged');`. Only a packet sent with "assign" makes a new referral; a packet sent again for a referral already logged counts `packet_shared` alone. |
+| `outcome_logged` | `model/referrals.ts` | `saveOutcome` | First line of the `.then((saved) => {`: `if (saved) countUse('outcome_logged');`. |
+| `follow_up_sent` | `model/outreach.ts` | `recordOutreach` | After `const saved = await settleOptimisticWrite(`...`)`: `if (saved) countUse('follow_up_sent');`. |
 | `ai_draft` | `src/lib/OutreachSheet.tsx` | `draftWithAi` | After `await requestOutreachDraft(`...`)` resolves. |
 | | `src/lib/MatchExplanationSheet.tsx` | `rewriteWarmer` | After `const result = await requestExplanationRewrite(facts, key);`. |
-| `day_review_run` | `src/lib/DayReviewSheet.tsx` | `find` | After the first `answer = await requestDayReview(text, day, key);` succeeds, or after a narrowed retry does (once per Find, not per retry). |
+| | `src/lib/FamilyAssessmentSheet.tsx` | `runSuggestion` | After `const suggestion = await requestLevelSuggestion(`...`)` (the AI level-of-care suggestion). |
+| `day_review_run` | `src/lib/DayReviewSheet.tsx` | `find` | Once, after the block that reads the notes: the first `requestDayReview` came back, or a narrowed retry did (never per retry). |
 | `day_review_approved` | `src/lib/DayReviewSheet.tsx` | `approve` | Beside `if (any) onSaved();`: `if (any) countUse('day_review_approved');`. |
-| `recorder_connected` | `src/lib/DayReviewSheet.tsx` | `connect` | After `const status = await connectRecorder(recorder, userId, options);`. |
-| | `App.tsx` | the `finishWebConnect(userId).then((done) => {` callback | After its `if (!done \|\| generation !== authGenerationRef.current) return;` (a browser coming back from the recorder's sign-in). |
-| `share_received` | `App.tsx` | the `useIncomingShare((payload) => {` callback | Inside `readSharedNote(payload).then((note) => {`, after the `if (!note) {`...`return; }` block. |
+| `recorder_connected` | `src/lib/DayReviewSheet.tsx` | `connect` | After `const status = await connectRecorder(recorder, userId, options);` (the phone; in a browser this call never returns, see the next row). |
+| | `model/session.ts` | the `finishWebConnect(userId).then((done) => {` callback | After its `if (!done \|\| generation !== authGenerationRef.current) return;` (a browser coming back from the recorder's sign-in). |
+| `share_received` | `model/live.ts` | the `useIncomingShare((payload) => {` callback | Inside `readSharedNote(payload).then((note) => {`, after the `if (!note) {`...`return; }` block. |
 | `voice_note` | `src/lib/voice-note.ts` | `finishSession` (in `useVoiceNote`) | After `const text = joinSpoken(`...`)`: `if (text) countUse('voice_note');`. |
 | `assessment_sent` | `src/lib/FamilyAssessmentSheet.tsx` | `send` | After `const sent = await sendFamilyAssessment(`...`)`. |
 | `assessment_received` | (database) | trigger `family_assessments_usage_count` | Nothing to add. The app must not call `countUse` with it (the type does not allow it, and the server ignores it). |
 | `case_brief_shared` | `src/lib/FamilyAssessmentSheet.tsx` | `shareBrief` | After `await Share.share({ message: body });`. |
 | | `src/lib/FamilyAssessmentSheet.tsx` | `copyBrief` | After `await Clipboard.setStringAsync(body);`. |
-| | `App.tsx` | `addCaseBriefToPacket` | After the `setPacketText(`...`)` that adds the brief. |
+| | `model/packets.ts` | `addCaseBriefToPacket` | After the `setPacketText(`...`)` that adds the brief. |
 | `card_read` | `src/lib/FamilyAssessmentSheet.tsx` | `runCardReading` | After `const reading = await requestCardReading(`...`)`. |
 | `level_of_care_rated` | `src/lib/LevelOfCareSheet.tsx` | `save` | After `const result = await saveCaseAssessment(id, caseId, prepared.input);`. |
-| `benefits_saved` | `App.tsx` | `saveBenefits` | In `.then((ok) => {`, after `if (!ok \|\| !saved) return;`. |
-| `vob_requested` | `App.tsx` | `submitVobRequest` | In `.then((ok) => {`, after `if (!ok \|\| !saved) return;` (`quickRequestVob` goes through here too). |
+| `benefits_saved` | `model/benefits.ts` | `saveBenefits` | In `.then((ok) => {`, after `if (!ok \|\| !saved) return;`. |
+| `vob_requested` | `model/benefits.ts` | `submitVobRequest` | In `.then((ok) => {`, after `if (!ok \|\| !saved) return;` (`quickRequestVob` goes through here too). |
 | `handoff_sent` | `src/lib/HandoffsSheet.tsx` | `create` | After `const created = await createHandoff(`...`)`. |
 | `intake_link_shared` | `src/lib/WorkspaceScreen.tsx` | `shareIntakeLink` | After its `await Share.share(`...`)`. |
 | | `src/lib/WorkspaceScreen.tsx` | `copyIntakeLink` | After `await Clipboard.setStringAsync(intakeUrl);`. |
-| `directory_viewed` | `src/lib/GlobalDirectoryScreen.tsx` | the first `useEffect` keyed `[visible, entitled, userId]` (it loads the state pills and favorites, "once per open") | Right after `if (!visible \|\| !entitled) return;`. |
-| `directory_submitted` | `App.tsx` | `submitPartnerForDirectory` | After the submit call resolves and its `stillCurrent()` check, where `link` is built. |
-| | `App.tsx` | `saveOrgProfile` | After the save resolves and its `activeUserIdRef.current !== userId` check, beside `closeOrgProfileForm();` (the practice's own profile). |
-| `sample_removed` | not on this branch | lives on `feat/sample-workspace` | In that feature's remove handler, once the server confirms. |
-| `program_invited` | not on this branch | lives on `feat/program-invites` | In that feature's invite handler, once the invite is made. |
+| `directory_viewed` | `src/lib/GlobalDirectoryScreen.tsx` | the first `useEffect` keyed `[visible, entitled, userId]` (it loads the state pills and favorites) | Right after the `!visible \|\| !entitled` return, behind `countedOpenRef`: once each time the directory opens. |
+| `directory_submitted` | `model/directory.ts` | `submitPartnerForDirectory` | After the submit call resolves, its `stillCurrent()` check and the `!result.linked` return, where `link` is built. |
+| | `model/directory.ts` | `saveOrgProfile` | After the save resolves and its `activeUserIdRef.current !== userId` check, beside `closeOrgProfileForm();` (the practice's own profile). |
+| `sample_removed` | `model/samples.ts` | `afterSamplesRemoved` | After its account check: the server has confirmed the removal (`SAMPLE_WORKSPACE.md`). |
+| `program_invited` | `src/app/sheets/PartnerDetailModal.tsx` | `onInvited` prop of `<ProgramInviteCard>` | `onInvited={() => countUse('program_invited')}`: the card calls it once an invitation is made, by email or as a link (`PROGRAM_INVITES.md`). |
 
 Not counted on purpose: leads that arrive through the public intake link
 (no app is open), and anything the program portal does.
 
-### 5. Mount the staff screen
+### 5. The staff screen
 
-`src/lib/WorkspaceScreen.tsx`, next to the other three staff queues.
+`src/lib/WorkspaceScreen.tsx`, beside the other three staff queues and
+behind the same check (`fetchIsPlatformAdmin`).
 
 ```ts
 import UsagePanel, { usageAvailable } from './UsagePanel';
@@ -340,29 +352,24 @@ import UsagePanel, { usageAvailable } from './UsagePanel';
 const [usageShown, setUsageShown] = useState(false);
 const [usageOpen, setUsageOpen] = useState(false);
 
-// in load(), after the claim-requests block (admin is already known there)
+// last line of load() (admin is already known there)
 setUsageShown(admin ? await usageAvailable() : false);
 
 // in the effect that closes the queues when the sheet hides
 setUsageOpen(false);
 
+// never carried over to another account
+useEffect(() => { setUsageShown(false); setUsageOpen(false); }, [userId]);
+
 // in the chain that picks which queue fills the sheet, after ClaimRequestQueue
 ) : usageOpen && usageShown ? (
   <UsagePanel onBack={() => setUsageOpen(false)} />
 ) : (
-
-// a card after "Program credentials"
-{usageShown ? (
-  <View style={styles.card}>
-    <Text style={styles.cardLabel}>Usage</Text>
-    <Text style={styles.memberRole}>Which practices are active and what they use. Counts only.</Text>
-    <TouchableOpacity accessibilityRole="button" onPress={() => setUsageOpen(true)} style={styles.primaryButton}>
-      <Text style={styles.primaryButtonText}>See usage</Text>
-    </TouchableOpacity>
-    <Text style={styles.helpText}>Only ReferralFit platform admins see this card.</Text>
-  </View>
-) : null}
 ```
+
+and a **Usage** card after "Program credentials" ("Which practices are
+active and what they use. Counts only.", **See usage**, "Only ReferralFit
+platform admins see this card.").
 
 `usageAvailable()` is true only for a platform admin on a server that has the
 migration, and never throws. The server decides who may read either way.
@@ -392,8 +399,8 @@ edited). It fits under the section on what ReferralFit collects.
 2. **`match_run` was renamed `match_started`** (see the feature list). Say so
    if the old name is wanted.
 3. **AI level-of-care suggestions** (`runSuggestion` in
-   `FamilyAssessmentSheet.tsx`) are not counted. They could go under
-   `ai_draft` or get their own key.
+   `FamilyAssessmentSheet.tsx`) are counted under `ai_draft`, with the other
+   AI drafts. Say so if they should have their own key.
 4. **Quiet practices.** The staff screen lists practices that have at least
    one count on file. A practice that signed up and never opened a counting
    build does not appear. It could list every workspace instead.
@@ -406,7 +413,10 @@ edited). It fits under the section on what ReferralFit collects.
   migration's shape (grants, caps, transit-safety), the counting rules over
   stand-ins (batching, offline, restart, two accounts, a server without the
   function, refusals, caps), `usage.ts` over a fake Supabase, the report
-  mapping, and the staff screen's states and labels.
+  mapping, the staff screen's states and labels, and the wiring: every call
+  in the table above where the table says, each key once per action, none on
+  a render, the account told once, the send before sign-out, and the staff
+  card behind the platform-admin check.
 - `supabase test db supabase/tests/usage_counts_test.sql`: own workspace
   only, the allow-list, the caps, the server-side count, staff-only reads,
   non-staff refused, the 400 days, and counts going with the workspace.
