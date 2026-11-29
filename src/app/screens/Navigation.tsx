@@ -4,13 +4,15 @@ import { COLORS } from '../theme';
 import { AppIcon } from '../components/AppIcon';
 import type { AppModel } from '../useAppModel';
 
+// Home, Cases, Directory, Referrals. While the Match screen is up (it is not
+// a tab), the tab it was opened over stays lit.
 export function BottomNav({ app }: { app: AppModel }) {
-  const { tab, setTab, NAV_ITEMS } = app;
+  const { navTab, setTab, NAV_ITEMS } = app;
   const items = NAV_ITEMS;
   return (
     <View style={styles.bottomNav}>
       {items.map((item) => {
-        const active = tab === item.key;
+        const active = navTab === item.key;
         return (
           <TouchableOpacity key={item.key} accessibilityRole="tab" accessibilityState={{ selected: active }} accessibilityLabel={`${item.label} tab`} onPress={() => setTab(item.key)} style={styles.navItem}>
             <View style={[styles.navIconWrap, active && styles.navIconActive]}><AppIcon name={active ? item.activeIcon : item.icon} size={21} color={active ? COLORS.white : COLORS.gray} /></View>
@@ -22,9 +24,9 @@ export function BottomNav({ app }: { app: AppModel }) {
   );
 }
 
-// A wide browser window: the same tabs down the left, with Settings.
+// A wide browser window: the same four tabs down the left, with Settings.
 export function SideNav({ app }: { app: AppModel }) {
-  const { tab, setTab, setShowWorkspace, NAV_ITEMS } = app;
+  const { navTab, setTab, setShowWorkspace, NAV_ITEMS } = app;
   return (
     <View style={styles.sideNav} accessibilityRole="tablist">
       <View style={styles.sideBrand}>
@@ -32,7 +34,7 @@ export function SideNav({ app }: { app: AppModel }) {
         <Text style={styles.brandName}>ReferralFit</Text>
       </View>
       {NAV_ITEMS.map((item) => {
-        const active = tab === item.key;
+        const active = navTab === item.key;
         return (
           <Pressable
             key={item.key}

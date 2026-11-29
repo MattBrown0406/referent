@@ -468,7 +468,8 @@ export function useCaseEdits(
   const { showNewLead, caseRetries, setCaseRetries, caseFormRetry, setCaseFormRetry, caseRetriesRef } = leadState;
   const {
     showMatchExplanation, selectedMatchId, currentMatchFormRef, matchClientLabel, matchType, matchInsurance, matchNetworkPreferences, matchState,
-    matchBudget, matchTherapies, matchPopulation, matchLocationPreference, matchMustHave, placementSheet, placementCompareId,
+    matchBudget, matchTherapies, matchPopulation, matchLocationPreference, matchMustHave, placementSheet, placementCompareId, attachCase,
+    setAttachCase, attachAfterNewCaseRef, attachMatchRef,
   } = matchFormState;
   const { showDayReview } = recordings;
   const { refreshBusiness, settleOptimisticWrite, mutationSlotAvailable } = snapshotSync;
@@ -491,6 +492,11 @@ export function useCaseEdits(
     const retrying = caseFormRetry;
     const ids = retrying?.ids ?? { caseId: makeId('c'), contactId: makeId('cc'), followUpId: makeId('f') };
     const submittedForm = caseForm;
+    // Case hub: this case is being created for a match ("New case" on "Which
+    // case is this for?"). The match is attached once the case has saved.
+    // A retry of such a case keeps its match with it.
+    const attachTarget = attachAfterNewCaseRef.current ?? retrying?.attachTarget ?? null;
+    attachAfterNewCaseRef.current = null;
     if (retrying) setCaseRetries((current) => current.filter((item) => item !== retrying));
     setCaseFormRetry(null);
     const now = new Date().toISOString();
@@ -569,6 +575,7 @@ export function useCaseEdits(
             ids,
             retryable,
             form: submittedForm,
+            attachTarget,
             message: retryable
               ? 'The case did not reach the server (no connection). Nothing is lost: tap Retry when you have signal.'
               : `The case was not saved: ${describeError(error)}`,
@@ -581,7 +588,14 @@ export function useCaseEdits(
           return true;
         },
       },
-    ).then((saved) => { if (saved) afterSheetCloses(() => openCase(record.id)); });
+    ).then((saved) => {
+      if (!saved) return;
+      // Made for a match: the match is saved to the new case and the screen
+      // stays where it was (the Match screen, or Home). Otherwise the new
+      // case file opens.
+      if (attachTarget) attachMatchRef.current(attachTarget, record.id);
+      else afterSheetCloses(() => openCase(record.id));
+    });
   }
 
   function openNewCaseForm() {
@@ -592,6 +606,22 @@ export function useCaseEdits(
     setCaseFormRetry(waiting);
     setCaseForm(waiting ? waiting.form : makeEmptyCaseForm());
     setShowNewCase(true);
+    // Opened on its own (not for a match): no match waits for this case.
+    attachAfterNewCaseRef.current = null;
+  }
+
+  // Case hub: "New case" on "Which case is this for?". The usual New case
+  // form opens once that sheet has closed, titled from the match; saving it
+  // creates the case as always and then attaches the match (saveNewCase).
+  function openNewCaseForAttach(title: string) {
+    const request = attachCase;
+    if (!request) return;
+    setAttachCase(null);
+    afterSheetCloses(() => {
+      openNewCaseForm();
+      attachAfterNewCaseRef.current = request.target;
+      if (title.trim()) setCaseForm((current) => (current.title.trim() ? current : { ...current, title: title.trim() }));
+    });
   }
 
   function closeNewCaseForm() {
@@ -599,6 +629,7 @@ export function useCaseEdits(
     // leaves one still waiting for its retry alone.
     const session = caseFormRetry;
     if (session) setCaseRetries((current) => current.filter((item) => item !== session));
+    attachAfterNewCaseRef.current = null;
     setCaseFormRetry(null);
     setShowNewCase(false);
   }
@@ -977,13 +1008,13 @@ export function useCaseEdits(
     || activeCaseId || showNewCase || showNewLead || showOrgProfile || showBusinessDashboard || showGlobalDirectory || showPartnerImport || showDayReview || showMatchExplanation
     || showWorkspace || doneCard || nextStepCard || snoozeCard || showQuickAdd || contactPick || todayQuickNote
     || outreach || rejectedList || welcomeVisible || notifPrePromptVisible
-    || placementSheet || placementCompareId || showHandoffs,
+    || placementSheet || placementCompareId || showHandoffs || attachCase,
   );
   if (sheetOpenNow && !anySheetOpenRef.current) sheetOpenedCountRef.current += 1;
   anySheetOpenRef.current = sheetOpenNow;
 
   return {
-    failCaseChange, saveNewCase, openNewCaseForm, closeNewCaseForm, changeCaseStatus, readBackReopenedCase, selectCasePaymentStatus, saveCaseDetails,
+    failCaseChange, saveNewCase, openNewCaseForm, openNewCaseForAttach, closeNewCaseForm, changeCaseStatus, readBackReopenedCase, selectCasePaymentStatus, saveCaseDetails,
     saveCaseBusinessDetails, addCasePayment, saveCaseContact, removeCaseContact, senderName,
   };
 }

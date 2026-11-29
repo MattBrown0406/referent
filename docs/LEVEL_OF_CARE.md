@@ -328,18 +328,20 @@ packet is always the rules' answer, never a phone's.
 - **Case file, "Level of care" card** (before Benefits): the current
   recommendation, the chosen level, the reason for a different level, the
   date and who assessed, safety notes, up to three earlier assessments, and
-  "Start assessment" / "Reassess" and "Find placement with this level".
+  "Start assessment" / "Reassess" and "Find programs at this level"
+  (called "Find placement with this level" before 2026-11-28).
 - **The assessment** opens inside the case file's own sheet (the case
   file's native Modal swaps its contents; nothing is presented on top, per
   the iOS Fabric rule). Steps: the safety question, the six areas (five
   tappable ratings with their descriptors, a "Last time" hint on a
   reassessment, an optional note), the result (recommendation, rationale,
   safety flags, "Use recommended" or "Choose a different level" with the
-  required reason), Save, then "Find placement with this level".
-- **Find placement with this level** runs the case file's existing "Find
-  placement" (`startMatchForCase`): the case's saved match opens (or a new
-  one pre-filled from the case), with the chosen level as its level of care,
-  exactly as if it had been picked by hand. Nothing else is duplicated.
+  required reason), Save, then "Find programs at this level".
+- **Find programs at this level** runs the case file's "Find programs"
+  (`startMatchForCase`, `CASE_HUB.md`): the Match screen opens for the case
+  with its saved match (or a new one pre-filled from the case), with the
+  chosen level as its level of care, exactly as if it had been picked by
+  hand. Nothing else is duplicated.
 - **Match criteria**: when the match's case has an assessment, "Assessed:
   Inpatient - Nov 4, 2026" shows under the level of care. The level stays
   editable; moved away from the assessment, a gentle note says so (or that

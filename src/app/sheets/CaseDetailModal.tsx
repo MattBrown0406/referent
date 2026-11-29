@@ -31,20 +31,22 @@ import { LevelOfCareModal } from './LevelOfCareModal';
 import { FamilyAssessmentModal } from './FamilyAssessmentModal';
 import { renderSavedCopyNotice } from '../screens/chrome';
 import { OutreachSheetView } from './OutreachSheetView';
+import { CasePlacementSection } from './CasePlacementSection';
 import type { AppModel } from '../useAppModel';
 
 // ─── Case file modals ────────────────────────────────────────────────────
 
-// The file itself: header (status + payment), contacts with one-tap
-// actions, the timeline, documents, and linked business objects.
+// The file itself: header (status + payment), the placement work (Find
+// programs, the saved match, program answers, referrals), contacts with
+// one-tap actions, the timeline, and documents.
 export function CaseDetailModal({ app }: { app: AppModel }) {
   const {
-    setTab, partners, referrals, referralMatches, followUps, pendingCaseFieldsRef, outreach, caseContacts, caseEvents, caseDocuments,
+    partners, referralMatches, followUps, pendingCaseFieldsRef, outreach, caseContacts, caseEvents, caseDocuments,
     benefitsByCase, vobsByCase, benefitsLoadedFor, benefitsForm, vobForm, vobAnswerForm, costDaysByCase, setCostDaysByCase, benefitCostsAvailable,
     caseFileSource, caseContactForm, setCaseContactForm, caseEditForm, setCaseEditForm, caseBusinessForm, setCaseBusinessForm, casePaymentForm,
     setCasePaymentForm, timelineDraft, setTimelineDraft, timelineKind, setTimelineKind, quickNoteContact, docLabel, setDocLabel, docUploading,
     docView, caseNextStepCaseId, members, businessData, assessmentCaseId, setAssessmentCaseId, familyAssessmentCaseId, setFamilyAssessmentCaseId,
-    setLevelOfCareSeed, activeUserId, refreshBusiness, refreshAfterServerChange, caseAssessments, loadReferralMatch, activeCase,
+    setLevelOfCareSeed, activeUserId, refreshBusiness, refreshAfterServerChange, caseAssessments, activeCase,
     notePendingCaseField, takePendingCaseField, commitCaseSummary, commitCaseQuoted, commitCasePaid, flushPendingCaseFields, closeCase,
     openBenefitsEditor, openVobRequest, openVobAnswer, changeCaseStatus, selectCasePaymentStatus, removeCaseContact, openOutreachForCase,
     contactAction, addTimelineEntry, pickCaseDocument, viewCaseDocument, removeCaseDocument, startMatchForCase, teamWorkspace, pickCaseAssignee,
@@ -68,10 +70,6 @@ export function CaseDetailModal({ app }: { app: AppModel }) {
   if (familyAssessmentCaseId === activeCase.id) return FamilyAssessmentModal(app, activeCase);
   const record = activeCase;
   const colors = CASE_STATUS_COLORS[record.status];
-  const linkedMatch = referralMatches.find((item) => item.id === record.matchProfileId)
-    || referralMatches.find((item) => item.caseId === record.id)
-    || null;
-  const linkedReferrals = referrals.filter((item) => item.caseId === record.id || (linkedMatch ? item.matchProfileId === linkedMatch.id : false));
   const linkedFollowUps = followUps
     .filter((item) => item.caseId === record.id && item.status === 'open')
     .sort((a, b) => `${a.dueOn} ${a.dueTime || ''}`.localeCompare(`${b.dueOn} ${b.dueTime || ''}`));
@@ -187,6 +185,9 @@ export function CaseDetailModal({ app }: { app: AppModel }) {
               )) : <Text style={styles.caseEmptyNote}>No next step scheduled. Add one so this case does not fall through the cracks.</Text>}
             </View>
 
+            {/* Placement: Find programs, the saved match, program answers, referrals and packets — in one place */}
+            {CasePlacementSection(app, record)}
+
             <View style={styles.infoCard}>
               <View style={styles.caseSectionHeader}>
                 <Text style={styles.infoTitle}>Attribution</Text>
@@ -282,7 +283,7 @@ export function CaseDetailModal({ app }: { app: AppModel }) {
               <Text style={styles.casePaymentHint}>Enter a quote to mark the case quoted automatically. Use “Record another payment” for each coaching session or installment. Every change lands on the timeline.</Text>
             </View>
 
-            {/* Level of care: the current assessment, chosen level, and "Find placement" at it */}
+            {/* Level of care: the current assessment, chosen level, and "Find programs" at it */}
             <LevelOfCareCard
               entry={caseAssessments.entryFor(record.id)}
               nameFor={(userId) => (userId && userId === activeUserId.toLowerCase() ? 'you' : memberDisplayName(members, userId))}
@@ -539,41 +540,6 @@ export function CaseDetailModal({ app }: { app: AppModel }) {
               </View>
             ) : <Text style={styles.caseEmptyNote}>No documents yet — a photo of the insurance card is usually the first one.</Text>}
 
-            {/* Linked business objects */}
-            <Text style={styles.infoTitleStandalone}>Placement & referrals</Text>
-            <View style={styles.followUpCard}>
-              {linkedMatch ? (
-                <TouchableOpacity onPress={() => { loadReferralMatch(linkedMatch); setTab('match'); closeCase(); }} style={styles.caseLinkedRow}>
-                  <View style={styles.touchLogIcon}><AppIcon name="sparkles" size={14} color={COLORS.forest} /></View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.touchLogTitle}>Match profile: {linkedMatch.clientLabel}</Text>
-                    <Text style={styles.touchLogNote}>{linkedMatch.status}{linkedMatch.assignedPartnerId ? ` · ${partners.find((item) => item.id === linkedMatch.assignedPartnerId)?.organization || ''}` : ''}</Text>
-                  </View>
-                  <Text style={styles.caseOpenInMatch}>Open in Match</Text>
-                </TouchableOpacity>
-              ) : (
-                <TouchableOpacity onPress={() => startMatchForCase(record)} style={styles.caseLinkedRow}>
-                  <View style={styles.touchLogIcon}><AppIcon name="sparkles-outline" size={14} color={COLORS.forest} /></View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.touchLogTitle}>Find placement</Text>
-                    <Text style={styles.touchLogNote}>Start a match profile pre-filled from this case — packet sends will link back here.</Text>
-                  </View>
-                  <AppIcon name="chevron-forward" size={15} color={COLORS.gray} />
-                </TouchableOpacity>
-              )}
-              {linkedReferrals.map((referral) => {
-                const partner = partners.find((item) => item.id === referral.partnerId);
-                return (
-                  <View key={referral.id} style={styles.caseLinkedRow}>
-                    <View style={styles.touchLogIcon}><AppIcon name="paper-plane" size={14} color={COLORS.blue} /></View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.touchLogTitle}>{referral.direction} referral · {referral.clientLabel}</Text>
-                      <Text style={styles.touchLogNote}>{partner ? `${partner.organization} · ` : ''}{referral.outcome} · {shortDate(referral.date)}</Text>
-                    </View>
-                  </View>
-                );
-              })}
-            </View>
           </ScrollView>
         </KeyboardAvoidingView>
         {outreach?.origin === 'case' ? OutreachSheetView({ app }) : null}

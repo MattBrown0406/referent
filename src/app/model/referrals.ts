@@ -210,7 +210,6 @@ export function useReferralActions(
   } = matchFormState;
   const { settleOptimisticWrite, mutationSlotAvailable } = snapshotSync;
   const { applyCaseEvent } = caseFile;
-  const { loadReferralMatch, startNewReferralMatch } = matchActions;
   const {
     confirmDisclosedRelationship, licenseConcernFor, confirmLicenseConcern, buildPlacementDecision, placementRankFor, clearPendingPlacement,
   } = packetActions;
@@ -293,7 +292,6 @@ export function useReferralActions(
     let assignedMatch: ReferralMatch | null = null;
     let nextMatches = referralMatches;
     if (activeReferralMatchId) {
-      const nextActiveMatch = referralMatches.find((item) => item.status === 'Matching' && item.id !== activeReferralMatchId);
       assignedMatch = matchForReferral;
       nextMatches = referralMatches.map((item) => item.id === activeReferralMatchId
         ? {
@@ -306,8 +304,10 @@ export function useReferralActions(
           }
         : item);
       setReferralMatches(nextMatches);
-      if (nextActiveMatch) loadReferralMatch(nextActiveMatch);
-      else startNewReferralMatch();
+      // The match form stays on this case's match (now Referred, under the
+      // label the referral was saved with); it never moves on to another
+      // family's match.
+      if (selectedMatchId === activeReferralMatchId) setMatchClientLabel(referral.clientLabel);
     }
     const nextPartners = partners.map((partner) => partner.id === referral.partnerId
       ? {

@@ -42,6 +42,7 @@ import { QuickAddSheet } from './src/app/sheets/QuickAddSheet';
 import { ContactPickSheet } from './src/app/sheets/ContactPickSheet';
 import { TodayQuickNoteSheet } from './src/app/sheets/TodayQuickNoteSheet';
 import { RejectedWritesSheet } from './src/app/sheets/RejectedWritesSheet';
+import { AttachCaseSheet } from './src/app/sheets/AttachCaseSheet';
 
 export default function App() {
   const app = useAppModel();
@@ -55,7 +56,7 @@ export default function App() {
     resetAccountState, refreshAfterServerChange, refreshFromServer, pendingShares, setPendingShares, pendingShare, lastShareRef, draftMatchProfile,
     placement, integrityByPartner, matches, partnerById, handoffCaseNames, placementLabelFor, placementCostLine, placementMatchSaved,
     choosePlacementProgram, afterSheetCloses, openCase, senderName, scheduleFirstPartnerFollowUp, reloadLeadSettings, saveNewLead, closeNewLeadSheet,
-    confirmSignOut, openOrgProfileForm,
+    confirmSignOut, openOrgProfileForm, closePlacementCompare,
   } = app;
 
   if (!loaded) {
@@ -90,6 +91,7 @@ export default function App() {
       <View style={wideWeb ? styles.desktopShell : styles.appShell}>
         {wideWeb ? SideNav({ app }) : null}
         <View style={wideWeb ? styles.desktopMain : styles.screen}>
+          {/* Four tabs (Home, Cases, Directory, Referrals). Match is a screen with no tab: it opens from a case file or from Quick match on Home. */}
           <View style={wideWeb ? styles.desktopScreen : styles.screen}>{tab === 'home' ? HomeScreen({ app }) : tab === 'match' ? MatchScreen({ app }) : tab === 'cases' ? CasesScreen({ app }) : tab === 'directory' ? DirectoryScreen({ app }) : ReferralsScreen({ app })}</View>
         </View>
         {wideWeb ? null : BottomNav({ app })}
@@ -248,7 +250,7 @@ export default function App() {
         integrityFor={(partnerId) => integrityByPartner.get(partnerId)}
         familyCostLineFor={placementCostLine}
         canChoose={placementMatchSaved}
-        onClose={() => setPlacementCompareId(null)}
+        onClose={closePlacementCompare}
         onSwitch={setPlacementCompareId}
         onChoose={choosePlacementProgram}
       />
@@ -260,6 +262,7 @@ export default function App() {
       {ContactPickSheet({ app })}
       {TodayQuickNoteSheet({ app })}
       {RejectedWritesSheet({ app })}
+      {AttachCaseSheet({ app })}
     </SafeAreaView>
   );
 }

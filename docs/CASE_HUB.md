@@ -1,0 +1,160 @@
+# Case hub: start everything from the case
+
+**Status: built 2026-11-28 on branch `feat/case-hub` (from `feat/build-1.5`).
+Approved by Matt 2026-11-28. Not merged, not deployed, not in a build yet.**
+No migration, no Edge Function, no new server code: the app's screens and
+navigation changed, and saved data is read exactly as before.
+
+## What changed
+
+The bottom tabs (and the wide-web sidebar) are now **Home, Cases, Directory,
+Referrals**. Match is still there, but it is a screen you open from a case,
+not a tab of its own.
+
+| | Before | Now |
+| --- | --- | --- |
+| Tabs | Home, Match, Cases, Directory, Referrals | Home, Cases, Directory, Referrals |
+| Where a match starts | The Match tab, or "Find placement" at the bottom of a case | **Find programs** on the case file (the Placement card, under the follow-up timeline) |
+| A match with no case | Allowed: saved on its own | Not saved. **Quick match** on Home looks things up; saving asks "Which case is this for?" |
+| Saved matches at a glance | A strip of cards on the Match tab | A line on each case in Cases ("Matching" / "Referred to Cedar House"), and **Placements in progress** on Home |
+| The case's placement work | A "Match profile" row and referral rows at the bottom of the file | One **Placement** card: Find programs, the saved match, programs asked (answers N of M), referrals with packet and admit state |
+
+Everything on the Match screen itself is as it was: the criteria form, the
+ranked results, Save match, Ask programs, Explain to the family, Send packet,
+Assign & refer, Request VOB, the disclosure and license prompts, and the
+ranking (`docs/MATCHING.md`). The screen now says which case it is for
+("Programs for Henderson family") and has **Back to case** at the top left.
+
+### What the practitioner sees
+
+**A case with no match.** Open the case. The Placement card says "No match
+saved for this case yet" under a green **Find programs** button. Tap it: the
+case file closes and the Match screen opens, titled "Programs for <case>",
+already filled in from the case (its title as the label, the state named in
+the case, the plan on Benefits or a cash budget in the summary). Check the
+fields, tap **Save match** (or go straight to Ask programs / Send packet /
+Assign & refer, which save first). **Back to case** reopens the case file.
+"Find programs at this level" on the Level of care card and "See matches
+from these answers" on a finished family assessment open the same screen
+with the level or the answers filled in, as before.
+
+**A case with a saved match and answers.** The Placement card shows, under
+Find programs: the saved match ("Matching" or "Referred to <program>", then
+level, payment, state), "Programs asked · Answers 2 of 5" (tap to open the
+comparison; closing it brings the case file back), and each referral with
+"Packet sent Nov 5 · Waiting on the admit answer". Find programs opens that
+match. On the Match screen a card at the top shows the same status with
+Program answers, Send packet (once referred) and Remove.
+
+**Quick match.** On Home, **Quick match** opens the same screen with no case:
+"Quick match", "Not for a case yet", Back to Home. Criteria and the ranked
+list work as always. **Save to a case** opens "Which case is this for?": pick
+an open case and tap **Attach to this case**, or **New case** (the usual New
+case form, titled from the match; when it saves, the match is saved to it).
+Send packet, Assign & refer and Ask programs open the same sheet first, with
+the reason in plain words ("A packet goes out for a case, so the family's
+file shows what was sent. Pick the case, then tap Send packet again.").
+Once attached, the screen reads "Programs for <case>".
+
+**An old match with no case.** Home shows a small **Matches without a case**
+section (only when there are any): each one with **Attach to a case** (the
+same sheet) and **Remove** (asks first; cases and referrals are not
+deleted). Attached, it leaves the list and shows on its case. Nothing is
+attached or removed automatically, and no migration touches these rows.
+
+### Rules
+
+- **A match is saved to a case, or not at all.** `saveCurrentReferralMatch`
+  asks for the case before it writes anything, and the only write is
+  `save_match_with_case` (the one a match started from a case always used).
+- **A match never moves between cases**, and a case never gets a second
+  match: attaching is refused when either already has one. The sheet lists
+  open cases with no match.
+- **Back loses nothing without asking.** With changes to a saved match that
+  were not saved, Back asks: Save, Don't save, or Cancel. A new match not
+  saved yet, and a quick match, stay on the form as typed: coming in again
+  from the same case (or Quick match) shows them again. Leaving by a tab
+  keeps changes too (the screen says "Changes not saved yet", with Undo
+  changes). A refresh still never overwrites the form. As before, opening a
+  different case's match replaces what is on the form.
+- **The form starts blank at sign-in and launch.** It used to load the first
+  active match for the Match tab; now each way in loads its own.
+- **After a packet or an assignment the form stays on that case's match**
+  (now Referred). It used to jump to the next family's match.
+- **Removing the match on screen** clears the form and returns to the case.
+- **Account switch:** the case being picked, a match waiting for a new case,
+  the case to reopen after the answers, and the tab Back returns to are all
+  reset with the rest of the match state (`resetAccountState`).
+- **Placements in progress** lists open cases whose match is Matching, or
+  Referred with no "admitted" answer yet. In a team's Mine view it keeps
+  cases assigned to you and unassigned ones.
+
+## Where each old entry point goes
+
+Every place the code opened the Match tab (`setTab('match')`), and what it
+does now.
+
+| Old entry point | Now |
+| --- | --- |
+| The Match tab in the bar / sidebar | Gone. Cases → a case → Find programs, or Home → Quick match |
+| Case file, "Find placement" row (`startMatchForCase`, new match) | The Placement card's **Find programs**. Same pre-fill; Match opens for that case; Back reopens the case |
+| Case file, "Match profile … Open in Match" row | The same **Find programs** button (it opens the saved match) |
+| Level of care card / sheet, "Find placement with this level" | Renamed **Find programs at this level**. Same: Match for the case with the level set |
+| Family assessment, "See matches from these answers" (`startMatchFromAssessment`) | Unchanged: Match for the case, filled in from the answers, with the note above the form |
+| Answers screen, "Choose this program" (`choosePlacementProgram`) | Match opens for the request's case and the usual Send packet / Assign & refer starts; Back goes to that case. A request whose match has no case (older data) asks to attach the case first |
+| Notification tap on "a program answered", and Today → Placement requests | Unchanged: the answers screen opens over Home |
+| A refused packet or referral putting the screen back (`setTab(previous…tab)`) | Unchanged: back to the Match screen it was sent from, same Back target |
+| "New" on the saved-match strip (`startNewReferralMatch`) | Home → Quick match (or "Start over" on a quick match) |
+| A saved-match card on the strip (select, Program answers, Send packet, Remove) | The case's Placement card (status, answers) and the card at the top of its Match screen (Program answers, Send packet, Remove) |
+| Hardware back / Escape | On the Match screen with no sheet up: the same as Back (Android back button; Escape in a browser) |
+| A match removed by a teammate while it is on screen | The form clears (it used to load the next family's active match) |
+
+## Code
+
+- `src/lib/case-hub.ts`: the plain logic (which match is a case's, matches
+  without a case, the status and answers lines, placements in progress, the
+  cases a match can be attached to, the reasons shown). No React, no server.
+- `src/app/types.ts`: `Tab` is the four tabs; `Route` adds `'match'`.
+- `src/app/model/shell.ts`: `setTab` records the tab Match was opened over
+  (`matchOrigin`); `navTab` keeps that tab lit while Match is up.
+- `src/app/model/match.ts`: `closeMatchScreen` (Back), `openQuickMatch`,
+  `requireMatchCase`, `openAttachCase` / `attachMatchToCase`,
+  `openCaseAnswers` / `closePlacementCompare`, and the case check in
+  `saveCurrentReferralMatch`.
+- `src/app/model/cases.ts`: `openNewCaseForAttach`; `saveNewCase` attaches
+  the waiting match once the case has saved.
+- `src/app/sheets/CasePlacementSection.tsx` (the case's Placement card),
+  `src/app/sheets/AttachCaseSheet.tsx` ("Which case is this for?"),
+  `src/app/screens/MatchScreen.tsx`, `HomeScreen.tsx`, `CasesScreen.tsx`,
+  `Navigation.tsx`.
+- Tests: `scripts/case-hub-test.mjs` (in `npm test`).
+
+For whoever adds usage counts: a match now starts in `startMatchForCase`
+(from a case), `openQuickMatch` (Home) and `startNewReferralMatch` ("Start
+over" on a quick match); it is saved in `saveCurrentReferralMatch` only.
+
+## App Store screenshots to re-shoot
+
+Any screenshot that shows the tab bar now shows four tabs, so every
+full-screen shot with the bar visible should be taken again (iPhone and
+iPad). In particular:
+
+1. **Home / Today**: four tabs; Quick match; Placements in progress.
+2. **Match**: no longer a tab. Shoot it opened from a case: "Programs for
+   <case>" with Back to case, the status card, criteria and ranked programs.
+3. **Case file**: the Placement card with Find programs, the saved match,
+   "Programs asked · Answers N of M", and a referral with its packet line.
+4. **Cases list**: rows with the "Matching" / "Referred to <program>" line.
+5. **Directory** and **Referrals**: unchanged screens, new tab bar.
+6. Optional: "Which case is this for?" from a Quick match.
+
+The App Review notes and the demo-account steps that say "Match tab" are
+listed in `APP_REVIEW.md` section 3d.
+
+## Not checked on a device
+
+Built and tested with the type check, the regex and logic tests, and web and
+iOS exports. The sign-in screen was opened in a browser. The signed-in flows
+above were **not** tapped through on a phone or in a signed-in browser: do
+that before a build goes out (a case with no match, a case with answers,
+Quick match → New case, attaching an old match, Back from each).

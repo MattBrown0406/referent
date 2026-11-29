@@ -127,7 +127,7 @@ by `scripts/usage-test.mjs`, so the three cannot drift apart.
 | `case_closed` | Cases closed | a case moves to closed or lost |
 | `partner_added` | Partners added | a partner is added by hand or from the directory |
 | `partners_imported` | Partner imports | an import from contacts or a file adds or links partners (once per import) |
-| `match_started` | Matches started | a new match is started, or Find placement is used on a case |
+| `match_started` | Matches started | a new match is started (Quick match on Home), or Find programs is used on a case |
 | `match_saved` | Matches saved | a match is saved |
 | `match_from_assessment` | Matches from family answers | "See matches from these answers" fills the match form |
 | `explain_opened` | Family explanations opened | the explanation for the family is opened |
@@ -287,6 +287,7 @@ what is waiting; back in front it counts a new day's `app_opened`.
 | `partners_imported` | `App.tsx` | `onImported` prop of `<PartnerImportSheet>` | `if (result.added \|\| result.linked) countUse('partners_imported');` (once per import, not per partner). |
 | `match_started` | `App.tsx` | `startNewReferralMatch` | First line. |
 | | `App.tsx` | `startMatchForCase` | First line (covers a case's saved match being opened and a new one being started). |
+| | `App.tsx` | `openQuickMatch` | First line. Since the case hub (2026-11-28, `CASE_HUB.md`) a match with no case starts from Quick match on Home; `startNewReferralMatch` is now only "Start over" on a quick match. |
 | `match_saved` | `App.tsx` | `saveCurrentReferralMatch` | After `const saved = await settleOptimisticWrite(`...`)`: `if (saved) countUse('match_saved');`. |
 | `match_from_assessment` | `App.tsx` | `startMatchFromAssessment` | First line of its inner `fill` function (so a cancelled "Update the saved match?" is not counted). |
 | `explain_opened` | `src/lib/MatchExplanationSheet.tsx` | the first `useEffect` (it bumps `openingRef.current`) | Right after `if (!visible) return;`. |

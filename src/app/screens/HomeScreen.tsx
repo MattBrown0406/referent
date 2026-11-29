@@ -6,6 +6,7 @@ import { aiKeysSupported } from '../../lib/outreach-api';
 import { credentialWatchSubtitle } from '../../lib/integrity';
 import { IS_WEB } from '../../lib/web-layout';
 import { placementTodayItems } from '../../lib/placement-requests';
+import { matchCriteriaLine, matchStatusLine, placementsInProgress } from '../../lib/case-hub';
 import { type TodayScope, formatWaiting, minutesWaiting, TodayCard } from '../../lib/today';
 import { pendingLeadLabel } from '../../lib/pending-leads';
 import { isOpenCase } from '../../lib/cases';
@@ -157,6 +158,79 @@ export function PlacementTodaySection({ app }: { app: AppModel }) {
   ) : null;
 }
 
+// Rows of "Placements in progress" before the rest is left to the Cases tab.
+const PLACEMENT_ROWS_SHOWN = 8;
+
+// Case hub: placements at a glance. One row per open case with placement
+// work under way (case title, Matching / Referred to a program, answers N of
+// M); a row opens the case file, where Find programs is.
+export function PlacementsInProgressSection({ app }: { app: AppModel }) {
+  const { cases, casePlacements, activeUserId, teamWorkspace, todayScope, setTab, openCaseById } = app;
+  const rows = placementsInProgress({ cases, placements: casePlacements, now: new Date(), mine: teamWorkspace && todayScope === 'mine' ? activeUserId : null });
+  if (!rows.length) return null;
+  const more = rows.length - PLACEMENT_ROWS_SHOWN;
+  return (
+    <View style={styles.todaySection}>
+      <Text style={styles.todaySectionHeader}>🏥 PLACEMENTS IN PROGRESS</Text>
+      <View style={styles.credentialWatchCard}>
+        {rows.slice(0, PLACEMENT_ROWS_SHOWN).map((row, index) => (
+          <TouchableOpacity
+            key={row.caseId}
+            accessibilityRole="button"
+            accessibilityLabel={`${row.title}. ${row.status}${row.answers ? `. ${row.answers}` : ''}. Open the case.`}
+            onPress={() => openCaseById(row.caseId)}
+            style={[styles.credentialWatchRow, index === 0 && styles.placementTodayFirstRow]}
+          >
+            <View style={{ flex: 1 }}>
+              <Text numberOfLines={1} style={styles.credentialWatchName}>{row.title}</Text>
+              <Text numberOfLines={1} style={styles.credentialWatchLine}>{row.status}{row.answers ? ` · ${row.answers}` : ''}</Text>
+            </View>
+            <AppIcon name="chevron-forward" size={16} color={COLORS.gray} />
+          </TouchableOpacity>
+        ))}
+        {more > 0 ? (
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel={`${more} more in progress. Open Cases.`} onPress={() => setTab('cases')} style={styles.credentialWatchRow}>
+            <Text style={[styles.credentialWatchLine, { flex: 1 }]}>{more} more. Each case shows its placement line in Cases.</Text>
+            <AppIcon name="chevron-forward" size={16} color={COLORS.gray} />
+          </TouchableOpacity>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+// Case hub: saved matches with no case (made before a match had to belong
+// to a case). Listed here once, each to attach to a case or remove. Nothing
+// removes or changes them on its own.
+export function MatchesWithoutCaseSection({ app }: { app: AppModel }) {
+  const { orphanMatches, partnerById, openAttachCase, removeReferralMatch } = app;
+  if (!orphanMatches.length) return null;
+  return (
+    <View style={styles.todaySection}>
+      <Text style={styles.todaySectionHeader}>🧩 MATCHES WITHOUT A CASE</Text>
+      <View style={styles.credentialWatchCard}>
+        <Text style={styles.credentialWatchIntro}>Saved before matches belonged to a case. Attach each one to its case, or remove it. Nothing is removed for you.</Text>
+        {orphanMatches.map((item) => (
+          <View key={item.id} style={styles.orphanMatchRow}>
+            <Text numberOfLines={1} style={styles.credentialWatchName}>{item.clientLabel}</Text>
+            <Text numberOfLines={1} style={styles.credentialWatchLine}>{matchStatusLine(item, item.assignedPartnerId ? partnerById.get(item.assignedPartnerId)?.organization : undefined)} · {matchCriteriaLine(item)}</Text>
+            <View style={styles.orphanMatchActions}>
+              <TouchableOpacity accessibilityLabel={`Attach ${item.clientLabel} to a case`} accessibilityRole="button" style={styles.savedMatchAnswersButton} onPress={() => openAttachCase({ kind: 'saved', matchId: item.id }, 'orphan')}>
+                <AppIcon name="folder-open-outline" size={13} color={COLORS.forest} />
+                <Text style={styles.savedMatchPacketButtonText}>Attach to a case</Text>
+              </TouchableOpacity>
+              <TouchableOpacity accessibilityLabel={`Remove ${item.clientLabel} from matches without a case`} accessibilityRole="button" style={styles.savedMatchRemoveButton} onPress={() => removeReferralMatch(item)}>
+                <AppIcon name="close-circle-outline" size={14} color={COLORS.coral} />
+                <Text style={styles.savedMatchRemoveButtonText}>Remove</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+}
+
 // Today Command Center — the prioritized daily operating list. The old
 // home told you what happened; this one tells you WHAT TO DO NEXT.
 export function HomeScreen({ app }: { app: AppModel }) {
@@ -164,7 +238,7 @@ export function HomeScreen({ app }: { app: AppModel }) {
     setTab, partners, setSelectedPartner, cases, todayRowLimits, showHomeMore, setShowHomeMore, setShowQuickAdd, setShowNewLead, leadRetries,
     setLeadSheetRetry, setTodayScopeChoice, setShowDayReview, setDayReviewRecorder, fieldyWaiting, waitingRecorder, waitingLine, totals,
     lastReferralByPartner, credentialWatch, partnerById, recentReferrals, openReferral, openCase, teamWorkspace, todayScope, todaySections,
-    openNewLeadSheet, todayCounts,
+    openNewLeadSheet, todayCounts, openQuickMatch,
   } = app;
   const loadLine = todayCounts.actions === 0
     ? 'Nothing on the list — enjoy the quiet, or add something below.'
@@ -293,6 +367,21 @@ export function HomeScreen({ app }: { app: AppModel }) {
           </TouchableOpacity>
         ) : null}
 
+        {/* Quick match: look something up with no case. The Match screen itself opens from a case file. */}
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel="Quick match: look up programs with no case"
+          style={[styles.globalDirectoryBanner, styles.quickMatchBanner]}
+          onPress={openQuickMatch}
+        >
+          <AppIcon name="sparkles-outline" size={20} color={COLORS.forest} />
+          <View style={styles.globalDirectoryCopy}>
+            <Text style={[styles.globalDirectoryTitle, styles.quickMatchTitle]}>Quick match</Text>
+            <Text style={styles.globalDirectorySubtitle}>Look up programs with no case. For a family you are working with, open their case and tap Find programs.</Text>
+          </View>
+          <AppIcon name="chevron-forward" size={18} color={COLORS.gray} />
+        </TouchableOpacity>
+
         {todaySections.today.length ? (
           <View style={styles.todaySection}>
             <Text style={styles.todaySectionHeader}>📞 TODAY</Text>
@@ -309,7 +398,11 @@ export function HomeScreen({ app }: { app: AppModel }) {
           </View>
         ) : null}
 
+        {PlacementsInProgressSection({ app })}
+
         {PlacementTodaySection({ app })}
+
+        {MatchesWithoutCaseSection({ app })}
 
         {credentialWatch.length ? (
           <View style={styles.todaySection}>

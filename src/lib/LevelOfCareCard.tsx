@@ -133,12 +133,12 @@ function CurrentAssessment({ assessment, nameFor, onFindPlacement }: { assessmen
       ) : null}
       <TouchableOpacity
         accessibilityRole="button"
-        accessibilityLabel={`Find placement at ${LEVEL_LABELS[assessment.chosenLevel]}`}
+        accessibilityLabel={`Find programs at ${LEVEL_LABELS[assessment.chosenLevel]}`}
         onPress={() => onFindPlacement(assessment.chosenLevel)}
         style={styles.secondaryButton}
       >
         <Ionicons name="sparkles-outline" size={15} color={COLORS.forest} />
-        <Text style={styles.secondaryButtonText}>Find placement with this level</Text>
+        <Text style={styles.secondaryButtonText}>Find programs at this level</Text>
       </TouchableOpacity>
     </>
   );

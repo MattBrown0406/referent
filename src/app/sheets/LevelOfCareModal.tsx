@@ -8,7 +8,7 @@ import type { AppModel } from '../useAppModel';
 
 // Level-of-care assessment (src/lib/LevelOfCareSheet.tsx), inside the case
 // file's own native Modal: CaseDetailModal swaps the contents, so nothing
-// is ever presented over the case sheet. "Find placement with this level"
+// is ever presented over the case sheet. "Find programs at this level"
 // closes the case file and opens the match through startMatchForCase.
 export function LevelOfCareModal(app: AppModel, record: CaseRecord) {
   const {

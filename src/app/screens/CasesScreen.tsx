@@ -13,9 +13,12 @@ import { renderRefreshControl, renderHeader, renderRefreshNotice, renderSavedCop
 
 // Case list row shared by the main list and search results. The primary
 // contact shown on the card comes from the workspace-wide contact list
-// loaded with the cases, so it shows without opening the file.
+// loaded with the cases, so it shows without opening the file. A case with
+// placement work shows it on one line: "Matching" or "Referred to <program>"
+// (src/lib/case-hub.ts).
 export function CaseRow(app: AppModel, { record, lastInGroup }: { record: CaseRecord; lastInGroup?: boolean }) {
-  const { primaryContactByCase, openCase } = app;
+  const { primaryContactByCase, casePlacements, openCase } = app;
+  const placement = casePlacements.get(record.id);
   const colors = CASE_STATUS_COLORS[record.status];
   const primary = primaryContactByCase.get(record.id);
   return (
@@ -30,6 +33,7 @@ export function CaseRow(app: AppModel, { record, lastInGroup }: { record: CaseRe
         <Text numberOfLines={1} style={styles.caseRowMeta}>
           {primary ? `${primary.name}${primary.phone ? ` · ${primary.phone}` : ''} · ` : ''}active {relativeActivity(record.updatedAt)}
         </Text>
+        {placement ? <Text numberOfLines={1} style={styles.caseRowPlacement} accessibilityLabel={`Placement: ${placement.status}`}>{placement.status}</Text> : null}
       </View>
       <AppIcon name="chevron-forward" size={16} color={COLORS.gray} />
     </TouchableOpacity>

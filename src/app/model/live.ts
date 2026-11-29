@@ -14,6 +14,7 @@ import {
 import { BedOptions, typesForPartner } from '../../lib/matching';
 import { describeError } from '../../lib/errors';
 import { overlayOpen } from '../../lib/overlay';
+import { caseIdForMatch } from '../../lib/case-hub';
 import { readSharedNote, useIncomingShare } from '../../lib/share-receiver';
 import { shareKey, SHARE_UNREADABLE_MESSAGE, type SharedNote, type SharedPayload } from '../../lib/share-intake';
 import { fetchListingBeds } from '../../lib/directory';
@@ -381,12 +382,12 @@ export function useLiveData(
   }), [selectedMatchId, matchType, matchState, matchInsurance, matchNetworkPreferences, matchBudget, matchTherapies, matchMustHave, matchPopulation, matchLocationPreference]);
 
   // The case behind the match profile on screen (a saved profile's case, or
-  // the case "Find placement" started from). Its VOB answers label the
+  // the case "Find programs" started from). Its VOB answers label the
   // results; "Request VOB" lands there.
   const matchCaseId = useMemo(() => {
     const saved = selectedMatchId ? referralMatches.find((item) => item.id === selectedMatchId) : undefined;
-    return saved?.caseId || pendingCaseMatchId || null;
-  }, [selectedMatchId, referralMatches, pendingCaseMatchId]);
+    return (saved ? caseIdForMatch(saved, cases) : null) || pendingCaseMatchId || null;
+  }, [selectedMatchId, referralMatches, pendingCaseMatchId, cases]);
   const matchCaseVobs = matchCaseId ? vobsByCase[matchCaseId] || [] : [];
   useEffect(() => {
     if (tab !== 'match' || !matchCaseId || benefitsLoadedFor[matchCaseId]) return;

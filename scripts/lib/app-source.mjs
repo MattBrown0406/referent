@@ -54,6 +54,8 @@ const ORDER = [
   'src/app/screens/ReferralsScreen.tsx',
   'src/app/screens/Navigation.tsx',
   'src/app/sheets/CaseDetailModal.tsx',
+  'src/app/sheets/CasePlacementSection.tsx',
+  'src/app/sheets/AttachCaseSheet.tsx',
   'src/app/sheets/NewCaseModal.tsx',
   'src/app/sheets/EditCaseModal.tsx',
   'src/app/sheets/CaseBusinessDetailsModal.tsx',

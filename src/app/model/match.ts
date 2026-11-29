@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react';
-import { Alert, TextInput } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Alert, BackHandler, TextInput } from 'react-native';
 import {
   ClientPopulation,
   InsuranceNetworkPreference,
@@ -15,6 +15,8 @@ import {
 import { defaultMustHaveNeeds, placementCandidates, scoreProgram, trackRecordPrior } from '../../lib/matching';
 import { type BedFor } from '../../lib/beds';
 import { overlayOpen } from '../../lib/overlay';
+import { IS_WEB } from '../../lib/web-layout';
+import { caseIdForMatch, matchFieldsDiffer, matchForCase, type AttachReason } from '../../lib/case-hub';
 import type { LevelOfCareSeed } from '../../lib/LevelOfCareSheet';
 import { type CardReading } from '../../lib/card-reading';
 import { type ListingBedsStatus } from '../../lib/directory';
@@ -26,10 +28,11 @@ import { type PlacementRequest, type PlacementRequestView } from '../../lib/plac
 import { type PlacementLevel } from '../../lib/level-of-care';
 import { matchFromAssessment } from '../../lib/assessment-match';
 import type { Answers } from '../../lib/assessment-schema';
-import { createMatchProfile, deleteMatchProfile, saveMatchWithCase, updateMatchProfile } from '../../lib/store';
+import { deleteMatchProfile, saveMatchWithCase } from '../../lib/store';
 import { CaseRecord } from '../../lib/cases';
 import { emptyReferral } from '../constants';
 import { makeId } from '../helpers/async';
+import type { AttachCaseRequest, AttachCaseTarget } from '../types';
 import { partnerTypeLabel } from '../helpers/partners';
 import type { ShellStateModel } from './shell';
 import type { SessionStateModel, SnapshotSyncModel } from './session';
@@ -97,6 +100,18 @@ export function useMatchFormState() {
   // the one open and reads the plan as it is now.
   const cardReadRef = useRef<(caseId: string, reading: CardReading) => void>(() => undefined);
   const matchClientLabelRef = useRef<TextInput>(null);
+  // Case hub (src/lib/case-hub.ts): a saved match belongs to a case. "Which
+  // case is this for?" (AttachCaseSheet) is up while this is set.
+  const [attachCase, setAttachCase] = useState<AttachCaseRequest | null>(null);
+  // "New case" picked there: the match waiting for the case being typed. It
+  // is taken when that form is saved and dropped when it is cancelled.
+  const attachAfterNewCaseRef = useRef<AttachCaseTarget | null>(null);
+  // Attaching after a new case has saved runs in the newest render (the
+  // match form may have changed while the case was saving).
+  const attachMatchRef = useRef<(target: AttachCaseTarget, caseId: string) => void>(() => undefined);
+  // Program answers opened from a case file: the case to reopen when the
+  // answers close.
+  const compareReturnCaseRef = useRef<string | null>(null);
 
   return {
     showMatchExplanation, setShowMatchExplanation, selectedMatchId, setSelectedMatchId, selectedMatchIdRef, appliedMatchFormRef, currentMatchFormRef,
@@ -106,14 +121,15 @@ export function useMatchFormState() {
     setBedFor, listingBeds, setListingBeds, credentialsNonce, setCredentialsNonce, placementSheet, setPlacementSheet, placementCompareId,
     setPlacementCompareId, pendingPlacementChoice, setPendingPlacementChoice, assessmentCaseId, setAssessmentCaseId, familyAssessmentCaseId,
     setFamilyAssessmentCaseId, levelOfCareSeed, setLevelOfCareSeed, matchFromAnswers, setMatchFromAnswers, assessmentBackRef, cardReadRef,
-    matchClientLabelRef,
+    matchClientLabelRef, attachCase, setAttachCase, attachAfterNewCaseRef, attachMatchRef, compareReturnCaseRef,
   };
 }
 
 export type MatchFormStateModel = ReturnType<typeof useMatchFormState>;
 
-// The match form and saved matches, asking programs about a placement, and
-// starting a match from a case file.
+// The match form and saved matches, asking programs about a placement,
+// starting a match from a case file or as a Quick match, and giving a match
+// its case.
 export function useMatchActions(
   shellState: ShellStateModel,
   sessionState: SessionStateModel,
@@ -127,7 +143,7 @@ export function useMatchActions(
   caseFile: CaseFileModel,
   lookups: LookupsModel,
 ) {
-  const { setTab, anySheetOpenRef, screenOpenings } = shellState;
+  const { tab, setTab, matchOrigin, anySheetOpenRef, screenOpenings } = shellState;
   const { activeUserId, afterSheetCloses } = sessionState;
   const {
     partners, referrals, setReferrals, referralMatches, setReferralMatches, touches, selectedPartner, setSelectedPartner, setShowAddReferral,
@@ -141,12 +157,210 @@ export function useMatchActions(
     selectedMatchId, setSelectedMatchId, matchClientLabel, setMatchClientLabel, matchType, setMatchType, matchInsurance, setMatchInsurance,
     matchNetworkPreferences, setMatchNetworkPreferences, matchState, setMatchState, matchBudget, setMatchBudget, matchTherapies, setMatchTherapies,
     matchPopulation, setMatchPopulation, matchLocationPreference, matchMustHave, setMatchMustHave, setPlacementSheet, setPlacementCompareId,
-    setPendingPlacementChoice, setMatchFromAnswers, matchClientLabelRef,
+    setPendingPlacementChoice, setMatchFromAnswers, matchClientLabelRef, attachCase, setAttachCase, attachMatchRef, compareReturnCaseRef,
   } = matchFormState;
   const { settleOptimisticWrite, mutationSlotAvailable, applyMatchToForm } = snapshotSync;
-  const { closeCase } = caseFile;
+  const { closeCase, openCase } = caseFile;
   const { caseAssessments, integrityByPartner, matches, caseById } = lookups;
   const activeReferralMatches = referralMatches.filter((item) => item.status === 'Matching' || item.status === 'Referred');
+
+  // ─── Case hub ────────────────────────────────────────────────────────────
+  // Match is a screen, not a tab. It opens for a case ("Find programs" on the
+  // case file) or as a Quick match from Home, and its Back returns to the
+  // case (reopened) or to the tab it was opened over.
+
+  // The saved match on the form, and the case the form's match is for: the
+  // saved match's case, else the case "Find programs" started from.
+  const selectedSavedMatch = selectedMatchId ? referralMatches.find((item) => item.id === selectedMatchId) : undefined;
+  const formCaseId = (selectedSavedMatch ? caseIdForMatch(selectedSavedMatch, cases) : null) || pendingCaseMatchId || null;
+  const matchCase = formCaseId ? caseById.get(formCaseId) ?? null : null;
+  // Criteria changed since the match was saved. They stay on the form when
+  // the practitioner goes Back and comes in again from the same case.
+  const matchFormEdited = Boolean(selectedSavedMatch) && matchFieldsDiffer(
+    {
+      clientLabel: matchClientLabel,
+      levelOfCare: matchType as ReferralMatch['levelOfCare'],
+      state: matchState,
+      insurance: matchInsurance,
+      networkPreferences: matchNetworkPreferences,
+      maxBudget: matchInsurance === 'Cash pay' ? parseWholeDollars(matchBudget) || undefined : undefined,
+      therapies: matchTherapies,
+      mustHaveTherapies: matchMustHave.filter((need) => matchTherapies.includes(need)),
+      population: matchPopulation,
+      locationPreference: matchLocationPreference,
+    },
+    {
+      clientLabel: selectedSavedMatch?.clientLabel || '',
+      levelOfCare: selectedSavedMatch?.levelOfCare || 'Any type',
+      state: selectedSavedMatch?.state || 'ANY',
+      insurance: selectedSavedMatch?.insurance || 'Cash pay',
+      networkPreferences: selectedSavedMatch?.networkPreferences?.length ? selectedSavedMatch.networkPreferences : ['In-network'],
+      maxBudget: selectedSavedMatch?.maxBudget || undefined,
+      therapies: selectedSavedMatch?.therapies || [],
+      mustHaveTherapies: selectedSavedMatch ? (selectedSavedMatch.mustHaveTherapies ?? defaultMustHaveNeeds(selectedSavedMatch.therapies)) : [],
+      population: selectedSavedMatch?.population || 'Any',
+      locationPreference: selectedSavedMatch?.locationPreference || 'No preference',
+    },
+  );
+
+  // Back on the Match screen: the case file of the match on screen, opened
+  // again over the tab Match came from; with no case, just that tab. The
+  // form is left as it is, so nothing typed is lost by going back.
+  // Changes to a saved match that were not saved: Back asks first (Save,
+  // Don't save, Cancel), so they are never dropped or left behind unnoticed.
+  function closeMatchScreen() {
+    if (matchFormEdited) {
+      Alert.alert('Save your changes?', 'You changed this match and did not save it.', [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Don’t save', style: 'destructive', onPress: () => { undoMatchEdits(); leaveMatchScreen(true); } },
+        { text: 'Save', onPress: () => { void saveCurrentReferralMatch().then((saved) => { if (saved) leaveMatchScreen(true); }); } },
+      ]);
+      return;
+    }
+    leaveMatchScreen(false);
+  }
+
+  // `afterAlert`: the case file presents once the alert has gone away.
+  function leaveMatchScreen(afterAlert: boolean) {
+    const backToCase = matchCase?.id ?? null;
+    setTab(matchOrigin);
+    if (!backToCase) return;
+    if (afterAlert) afterSheetCloses(() => openCase(backToCase));
+    else openCase(backToCase);
+  }
+
+  // Quick match on Home: the same screen with no case attached. A quick
+  // match still being worked on stays as it was; anything else on the form
+  // (a case's match) is cleared first.
+  function openQuickMatch() {
+    if (selectedMatchId || pendingCaseMatchId) applyMatchToForm(null);
+    setTab('match');
+  }
+
+  // "Start over" on a quick match: a blank form, as a new match starts.
+  function clearQuickMatch() {
+    startNewReferralMatch();
+  }
+
+  // Put the saved match back on the form, dropping the changes not saved.
+  function undoMatchEdits() {
+    if (selectedSavedMatch) applyMatchToForm(selectedSavedMatch);
+  }
+
+  // "Which case is this for?" One sheet at a time: it waits for a sheet that
+  // is closing.
+  function openAttachCase(target: AttachCaseTarget, reason: AttachReason) {
+    const request: AttachCaseRequest = { target, reason, caseId: null };
+    if (anySheetOpenRef.current || overlayOpen()) {
+      afterSheetCloses(() => setAttachCase(request));
+      return;
+    }
+    setAttachCase(request);
+  }
+
+  // Sending a packet, assigning, or asking programs needs the match's case
+  // first. With none, the sheet says why and the step stops there.
+  function requireMatchCase(reason: AttachReason): boolean {
+    if (formCaseId) return true;
+    openAttachCase({ kind: 'form' }, reason);
+    return false;
+  }
+
+  // Give a match its case. The match on the form is saved with it (the usual
+  // save); a saved match that had none (older data) is written again with
+  // the case, the same write a match started from a case file uses.
+  // A match that has a case by now keeps it, and a case that has a match by
+  // now is not given a second one: either can change while a new case saves.
+  function attachMatchToCase(target: AttachCaseTarget, caseId: string) {
+    const record = cases.find((item) => item.id === caseId);
+    if (!record) return;
+    const match = target.kind === 'saved' ? referralMatches.find((item) => item.id === target.matchId) : selectedSavedMatch;
+    if (target.kind === 'saved' ? !match || Boolean(caseIdForMatch(match, cases)) : Boolean(formCaseId)) return;
+    const caseMatch = matchForCase(record, referralMatches);
+    if (caseMatch && caseMatch.id !== match?.id) {
+      Alert.alert('This case already has a match', `Open ${record.title} and tap Find programs to work on its match.`);
+      return;
+    }
+    if (target.kind === 'form') {
+      void saveCurrentReferralMatch(caseId);
+      return;
+    }
+    if (!match) return;
+    if (!mutationSlotAvailable('The match')) return;
+    const now = new Date().toISOString();
+    const attached: ReferralMatch = { ...match, caseId, updatedAt: now };
+    const previousMatches = referralMatches;
+    const previousCases = cases;
+    const nextMatches = previousMatches.map((item) => (item.id === match.id ? attached : item));
+    const nextCases = previousCases.map((item) => (item.id === caseId ? { ...item, matchProfileId: match.id, updatedAt: now } : item));
+    setReferralMatches(nextMatches);
+    setCases(nextCases);
+    void settleOptimisticWrite(
+      () => saveMatchWithCase(attached, caseId, activeUserId),
+      { partners, referrals, referralMatches: nextMatches, touches, followUps, scorecards },
+      { partners, referrals, referralMatches: previousMatches, touches, followUps, scorecards },
+      () => {
+        setReferralMatches(previousMatches);
+        setCases(previousCases);
+      },
+      'The match',
+    );
+  }
+  attachMatchRef.current = attachMatchToCase;
+
+  // "Attach" on the sheet, with a case picked.
+  function confirmAttachCase() {
+    const request = attachCase;
+    if (!request?.caseId) return;
+    setAttachCase(null);
+    attachMatchToCase(request.target, request.caseId);
+  }
+
+  // Program answers from the case file: the file closes (one sheet at a
+  // time), the answers open, and closing them brings the file back.
+  function openCaseAnswers(caseId: string, requestId: string) {
+    closeCase();
+    afterSheetCloses(() => {
+      compareReturnCaseRef.current = caseId;
+      setPlacementCompareId(requestId);
+    });
+  }
+
+  function closePlacementCompare() {
+    const backToCase = compareReturnCaseRef.current;
+    compareReturnCaseRef.current = null;
+    setPlacementCompareId(null);
+    if (backToCase) afterSheetCloses(() => openCase(backToCase));
+  }
+
+  // Match is a full screen, not a sheet: Android's back button, and Escape
+  // in a browser, are its Back while no sheet, picker or dialog is up.
+  const closeMatchScreenRef = useRef(closeMatchScreen);
+  closeMatchScreenRef.current = closeMatchScreen;
+  useEffect(() => {
+    if (tab !== 'match') return undefined;
+    const goBack = () => {
+      if (anySheetOpenRef.current || overlayOpen()) return false;
+      closeMatchScreenRef.current();
+      return true;
+    };
+    if (!IS_WEB) {
+      const hardwareBack = BackHandler.addEventListener('hardwareBackPress', goBack);
+      return () => hardwareBack.remove();
+    }
+    if (typeof document === 'undefined') return undefined;
+    // On key up, as the browser's sheets close on Escape: a dropdown or a
+    // dialog that is up takes the key (it is still in the page here), and
+    // the case file this Back opens is not closed by the same key press.
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (document.querySelector('[aria-modal="true"]')) return;
+      goBack();
+    };
+    document.addEventListener('keyup', onEscape);
+    return () => document.removeEventListener('keyup', onEscape);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
 
   function loadReferralMatch(referralMatch: ReferralMatch) {
     applyMatchToForm(referralMatch);
@@ -197,13 +411,19 @@ export function useMatchActions(
             const nextMatches = previousMatches.filter((match) => match.id !== item.id);
             const nextCases = previousCases.map((record) => record.matchProfileId === item.id ? { ...record, matchProfileId: undefined } : record);
             const nextReferrals = previousReferrals.map((referral) => referral.matchProfileId === item.id ? { ...referral, matchProfileId: undefined } : referral);
-            const nextActive = nextMatches.find((match) => match.status === 'Matching' || match.status === 'Referred');
             setReferralMatches(nextMatches);
             setCases(nextCases);
             setReferrals(nextReferrals);
+            // The match on screen is gone: the form clears (never another
+            // family's match) and the Match screen goes back to the case.
             if (selectedMatchId === item.id) {
-              if (nextActive) loadReferralMatch(nextActive);
-              else startNewReferralMatch();
+              const leaveTo = tab === 'match' ? (item.caseId && caseById.has(item.caseId) ? item.caseId : null) : undefined;
+              applyMatchToForm(null);
+              if (leaveTo !== undefined) {
+                setTab(matchOrigin);
+                // The case file presents once this alert has gone away.
+                if (leaveTo) afterSheetCloses(() => openCase(leaveTo));
+              }
             }
             void settleOptimisticWrite(
               () => deleteMatchProfile(item.id, activeUserId),
@@ -224,19 +444,31 @@ export function useMatchActions(
     );
   }
 
-  async function saveCurrentReferralMatch(): Promise<ReferralMatch | null> {
-    if (!matchClientLabel.trim()) {
+  // A match is always saved to a case. `attachCaseId` is the case picked on
+  // "Which case is this for?"; with no case at all (a Quick match), that
+  // sheet opens and nothing is saved yet.
+  async function saveCurrentReferralMatch(attachCaseId?: string): Promise<ReferralMatch | null> {
+    const existing = referralMatches.find((item) => item.id === selectedMatchId);
+    // A match started from a case file (Find programs) inherits its case.
+    // A case the match already has always wins: attaching never moves a
+    // match from one case to another.
+    const linkedCaseId = pendingCaseMatchId || (existing ? caseIdForMatch(existing, cases) : null) || attachCaseId;
+    if (!linkedCaseId) {
+      openAttachCase({ kind: 'form' }, 'save');
+      return null;
+    }
+    // Attached with no label typed: the case's title, as a match started
+    // from the case file gets.
+    const clientLabel = matchClientLabel.trim() || (attachCaseId === linkedCaseId ? (caseById.get(linkedCaseId)?.title || '').trim() : '');
+    if (!clientLabel) {
       Alert.alert('Name this match', 'Add a private client or family label so you can return to it later.');
       return null;
     }
     if (!mutationSlotAvailable('The match')) return null;
-    const existing = referralMatches.find((item) => item.id === selectedMatchId);
     const now = new Date().toISOString();
-    // A match started from a case file (Find placement) inherits its case.
-    const linkedCaseId = pendingCaseMatchId || existing?.caseId;
     const referralMatch: ReferralMatch = {
       id: existing?.id || makeId('m'),
-      clientLabel: matchClientLabel.trim(),
+      clientLabel,
       levelOfCare: matchType as ReferralMatch['levelOfCare'],
       state: matchState,
       insurance: matchInsurance,
@@ -251,24 +483,22 @@ export function useMatchActions(
       updatedAt: now,
       assignedPartnerId: existing?.assignedPartnerId,
       referralId: existing?.referralId,
-      caseId: linkedCaseId || undefined,
+      caseId: linkedCaseId,
     };
     const previousMatches = referralMatches;
     const previousCases = cases;
     const previousSelectedMatchId = selectedMatchId;
     const previousPendingCaseMatchId = pendingCaseMatchId;
+    const previousClientLabel = matchClientLabel;
     const nextMatches = [referralMatch, ...previousMatches.filter((item) => item.id !== referralMatch.id)];
-    const nextCases = linkedCaseId
-      ? previousCases.map((item) => item.id === linkedCaseId ? { ...item, matchProfileId: referralMatch.id, updatedAt: now } : item)
-      : previousCases;
+    const nextCases = previousCases.map((item) => item.id === linkedCaseId ? { ...item, matchProfileId: referralMatch.id, updatedAt: now } : item);
     setReferralMatches(nextMatches);
     setCases(nextCases);
     setSelectedMatchId(referralMatch.id);
     setPendingCaseMatchId(null);
+    if (clientLabel !== matchClientLabel) setMatchClientLabel(clientLabel);
     const saved = await settleOptimisticWrite(
-      () => linkedCaseId
-        ? saveMatchWithCase(referralMatch, linkedCaseId, activeUserId)
-        : (existing ? updateMatchProfile(referralMatch, activeUserId) : createMatchProfile(referralMatch, activeUserId)),
+      () => saveMatchWithCase(referralMatch, linkedCaseId, activeUserId),
       { partners, referrals, referralMatches: nextMatches, touches, followUps, scorecards },
       { partners, referrals, referralMatches: previousMatches, touches, followUps, scorecards },
       () => {
@@ -276,6 +506,7 @@ export function useMatchActions(
         setCases(previousCases);
         setSelectedMatchId(previousSelectedMatchId);
         setPendingCaseMatchId(previousPendingCaseMatchId);
+        setMatchClientLabel(previousClientLabel);
       },
       'The match',
     );
@@ -283,6 +514,7 @@ export function useMatchActions(
   }
 
   async function openMatchedReferral(partnerId: string) {
+    if (!requireMatchCase('refer')) return;
     const openings = screenOpenings();
     const referralMatch = await saveCurrentReferralMatch();
     if (!referralMatch) return;
@@ -315,6 +547,7 @@ export function useMatchActions(
   // From the match results. The match is saved first (as for a packet),
   // and the sheet lists the programs in the order on screen.
   async function openPlacementSheet() {
+    if (!requireMatchCase('ask')) return;
     const openings = screenOpenings();
     const saved = await currentOrSavedMatch();
     if (!saved) return;
@@ -368,6 +601,29 @@ export function useMatchActions(
       Alert.alert('Saved match removed', 'This request\'s saved match was removed. Open the program from the Directory to refer the family.');
       return;
     }
+    // An older match with no case: it gets its case first (a referral is
+    // logged on a case). Nothing is chosen yet.
+    if (!caseIdForMatch(match, cases)) {
+      Alert.alert(
+        'Pick the case first',
+        'This match was saved before matches belonged to a case. Attach it to the family’s case, then open the answers and choose the program again.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Attach to a case',
+            onPress: () => {
+              compareReturnCaseRef.current = null;
+              setPlacementCompareId(null);
+              afterSheetCloses(() => setAttachCase({ target: { kind: 'saved', matchId: match.id }, reason: 'choose', caseId: null }));
+            },
+          },
+        ],
+      );
+      return;
+    }
+    // The Match screen opens for the request's case, with its Back going to
+    // that case file; the answers screen does not come back over it.
+    compareReturnCaseRef.current = null;
     setPlacementCompareId(null);
     loadReferralMatch(match);
     setTab('match');
@@ -400,18 +656,22 @@ export function useMatchActions(
 
   // ─── Case → Match linkage ────────────────────────────────────────────────
 
-  // "Find placement" on a case file: pre-fill the match form with hints from
-  // the case summary (state code, insurance name, cash budget). When the new
-  // profile is saved on the Match tab it is linked back to the case
-  // (pendingCaseMatchId), and the case row points at the profile.
+  // "Find programs" on a case file: the Match screen opens for that case.
+  // With a saved match the case's own match loads. With none, the match form
+  // is pre-filled with hints from the case (state code, the plan's carrier or
+  // an insurance name, cash budget); when it is saved on the Match screen it
+  // is linked back to the case (pendingCaseMatchId), and the case row points
+  // at the profile. Coming in again from the same case keeps what was typed
+  // and not saved yet (changes to its saved match, or its new match).
   //
-  // `level` (Level-of-care assessment: "Find placement with this level"):
+  // `level` (Level-of-care assessment: "Find programs at this level"):
   // the chosen level goes on the match form as its level of care, exactly as
   // if picked by hand. Nothing else changes; the practitioner saves as usual.
   function startMatchForCase(record: CaseRecord, level?: PlacementLevel) {
-    const existing = referralMatches.find((item) => item.id === record.matchProfileId);
-    if (existing) {
-      loadReferralMatch(existing);
+    const existing = matchForCase(record, referralMatches);
+    const unsavedForCase = !existing && !selectedMatchId && pendingCaseMatchId === record.id;
+    if (existing || unsavedForCase) {
+      if (existing && !(selectedMatchId === existing.id && matchFormEdited)) loadReferralMatch(existing);
       if (level) setMatchType(level);
       setTab('match');
       closeCase();
@@ -438,11 +698,11 @@ export function useMatchActions(
   }
 
   // "See matches from these answers" (finished family assessment,
-  // src/lib/assessment-match.ts): Find placement as above, then the
+  // src/lib/assessment-match.ts): Find programs as above, then the
   // family's answers on top. A saved match of the case keeps everything the
   // answers do not speak to; nothing is saved until the practitioner saves.
   function startMatchFromAssessment(record: CaseRecord, answers: Answers) {
-    const existing = referralMatches.find((item) => item.id === record.matchProfileId);
+    const existing = matchForCase(record, referralMatches);
     const fill = () => {
       const text = `${record.title} ${record.summary}`;
       const stateHint = stateOptions.find((state) => new RegExp(`\\b${state.code}\\b`).test(text) || text.toLowerCase().includes(state.name.toLowerCase()));
@@ -482,7 +742,9 @@ export function useMatchActions(
   return {
     activeReferralMatches, loadReferralMatch, updateMatchTherapies, toggleMustHave, toggleMatchNetworkPreference, startNewReferralMatch,
     removeReferralMatch, saveCurrentReferralMatch, openMatchedReferral, openPlacementSheet, caseContactNames, placementLabelFor, placementCostLine,
-    placementMatchSaved, choosePlacementProgram, openReferral, currentOrSavedMatch, startMatchForCase, startMatchFromAssessment,
+    placementMatchSaved, choosePlacementProgram, openReferral, currentOrSavedMatch, startMatchForCase, startMatchFromAssessment, matchCase,
+    matchFormEdited, closeMatchScreen, openQuickMatch, clearQuickMatch, undoMatchEdits, openAttachCase, requireMatchCase, confirmAttachCase,
+    openCaseAnswers, closePlacementCompare,
   };
 }
 

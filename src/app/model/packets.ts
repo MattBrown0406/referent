@@ -113,7 +113,7 @@ export function usePacketActions(
   const { settleOptimisticWrite, mutationSlotAvailable } = snapshotSync;
   const { applyCaseEvent } = caseFile;
   const { caseAssessments, integrityByPartner, matches, partnerById, handoffCaseNames } = lookups;
-  const { loadReferralMatch, startNewReferralMatch, openMatchedReferral, currentOrSavedMatch } = matchActions;
+  const { openMatchedReferral, currentOrSavedMatch, requireMatchCase } = matchActions;
   // "Choose this program" on the answers screen: the request's saved match
   // is on the form by now (choosePlacementProgram loaded it), so the usual
   // Assign & refer / Send packet flow runs exactly as from a match card,
@@ -203,6 +203,8 @@ export function usePacketActions(
   // Referred) if the packet is actually sent. The shortlist is captured now,
   // while the card order the clinician saw is still on screen.
   async function openPacketComposer(partner: Partner, score: ProgramScore, licenseChecked = false, licenseOverride: LicenseConcern | null = null) {
+    // A packet goes out for a case: a Quick match picks its case first.
+    if (!requireMatchCase('packet')) return;
     if (!licenseChecked && licenseConcernFor(partner)) {
       // The composer presents once the Alert has finished going away.
       confirmLicenseConcern(partner, 'packet', (concern) => afterSheetCloses(() => { void openPacketComposer(partner, score, true, concern); }));
@@ -457,12 +459,9 @@ export function usePacketActions(
         updatedAt: now.toISOString(),
       };
       nextMatches = referralMatches.map((item) => (item.id === match.id ? (assignedMatch as ReferralMatch) : item));
+      // The Match screen stays on this case's match (now Referred); it never
+      // moves on to another family's match.
       setReferralMatches(nextMatches);
-      if (selectedMatchId === match.id) {
-        const nextActive = referralMatches.find((item) => item.status === 'Matching' && item.id !== match.id);
-        if (nextActive) loadReferralMatch(nextActive);
-        else startNewReferralMatch();
-      }
     } else if (match.referralId) {
       // Already assigned: stamp the packet fields onto the existing referral.
       referral = referrals.find((item) => item.id === match.referralId) || null;
