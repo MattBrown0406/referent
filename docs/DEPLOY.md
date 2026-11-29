@@ -48,10 +48,10 @@ storage buckets made by hand).
    never applies them by itself.
 2. **Add two secrets** in GitHub: the `referent` repository, Settings,
    Secrets and variables, Actions, New repository secret.
-   - `SUPABASE_ACCESS_TOKEN`: a personal access token from
+   - `DEPLOY_TOKEN`: a Supabase personal access token from
      supabase.com/dashboard/account/tokens (name it "GitHub deploy").
-   - `SUPABASE_DB_PASSWORD`: the database password of the project
-     (Supabase, Project settings, Database). Resetting it there is safe:
+   - `DATABASE_PASSWORD`: the database password of the project
+     (Supabase, Database, Settings). Resetting it there is safe:
      the app does not use it.
    Never paste either into a chat, an issue or a file.
 3. Run it once by hand to see it work: GitHub, Actions, Deploy, Run

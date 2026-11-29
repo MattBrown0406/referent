@@ -69,6 +69,7 @@ check('the workflow runs only after Quality passed on main, checks before and af
   assert.match(workflow, /node scripts\/deploy-check\.mjs --expect-none/);
   assert.ok(workflow.indexOf('deploy-check.mjs < /tmp/before.txt') > 0 && workflow.indexOf('deploy-check.mjs < /tmp/before.txt') < workflow.indexOf('supabase functions deploy') && workflow.indexOf('supabase functions deploy') < workflow.indexOf('supabase db push'), 'the check comes before anything is deployed or pushed');
   assert.match(workflow, /configured=false/, 'without the secrets it does nothing and says so');
+  assert.match(workflow, /SUPABASE_ACCESS_TOKEN: \$\{\{ secrets\.DEPLOY_TOKEN \}\}\s*\n\s*SUPABASE_DB_PASSWORD: \$\{\{ secrets\.DATABASE_PASSWORD \}\}/, 'the two repository secrets, under the names they were saved with');
   assert.doesNotMatch(workflow, /echo.*SUPABASE_(ACCESS_TOKEN|DB_PASSWORD)\b(?!.*secrets)/, 'no secret is printed');
 });
 
