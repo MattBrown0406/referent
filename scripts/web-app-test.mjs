@@ -30,7 +30,7 @@ assert.equal((app.match(/Linking\.openURL\(`?(tel|sms):/g) || []).length, 1, 'on
 assert.match(app, /else if \(IS_WEB\) Alert\.alert\(`Call \$\{selectedPartner\.organization\}`/);
 
 // Signing out of a browser leaves none of the practice's data behind.
-const signOut = app.slice(app.indexOf('function confirmSignOut()'), app.indexOf('function renderHeader('));
+const signOut = app.slice(app.indexOf('function confirmSignOut()'), app.indexOf('\n  }\n', app.indexOf('function confirmSignOut()')));
 assert.match(signOut, /if \(IS_WEB && userId\) \{(\s*\/\/[^\n]*\n)+\s*await flushWriteQueue\(userId\)\.catch\(\(\) => undefined\);\s*await wipeAccountDataWithoutSession\(\);/,
   'sign-out removes every account\'s data with no session needed, and says so if it cannot');
 assert.ok(signOut.indexOf('wipeAccountDataWithoutSession()') < signOut.indexOf("supabase.auth.signOut({ scope: 'local' })"), 'data goes before the session');

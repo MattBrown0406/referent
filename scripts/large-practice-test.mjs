@@ -66,7 +66,7 @@ assert.match(store, /const localTouches = local\.touches\.filter\(\(touch\) => i
 assert.match(store, /if \(lastCacheWrite && lastCacheWrite\.userId === fence\.userId\) return lastCacheWrite\.snapshot;/, 'readCacheUnlocked serves the last write');
 
 // Long lists render what is on screen, or a page and "Show more".
-assert.match(app, /function DirectoryScreen\(\)[\s\S]{0,4500}<FlatList\s+data=\{directoryPartners\}/, 'the Directory is a FlatList');
+assert.match(app, /function DirectoryScreen\(\{ app \}: \{ app: AppModel \}\) \{\s*const \{[^}]*\} = app;[\s\S]{0,4500}<FlatList\s+data=\{directoryPartners\}/, 'the Directory is a FlatList');
 assert.match(app, /closedCases\.slice\(0, closedCaseLimit\)/, 'closed cases show a page at a time');
 assert.match(app, /filteredReferrals\.slice\(0, referralRowLimit\)/, 'referral history shows a page at a time');
 for (const section of ['overdue', 'today', 'partnersDue']) {

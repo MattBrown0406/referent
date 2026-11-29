@@ -274,7 +274,7 @@ const sheet = read('src/lib/FamilyAssessmentSheet.tsx');
 const page = read('portal/src/FamilyAssessment.tsx');
 const upload = read('supabase/functions/family-assessment-upload/index.ts');
 check(() => {
-  assert.match(appTsx, /if \(familyAssessmentCaseId === activeCase\.id\) return FamilyAssessmentModal\(activeCase\);/);
+  assert.match(appTsx, /if \(familyAssessmentCaseId === activeCase\.id\) return FamilyAssessmentModal\(app, activeCase\);/);
   assert.ok(appTsx.indexOf('if (assessmentCaseId === activeCase.id) return LevelOfCareModal') < appTsx.indexOf('if (familyAssessmentCaseId === activeCase.id)'),
     'the level-of-care sheet opens over the assessment, and closing it comes back');
   assert.match(appTsx, /seed=\{levelOfCareSeed\}/);

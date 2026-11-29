@@ -215,7 +215,7 @@ check('Today re-sorts when the local day changes',
   && /AppState\.addEventListener\('change', \(state\) => \{\s*if \(state !== 'active'\) return;\s*sync\(\);\s*scheduleMidnight\(\);/.test(appSource)
   && /timer = setTimeout\(\(\) => \{ sync\(\); scheduleMidnight\(\); \}/.test(appSource));
 check('Today has pull-to-refresh on its list',
-  /function HomeScreen\(\) \{[\s\S]{0,900}<ScrollView[^>]*refreshControl=\{renderRefreshControl\(\)\}/.test(appSource));
+  /function HomeScreen\(\{ app \}: \{ app: AppModel \}\) \{\s*const \{[^}]*\} = app;[\s\S]{0,900}<ScrollView[^>]*refreshControl=\{renderRefreshControl\(\{ app \}\)\}/.test(appSource));
 
 // ─── 7. NEW LEADS ───────────────────────────────────────────────────────────
 // A lead waits in NEW LEADS until it is touched: lead_captured_at set, no
@@ -399,7 +399,7 @@ check('the original sections are untouched', scopeSections.today.length === 6);
   eq('openStepCount ignores the step being completed', [today.openStepCount(twoSteps, 'c1'), today.openStepCount(twoSteps, 'c1', 'only')], [2, 1]);
 
   // Wiring in App.tsx.
-  const doneSheet = appSource.slice(appSource.indexOf('function DoneSheet()'), appSource.indexOf('function DoneSheet()') + 6000);
+  const doneSheet = appSource.slice(appSource.indexOf('function DoneSheet({ app }: { app: AppModel })'), appSource.indexOf('function DoneSheet({ app }: { app: AppModel })') + 6000);
   check('the Done sheet offers only a next step or closed/lost on the last open step',
     /const lastOpenStep = Boolean\(linkedCase && doneCard\.followUp && openStepCount\(followUps, linkedCase\.id, doneCard\.followUp\.id\) === 0\);/.test(doneSheet)
     && /lastOpenStep \? CASE_STATUSES\.filter\(\(status\) => status === 'closed' \|\| status === 'lost'\) : CASE_STATUSES/.test(doneSheet)
@@ -408,7 +408,7 @@ check('the original sections are untouched', scopeSections.today.length === 6);
   check('closeLoopWithStatus refuses to leave an open case without a step, before any write',
     /if \(leavesCaseWithoutNextStep\(followUps, followUp\.id, record\.id, status === 'keep' \? record\.status : status\)\) \{[\s\S]{0,300}return;\s*\}\s*const now = new Date\(\)\.toISOString\(\);/.test(closeLoop));
   check('Today lists open cases with no step', /const needsNextStep = casesNeedingNextStep\(cases, followUps, now\);/.test(appSource)
-    && /todaySections\.needsNextStep\.slice\(0, todayRowLimits\.needsNextStep\)\.map\(\(card\) => <React\.Fragment key=\{card\.id\}>\{NoNextStepRow\(\{ card \}\)\}/.test(appSource));
+    && /todaySections\.needsNextStep\.slice\(0, todayRowLimits\.needsNextStep\)\.map\(\(card\) => <React\.Fragment key=\{card\.id\}>\{NoNextStepRow\(app, \{ card \}\)\}/.test(appSource));
   check('a VOB answer or an outcome that ends the last step asks for the next one',
     /if \(nextFollowUps !== previousFollowUps\) promptNextStepIfNone\(record, nextFollowUps\);/.test(appSource)
     && /if \(outcomeCase\) promptNextStepIfNone\(outcomeCase, nextFollowUps\);/.test(appSource));

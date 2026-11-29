@@ -673,8 +673,8 @@ function query(result, seen) {
     ok(`${file} never uses the licensed name`, !/ASAM/i.test(source));
   }
   ok('the core never uses the licensed name', !/ASAM/i.test(readFileSync(path.join(repoRoot, 'src/lib/level-of-care.ts'), 'utf8')));
-  ok('the assessment swaps into the case file\'s own sheet', /if \(vobAnswerForm\) return VobAnswerModal\(activeCase\);\s*if \(assessmentCaseId === activeCase\.id\) return LevelOfCareModal\(activeCase\);/.test(app));
-  const wrapper = app.slice(app.indexOf('function LevelOfCareModal(record: CaseRecord)'), app.indexOf('function CaseBenefitsModal(record: CaseRecord)'));
+  ok('the assessment swaps into the case file\'s own sheet', /if \(vobAnswerForm\) return VobAnswerModal\(app, activeCase\);\s*if \(assessmentCaseId === activeCase\.id\) return LevelOfCareModal\(app, activeCase\);/.test(app));
+  const wrapper = app.slice(app.indexOf('function LevelOfCareModal(app: AppModel, record: CaseRecord)'), app.indexOf('function CaseBenefitsModal(app: AppModel, record: CaseRecord)'));
   check('one native Modal around the sheet, at the case sheet\'s place', (wrapper.match(/<Modal\b/g) || []).length, 1);
   ok('the Modal\'s back asks before dropping answers', /onRequestClose=\{\(\) => assessmentBackRef\.current\(\)\}/.test(wrapper));
   ok('the case file closes (it never presents) on "Find placement with this level"', /onFindPlacement=\{\(level\) => startMatchForCase\(record, level\)\}/.test(wrapper) && /if \(level\) setMatchType\(level\);\s*setTab\('match'\);\s*closeCase\(\);/.test(app));

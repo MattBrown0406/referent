@@ -65,12 +65,12 @@ assert.match(source, /updateCaseDetailsWithEvent\(activeCase\.id, event\.id, det
 assert.match(source, /accessibilityLabel="Edit case name and summary"/, 'case detail must expose an obvious edit action');
 assert.match(
   source,
-  /function CaseDetailModal\(\) \{[\s\S]{0,700}if \(caseEditForm\) return EditCaseModal\(\);[\s\S]{0,160}if \(casePaymentForm\) return AddCasePaymentModal\(\);[\s\S]{0,160}if \(caseContactForm\) return CaseContactModal\(\);/,
+  /function CaseDetailModal\(\{ app \}: \{ app: AppModel \}\) \{\s*const \{[^}]*\} = app;[\s\S]{0,700}if \(caseEditForm\) return EditCaseModal\(\{ app \}\);[\s\S]{0,160}if \(casePaymentForm\) return AddCasePaymentModal\(\{ app \}\);[\s\S]{0,160}if \(caseContactForm\) return CaseContactModal\(\{ app \}\);/,
   'case editors must replace the open case sheet instead of attempting to present a second sibling iOS modal',
 );
 assert.doesNotMatch(
   source,
-  /\{CaseDetailModal\(\)\}[\s\S]{0,400}\{EditCaseModal\(\)\}/,
+  /\{CaseDetailModal\(\{ app \}\)\}[\s\S]{0,400}\{EditCaseModal\(\{ app \}\)\}/,
   'case editors must not be mounted as sibling native modals while the case sheet is visible',
 );
 assert.match(source, /function addCasePayment\(\)/, 'cases must accept additional payments');
@@ -78,7 +78,7 @@ assert.match(source, /recordCasePayment\(activeCase\.id, event\.id, amount, note
 assert.match(source, /function selectCasePaymentStatus\(record: CaseRecord, status: PaymentStatus\)/, 'payment status selection must validate server invariants before writing');
 assert.match(source, /saveCasePayment\(record, \{ paymentStatus: 'quoted', quotedAmount \}\)/, 'choosing quoted without an amount must save the entered quote and status atomically');
 assert.match(source, /Enter a quote to mark the case quoted automatically\./, 'the payment UI must explain that entering a quote derives quoted status');
-assert.match(source, /function CaseNextStepModal\(record: CaseRecord\)/, 'case files must provide an in-place next-step scheduler');
+assert.match(source, /function CaseNextStepModal\(app: AppModel, record: CaseRecord\)/, 'case files must provide an in-place next-step scheduler');
 assert.match(source, /accessibilityLabel=\{`Schedule a next step for \$\{record\.title\}`\}/, 'case files must expose a clear schedule-next-step action');
 assert.match(source, /function saveCaseNextStep\(record: CaseRecord\)[\s\S]{0,1200}caseId: record\.id,[\s\S]{0,500}status: 'open'/, 'case-file scheduling must create an open follow-up linked to that case');
 assert.match(source, /Scheduled here also appears on Today when it is due\./, 'case files must explain where scheduled next steps appear');
@@ -95,10 +95,10 @@ assert.match(source, /const totalRevenue = cases\.reduce/, 'Cases tab must summa
 assert.match(source, /TOTAL PAID REVENUE/, 'Cases tab must display cumulative paid revenue');
 assert.match(source, /record\.paidAmount > 0 \? `\$\{formatMoney\(record\.paidAmount\)\} paid`/, 'each case row must show its paid revenue total');
 assert.match(source, /completeFollowUpWithCase\(completed, updatedCase, event, status !== 'keep'\)/, 'keep-status close-loop actions must explicitly skip the case status update');
-const doneSheetSource = source.slice(source.indexOf('function DoneSheet()'), source.indexOf('function NextStepSheet()'));
+const doneSheetSource = source.slice(source.indexOf('function DoneSheet({ app }: { app: AppModel })'), source.indexOf('function NextStepSheet({ app }: { app: AppModel })'));
 assert.equal((doneSheetSource.match(/<Modal/g) || []).length, 1, 'DoneSheet must keep one stable native modal while choosing a case status');
-assert.match(doneSheetSource, /nextStepCard\?\.id === doneCard\.id[\s\S]*StepFormFields\(\)[\s\S]*confirmDoneNextStep/, 'Done → Next step must replace content inside the existing iOS modal');
-assert.match(source, /function NextStepSheet\(\) \{\s*if \(!nextStepCard \|\| doneCard\) return null;/, 'the standalone next-step modal must never mount over the Done modal');
+assert.match(doneSheetSource, /nextStepCard\?\.id === doneCard\.id[\s\S]*StepFormFields\(\{ app \}\)[\s\S]*confirmDoneNextStep/, 'Done → Next step must replace content inside the existing iOS modal');
+assert.match(source, /function NextStepSheet\(\{ app \}: \{ app: AppModel \}\) \{\s*const \{[^}]*\} = app;\s*if \(!nextStepCard \|\| doneCard\) return null;/, 'the standalone next-step modal must never mount over the Done modal');
 assert.match(source, /setNextStepCard\(null\);\s*setDoneCard\(null\);/, 'completing and scheduling must dismiss both pieces of Done flow state');
 assert.match(doneSheetSource, /showingDoneNextStep && styles\.stepFormSheet[\s\S]*showingDoneNextStep && styles\.stepFormScroll/, 'the Done next-step form must use a bounded, scrollable iOS sheet');
 assert.match(source, /stepFormSheet: \{ height: '92%', maxHeight: '92%' \}[\s\S]*stepFormScroll: \{ flex: 1 \}/, 'the next-step sheet must reserve viewport height and scrolling space for timing and save controls');

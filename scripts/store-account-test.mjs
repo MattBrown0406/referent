@@ -200,12 +200,12 @@ assert.match(appSource, /const contacts = allCaseContacts\.filter\(\(item\) => i
 
 // ─── Pull-to-refresh + debounced foreground refresh ─────────────────────────
 for (const screen of ['HomeScreen', 'CasesScreen', 'DirectoryScreen', 'ReferralsScreen']) {
-  const start = appSource.indexOf(`function ${screen}() {`);
+  const start = appSource.indexOf(`function ${screen}({ app }: { app: AppModel }) {`);
   assert.ok(start > 0, `${screen} missing`);
   const firstScrollView = appSource.indexOf('<ScrollView', start);
   const tagEnd = appSource.indexOf('>', firstScrollView);
   const openingTag = appSource.slice(firstScrollView, tagEnd);
-  assert.ok(openingTag.includes('refreshControl={renderRefreshControl()}'), `${screen} list must support pull-to-refresh: ${openingTag}`);
+  assert.ok(openingTag.includes('refreshControl={renderRefreshControl({ app })}'), `${screen} list must support pull-to-refresh: ${openingTag}`);
 }
 assert.match(appSource, /<RefreshControl refreshing=\{pullRefreshing\} onRefresh=\{\(\) => \{ void pullToRefresh\(\); \}\}/);
 assert.match(appSource, /const outcome = await refreshFromServer\('pull'\);\s*if \(outcome === 'offline'\) setRefreshNotice\(/, 'a pull with no connection must leave an inline notice, not an alert');

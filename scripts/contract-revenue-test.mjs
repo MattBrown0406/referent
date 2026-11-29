@@ -24,7 +24,7 @@ assert.match(dashboard, /PENDING CONTRACT REVENUE/, 'The dashboard must display 
 assert.match(dashboard, /formatMoney\(metrics\.pendingContractRevenue\)/, 'Pending revenue must be currency formatted.');
 assert.equal(appConfig.expo.icon, './assets/icon-referent-symbiosis.png', 'Expo must use the new symbiosis icon.');
 assert.equal(appConfig.expo.web.favicon, './assets/icon-referent-symbiosis.png', 'Web must use the same new icon.');
-assert.match(appSource, /require\('\.\/assets\/icon-referent-symbiosis\.png'\)/, 'The signed-in app header must use the new logo.');
+assert.match(appSource, /require\('\.\.\/\.\.\/\.\.\/assets\/icon-referent-symbiosis\.png'\)/, 'The signed-in app header must use the new logo.');
 assert.match(loginSource, /require\('\.\.\/\.\.\/assets\/icon-referent-symbiosis\.png'\)/, 'The login screen must use the new logo.');
 assert.doesNotMatch(appSource, /Fit Point logo/, 'Retired in-app icon wording must be removed.');
 assert.doesNotMatch(loginSource, /Fit Point logo/, 'Retired login icon wording must be removed.');
