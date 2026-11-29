@@ -9,6 +9,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readAppSource } from './lib/app-source.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmpDir = path.join(repoRoot, 'node_modules', '.cache', 'self-serve-accounts-test');
@@ -195,7 +196,7 @@ for (const text of [
   'Remove your team first',
 ]) assert.ok(workspaceSource.includes(text), `WorkspaceScreen missing: ${text}`);
 
-const appSource = readFileSync(path.join(repoRoot, 'App.tsx'), 'utf8');
+const appSource = readAppSource();
 for (const text of [
   "if (event === 'PASSWORD_RECOVERY') setPasswordRecovery(true);",
   'Linking.getInitialURL()',
@@ -247,7 +248,7 @@ assert.ok(appReview.includes('5.1.1(v)'), 'APP_REVIEW.md must document account d
   check('and within its time budget', await run(['offline', 'offline', 'ok'], { budgetMs: 1000 }), { result: 'offline', calls: 2, waits: [500] });
 }
 {
-  const appSource = readFileSync(path.join(repoRoot, 'App.tsx'), 'utf8');
+  const appSource = readAppSource();
   const handler = appSource.slice(appSource.indexOf('async function handleAuthUrl('), appSource.indexOf('Linking.getInitialURL()'));
   const effect = appSource.slice(appSource.indexOf('const whenActive = () =>'), appSource.indexOf('Linking.getInitialURL()'));
   check('the handler waits for the app to be in front before any request',

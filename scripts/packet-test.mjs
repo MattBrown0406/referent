@@ -8,6 +8,7 @@ import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readAppSource } from './lib/app-source.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmpDir = path.join(repoRoot, 'node_modules', '.cache', 'packet-test');
@@ -229,7 +230,7 @@ assert(buildPacket(profileInsurance, partnerA, reasonsA, 'partner').includes('- 
   assert.equal(reworded.added, true, 'a reworded disclosure does not count');
   assert.deepEqual(withDisclosure('Short note', partnerA), { text: 'Short note', added: false }, 'no relationship, nothing added');
   assert.deepEqual(withDisclosure('', disclosedPartner), { text: line, added: true });
-  const appSource = readFileSync(path.join(repoRoot, 'App.tsx'), 'utf8');
+  const appSource = readAppSource();
   const shareBody = appSource.slice(appSource.indexOf('async function sharePacketText()'), appSource.indexOf('function closePacketComposer()'));
   assert.match(shareBody, /const ensured = withDisclosure\(packetText, packetTarget\.partner\);[\s\S]*setPacketDisclosureRestored\(true\)[\s\S]*message: ensured\.text/, 'the share sheet always gets the text with the disclosure');
   assert.match(appSource, /\{packetDisclosureRestored \? \([\s\S]{0,200}added back/, 'the composer tells the user the disclosure was added back');

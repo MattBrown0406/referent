@@ -7,10 +7,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readAppSource } from './lib/app-source.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => readFileSync(path.join(repoRoot, file), 'utf8');
-const app = read('App.tsx');
+const app = readAppSource();
 const store = read('src/lib/store.ts');
 const cases = read('src/lib/cases.ts');
 const directory = read('src/lib/directory.ts');
@@ -65,7 +66,7 @@ assert.match(store, /const localTouches = local\.touches\.filter\(\(touch\) => i
 assert.match(store, /if \(lastCacheWrite && lastCacheWrite\.userId === fence\.userId\) return lastCacheWrite\.snapshot;/, 'readCacheUnlocked serves the last write');
 
 // Long lists render what is on screen, or a page and "Show more".
-assert.match(app, /function DirectoryScreen\(\)[\s\S]{0,4500}<FlatList\s+data=\{directoryPartners\}/, 'the Directory is a FlatList');
+assert.match(app, /function DirectoryScreen\(\{ app \}: \{ app: AppModel \}\) \{\s*const \{[^}]*\} = app;[\s\S]{0,4500}<FlatList\s+data=\{directoryPartners\}/, 'the Directory is a FlatList');
 assert.match(app, /closedCases\.slice\(0, closedCaseLimit\)/, 'closed cases show a page at a time');
 assert.match(app, /filteredReferrals\.slice\(0, referralRowLimit\)/, 'referral history shows a page at a time');
 for (const section of ['overdue', 'today', 'partnersDue']) {

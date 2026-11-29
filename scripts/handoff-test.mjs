@@ -6,6 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readAppSource } from './lib/app-source.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmpDir = path.join(repoRoot, 'node_modules', '.cache', 'handoff-test');
@@ -101,7 +102,7 @@ check('the portal is not indexed, framed or leaking a Referer', ['X-Robots-Tag',
   ['noindex, nofollow', 'DENY', 'no-referrer']);
 
 // ─── The app ────────────────────────────────────────────────────────────────
-const app = read('App.tsx');
+const app = readAppSource();
 const sheet = read('src/lib/HandoffsSheet.tsx');
 assert.ok(app.includes("item.kind !== 'check_in' && item.kind !== 'referral_handshake'"), 'a handoff reminder is never taken for the referral\'s admit check'); checks += 1;
 assert.ok(app.includes("followUp.kind !== 'referral_handshake'),"), 'and Done on it does not ask whether the family was admitted'); checks += 1;

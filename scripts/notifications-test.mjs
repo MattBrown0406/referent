@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readAppSource } from './lib/app-source.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmpDir = path.join(repoRoot, 'node_modules', '.cache', 'notifications-test');
@@ -12,7 +13,7 @@ const ts = require(path.join(repoRoot, 'node_modules', 'typescript'));
 mkdirSync(tmpDir, { recursive: true });
 
 const source = readFileSync(path.join(repoRoot, 'src/lib/notifications.ts'), 'utf8');
-const appSource = readFileSync(path.join(repoRoot, 'App.tsx'), 'utf8');
+const appSource = readAppSource();
 const js = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
 }).outputText;

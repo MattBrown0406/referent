@@ -1,0 +1,1227 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, Linking, Platform } from 'react-native';
+import { formatMoney } from '../../data';
+import { describeError } from '../../lib/errors';
+import { type OutreachSheetRequest } from '../../lib/OutreachSheet';
+import { initialCaseFollowUp } from '../../lib/outreach';
+import { parseWholeDollars, WHOLE_DOLLARS_HINT } from '../../lib/business';
+import { openCallOrText } from '../../lib/phone-actions';
+import { IS_WEB } from '../../lib/web-layout';
+import { FollowUp, isServerUnreachable, loadCaseFile, loadCaseList } from '../../lib/store';
+import { openStepCount, skipFollowUpsOnCaseClose } from '../../lib/today';
+import * as ImagePicker from 'expo-image-picker';
+import {
+  CaseContact,
+  CaseDocument,
+  CaseEvent,
+  CaseEventKind,
+  CaseRecord,
+  CaseSearchResult,
+  CaseStatus,
+  createCaseBundle,
+  createCaseFileSignedUrl,
+  saveDocumentWithEvent,
+  deleteContact,
+  deleteDocumentRow,
+  isOpenCase,
+  logCaseEvent,
+  newDocumentId,
+  PaymentStatus,
+  recordCasePayment,
+  removeCaseFile,
+  restoreDocumentRow,
+  saveContactAtomic,
+  updateCase,
+  updateCaseBusinessDetailsWithEvent,
+  updateCaseDetailsWithEvent,
+  updateCasePaymentWithEvent,
+  updateCaseWithEvent,
+  uploadCaseFile,
+} from '../../lib/cases';
+import type { CachedCopyState, CaseContactFormState, CaseEditFormState, CaseBusinessFormState, CasePaymentFormState, CaseRetry } from '../types';
+import { LIST_ROWS_SHOWN } from '../constants';
+import { makeEmptyCaseForm, matchFormSignature } from '../helpers/forms';
+import { localDateStamp } from '../helpers/dates';
+import { makeId, isRetryable } from '../helpers/async';
+import type { NetworkStateModel } from './network';
+import type { SessionStateModel, SnapshotSyncModel, ServerRefreshModel } from './session';
+import type { BenefitsStateModel } from './benefits';
+import type { TodayStateModel } from './today';
+import type { MatchFormStateModel } from './match';
+import type { ShellStateModel } from './shell';
+import type { PacketStateModel } from './packets';
+import type { ReferralStateModel } from './referrals';
+import type { DirectoryStateModel } from './directory';
+import type { WorkspaceStateModel } from './workspace';
+import type { LeadStateModel } from './leads';
+import type { RecordingsModel } from './recordings';
+
+// Cases and the open case file: contacts, events, documents, the case forms,
+// and the follow-up outreach sheet.
+export function useCaseState(networkState: NetworkStateModel) {
+  const { selectedPartner } = networkState;
+  // Case files (v3): the family file behind the ledger. Loaded after sign-in
+  // from the cases tables; contacts/events/documents are per-case overlays
+  // fetched when a case file is opened (kept server-side until then).
+  const [cases, setCases] = useState<CaseRecord[]>([]);
+  const [activeCaseId, setActiveCaseId] = useState<string | null>(null);
+  // The case file open right now, for work that finishes after an await: an
+  // upload, an RPC, or a refresh started while another case was open must
+  // never land in this one.
+  const activeCaseIdRef = useRef<string | null>(null);
+  activeCaseIdRef.current = activeCaseId;
+  // Case-file fields that save when editing ends (summary, quote, paid). A
+  // value still being typed when the file closes or another editor opens is
+  // saved first instead of being lost with the keyboard.
+  const pendingCaseFieldsRef = useRef<{ caseId: string; summary?: string; quoted?: string; paid?: string } | null>(null);
+  // Every contact in the workspace, loaded with the case list so each case
+  // card can show the family's primary name and phone. The open file's own
+  // contact list is derived below; edits replace that case's slice in here.
+  const [allCaseContacts, setAllCaseContacts] = useState<CaseContact[]>([]);
+  // Follow-up outreach sheet. `origin` is where it renders: inside the case
+  // file or partner profile when opened there (iOS presents a modal only from
+  // the topmost one), otherwise at the root.
+  const [outreach, setOutreach] = useState<(OutreachSheetRequest & { origin: 'root' | 'case' | 'partner' }) | null>(null);
+  // A sheet opened inside the case file or partner profile closes with it,
+  // so it can never reappear later over a different case, partner, or account.
+  useEffect(() => {
+    setOutreach((current) => {
+      if (!current) return current;
+      if (current.origin === 'case' && (current.target.kind !== 'case' || current.target.caseId !== activeCaseId)) return null;
+      if (current.origin === 'partner' && (current.target.kind !== 'partner' || current.target.partnerId !== selectedPartner?.id)) return null;
+      return current;
+    });
+  }, [activeCaseId, selectedPartner?.id]);
+  const caseContacts = useMemo(
+    () => (activeCaseId ? allCaseContacts.filter((item) => item.caseId === activeCaseId) : []),
+    [allCaseContacts, activeCaseId],
+  );
+  const setCaseContacts = useCallback((caseId: string, next: CaseContact[]) => {
+    setAllCaseContacts((current) => [...current.filter((item) => item.caseId !== caseId), ...next]);
+  }, []);
+  const [caseEvents, setCaseEvents] = useState<CaseEvent[]>([]);
+  const [caseDocuments, setCaseDocuments] = useState<CaseDocument[]>([]);
+  const [caseListSource, setCaseListSource] = useState<CachedCopyState | null>(null);
+  const [caseFileSource, setCaseFileSource] = useState<CachedCopyState | null>(null);
+  const [showNewCase, setShowNewCase] = useState(false);
+  const [showClosedCases, setShowClosedCases] = useState(false);
+  // Long lists show this many rows, then "Show more" (search reaches them all):
+  // a large practice's closed cases and referral history ran to thousands of
+  // rows rendered at once, again on every keystroke anywhere in the app.
+  const [closedCaseLimit, setClosedCaseLimit] = useState(LIST_ROWS_SHOWN);
+  const [caseSearch, setCaseSearch] = useState('');
+  const [caseSearchResults, setCaseSearchResults] = useState<CaseSearchResult[] | null>(null);
+  const [pendingCaseMatchId, setPendingCaseMatchId] = useState<string | null>(null);
+  const [caseSearching, setCaseSearching] = useState(false);
+  const [caseForm, setCaseForm] = useState(makeEmptyCaseForm);
+  const [caseContactForm, setCaseContactForm] = useState<CaseContactFormState | null>(null);
+  const [caseEditForm, setCaseEditForm] = useState<CaseEditFormState | null>(null);
+  const [caseBusinessForm, setCaseBusinessForm] = useState<CaseBusinessFormState | null>(null);
+  const [casePaymentForm, setCasePaymentForm] = useState<CasePaymentFormState | null>(null);
+  const [timelineDraft, setTimelineDraft] = useState('');
+  const [timelineKind, setTimelineKind] = useState<CaseEventKind>('note');
+  const [quickNoteContact, setQuickNoteContact] = useState<{ contact: CaseContact; kind: 'call' | 'text' | 'email' } | null>(null);
+  const [quickNoteText, setQuickNoteText] = useState('');
+  const [docLabel, setDocLabel] = useState('');
+  const [docUploading, setDocUploading] = useState(false);
+  const [docView, setDocView] = useState<{ url: string; mimeType: string; label: string } | null>(null);
+  const [caseNextStepCaseId, setCaseNextStepCaseId] = useState<string | null>(null); // Case-file next-step editor
+  const [caseCloseLoopSaving, setCaseCloseLoopSaving] = useState(false);
+  const caseLoadGenerationRef = useRef(0);
+  const latestCasesRef = useRef<CaseRecord[]>([]);
+
+  return {
+    cases, setCases, activeCaseId, setActiveCaseId, activeCaseIdRef, pendingCaseFieldsRef, allCaseContacts, setAllCaseContacts, outreach,
+    setOutreach, caseContacts, setCaseContacts, caseEvents, setCaseEvents, caseDocuments, setCaseDocuments, caseListSource, setCaseListSource,
+    caseFileSource, setCaseFileSource, showNewCase, setShowNewCase, showClosedCases, setShowClosedCases, closedCaseLimit, setClosedCaseLimit,
+    caseSearch, setCaseSearch, caseSearchResults, setCaseSearchResults, pendingCaseMatchId, setPendingCaseMatchId, caseSearching, setCaseSearching,
+    caseForm, setCaseForm, caseContactForm, setCaseContactForm, caseEditForm, setCaseEditForm, caseBusinessForm, setCaseBusinessForm,
+    casePaymentForm, setCasePaymentForm, timelineDraft, setTimelineDraft, timelineKind, setTimelineKind, quickNoteContact, setQuickNoteContact,
+    quickNoteText, setQuickNoteText, docLabel, setDocLabel, docUploading, setDocUploading, docView, setDocView, caseNextStepCaseId,
+    setCaseNextStepCaseId, caseCloseLoopSaving, setCaseCloseLoopSaving, caseLoadGenerationRef, latestCasesRef,
+  };
+}
+
+export type CaseStateModel = ReturnType<typeof useCaseState>;
+
+// Opening and closing a case file, and the fields that save when editing
+// ends.
+export function useCaseFile(
+  sessionState: SessionStateModel,
+  networkState: NetworkStateModel,
+  caseState: CaseStateModel,
+  benefitsState: BenefitsStateModel,
+  todayState: TodayStateModel,
+  matchFormState: MatchFormStateModel,
+  snapshotSync: SnapshotSyncModel,
+) {
+  const { activeUserId, activeUserIdRef, localChangeSerialRef, afterSheetCloses } = sessionState;
+  const { partners, referrals, referralMatches, touches, followUps, scorecards } = networkState;
+  const {
+    cases, setCases, activeCaseId, setActiveCaseId, activeCaseIdRef, pendingCaseFieldsRef, setAllCaseContacts, setCaseEvents, setCaseDocuments,
+    setCaseListSource, setCaseFileSource, setCaseContactForm, setCaseEditForm, setCaseBusinessForm, setCasePaymentForm, setTimelineDraft,
+    setTimelineKind, setQuickNoteContact, setDocLabel, setDocView, setCaseNextStepCaseId, caseLoadGenerationRef,
+  } = caseState;
+  const { setBenefitsForm, setVobForm, setVobAnswerForm, loadCaseBenefits } = benefitsState;
+  const { setStepForm } = todayState;
+  const { setAssessmentCaseId, setFamilyAssessmentCaseId, setLevelOfCareSeed } = matchFormState;
+  const { settleOptimisticWrite, mutationSlotAvailable } = snapshotSync;
+  // ─── Case files ─────────────────────────────────────────────────────────
+  // Every case mutation: optimistic local update first, then the server
+  // write; on failure the local update is rolled back and an alert explains.
+  // (Case data is deliberately not queued offline — see src/lib/cases.ts.)
+
+  const activeCase = cases.find((item) => item.id === activeCaseId) || null;
+
+  // Open a case file: refresh the list + contacts and fetch the timeline and
+  // documents for just this case (those stay server-side until a file opens).
+  // With no signal both fall back to their saved copies; the two loads are
+  // independent so a list that cannot refresh never hides a saved timeline.
+  function openCase(caseId: string) {
+    const userId = activeUserId;
+    const generation = ++caseLoadGenerationRef.current;
+    const stillCurrent = () => Boolean(userId) && activeUserIdRef.current === userId && caseLoadGenerationRef.current === generation;
+    setActiveCaseId(caseId);
+    activeCaseIdRef.current = caseId;
+    setCaseEvents([]);
+    setCaseDocuments([]);
+    setDocView(null);
+    // An editor left over from another case file (a late rollback) must
+    // never open over this one: it would save to this case.
+    setFamilyAssessmentCaseId(null);
+    setLevelOfCareSeed(null);
+    setCaseContactForm(null);
+    setCaseEditForm(null);
+    setCaseBusinessForm(null);
+    setCasePaymentForm(null);
+    setCaseNextStepCaseId(null);
+    setQuickNoteContact(null);
+    setBenefitsForm(null);
+    setVobForm(null);
+    setVobAnswerForm(null);
+    setAssessmentCaseId(null);
+    setCaseFileSource(null);
+    setTimelineDraft('');
+    setTimelineKind('note');
+    setDocLabel('');
+    loadCaseList(userId)
+      .then((load) => {
+        if (!stillCurrent()) return;
+        setCases(load.list.cases);
+        setAllCaseContacts(load.list.contacts);
+        setCaseListSource({ userId, source: load.source, savedAt: load.savedAt, truncated: false });
+      })
+      .catch(() => undefined); // no server and no saved copy: keep the list already on screen
+    loadCaseFile(userId, caseId)
+      .then((load) => {
+        if (!stillCurrent()) return;
+        setCaseEvents(load.file.events);
+        setCaseDocuments(load.file.documents);
+        setCaseFileSource({ userId, source: load.source, savedAt: load.savedAt, truncated: load.truncated });
+      })
+      .catch(() => {
+        if (!stillCurrent()) return;
+        setCaseEvents([]);
+        setCaseDocuments([]);
+        setCaseFileSource({ userId, source: 'unavailable', savedAt: '', truncated: false });
+      });
+    void loadCaseBenefits(caseId);
+  }
+
+  function notePendingCaseField(caseId: string, field: 'summary' | 'quoted' | 'paid', text: string) {
+    const current = pendingCaseFieldsRef.current;
+    pendingCaseFieldsRef.current = { ...(current && current.caseId === caseId ? current : { caseId }), [field]: text };
+  }
+
+  function takePendingCaseField(caseId: string, field: 'summary' | 'quoted' | 'paid'): string | undefined {
+    const current = pendingCaseFieldsRef.current;
+    if (!current || current.caseId !== caseId || current[field] === undefined) return undefined;
+    const text = current[field];
+    const { [field]: _taken, ...rest } = current;
+    pendingCaseFieldsRef.current = rest as typeof current;
+    return text;
+  }
+
+  function commitCaseSummary(record: CaseRecord, text: string) {
+    if (text.trim() !== record.summary) saveCaseSummary(record, text);
+  }
+
+  function commitCaseQuoted(record: CaseRecord, text: string) {
+    const amount = parseWholeDollars(text);
+    if (amount === undefined) {
+      Alert.alert('Check the quote', WHOLE_DOLLARS_HINT);
+      return;
+    }
+    if (amount !== record.quotedAmount) saveCasePayment(record, { quotedAmount: amount });
+  }
+
+  function commitCasePaid(record: CaseRecord, text: string) {
+    const parsed = parseWholeDollars(text);
+    if (parsed === undefined) {
+      Alert.alert('Check the amount paid', WHOLE_DOLLARS_HINT);
+      return;
+    }
+    const amount = parsed ?? 0;
+    if (amount !== record.paidAmount) saveCasePayment(record, { paidAmount: amount });
+  }
+
+  // Save whatever is still being typed in the open case file (one field at a
+  // time has the keyboard, so at most one save runs).
+  function flushPendingCaseFields() {
+    const pending = pendingCaseFieldsRef.current;
+    if (!pending) return;
+    const record = cases.find((item) => item.id === pending.caseId);
+    pendingCaseFieldsRef.current = null;
+    if (!record) return;
+    if (pending.summary !== undefined) commitCaseSummary(record, pending.summary);
+    else if (pending.quoted !== undefined) commitCaseQuoted(record, pending.quoted);
+    else if (pending.paid !== undefined) commitCasePaid(record, pending.paid);
+  }
+
+  function closeCase() {
+    flushPendingCaseFields();
+    caseLoadGenerationRef.current += 1;
+    setActiveCaseId(null);
+    activeCaseIdRef.current = null;
+    setCaseEvents([]);
+    setCaseDocuments([]);
+    setCaseFileSource(null);
+    setCaseContactForm(null);
+    setCaseEditForm(null);
+    setCaseBusinessForm(null);
+    setCasePaymentForm(null);
+    setCaseNextStepCaseId(null);
+    setQuickNoteContact(null);
+    setDocView(null);
+    setBenefitsForm(null);
+    setVobForm(null);
+    setVobAnswerForm(null);
+    setAssessmentCaseId(null);
+    setFamilyAssessmentCaseId(null);
+    setLevelOfCareSeed(null);
+  }
+
+  // Insert or replace an event in the local timeline and reflect the
+  // activity on the case's updated_at ordering.
+  function applyCaseEvent(event: CaseEvent) {
+    localChangeSerialRef.current += 1;
+    if (activeCaseIdRef.current === event.caseId) {
+      setCaseEvents((current) => [event, ...current.filter((item) => item.id !== event.id)]);
+    }
+    // Mirror the server's first-touch trigger: the first logged call, text,
+    // email, or meeting stamps first_touch_at once, which is what takes a
+    // lead off NEW LEADS and feeds speed to lead. The next refresh re-reads
+    // the authoritative value either way.
+    const isTouch = event.kind === 'call' || event.kind === 'text' || event.kind === 'email' || event.kind === 'meeting';
+    setCases((current) => current.map((item) => item.id === event.caseId
+      ? { ...item, updatedAt: event.occurredAt, firstTouchAt: isTouch && !item.firstTouchAt ? event.occurredAt : item.firstTouchAt }
+      : item));
+  }
+
+  function saveCasePayment(record: CaseRecord, patch: { paymentStatus?: PaymentStatus; quotedAmount?: number | null; paidAmount?: number }) {
+    if (!mutationSlotAvailable('The payment change')) return;
+    const derivedStatus: PaymentStatus = patch.paymentStatus || (
+      patch.paidAmount !== undefined || patch.quotedAmount !== undefined
+        ? (() => {
+          const paid = patch.paidAmount ?? record.paidAmount;
+          const quoted = patch.quotedAmount !== undefined ? patch.quotedAmount : record.quotedAmount;
+          if (paid === 0) return quoted == null ? 'none' : 'quoted';
+          return quoted != null && paid >= quoted ? 'paid' : 'partial';
+        })()
+        : record.paymentStatus
+    );
+    const updated: CaseRecord = { ...record, ...patch, paymentStatus: derivedStatus, updatedAt: new Date().toISOString() };
+    const previous = cases;
+    const next = previous.map((item) => (item.id === record.id ? updated : item));
+    setCases(next);
+    const bits: string[] = [];
+    if (patch.paymentStatus && patch.paymentStatus !== record.paymentStatus) bits.push(`Payment: ${record.paymentStatus} → ${patch.paymentStatus}`);
+    if (patch.quotedAmount !== undefined && patch.quotedAmount !== record.quotedAmount) bits.push(`Quoted ${patch.quotedAmount != null ? formatMoney(patch.quotedAmount) : '—'}`);
+    if (patch.paidAmount !== undefined && patch.paidAmount !== record.paidAmount) bits.push(`Paid ${formatMoney(patch.paidAmount)}`);
+    const body = bits.join(' · ') || 'Payment updated';
+    const eventId = makeId('e');
+    const event: CaseEvent = { id: eventId, caseId: record.id, kind: 'payment', body, occurredAt: updated.updatedAt };
+    let confirmedPayment: Awaited<ReturnType<typeof updateCasePaymentWithEvent>> | null = null;
+    applyCaseEvent(event);
+    void settleOptimisticWrite(
+      async () => { confirmedPayment = await updateCasePaymentWithEvent(record.id, eventId, patch); },
+      { partners, referrals, referralMatches, touches, followUps, scorecards },
+      { partners, referrals, referralMatches, touches, followUps, scorecards },
+      () => {
+        setCases(previous);
+        setCaseEvents((current) => current.filter((item) => item.id !== eventId));
+      },
+      'The payment change', next, previous,
+    ).then((saved) => {
+      if (!saved || !confirmedPayment) return;
+      const confirmed = confirmedPayment as Awaited<ReturnType<typeof updateCasePaymentWithEvent>>;
+      setCases((current) => current.map((item) => item.id === record.id ? {
+        ...item,
+        paidAmount: confirmed.paidAmount,
+        paymentStatus: confirmed.paymentStatus,
+        quotedAmount: confirmed.quotedAmount,
+        updatedAt: confirmed.occurredAt,
+      } : item));
+      setCaseEvents((current) => current.map((item) => item.id === eventId ? {
+        ...item,
+        body: confirmed.eventBody,
+        occurredAt: confirmed.occurredAt,
+      } : item));
+    });
+  }
+
+  function saveCaseSummary(record: CaseRecord, summary: string) {
+    if (!mutationSlotAvailable('The case summary')) return;
+    const updated: CaseRecord = { ...record, summary: summary.trim(), updatedAt: new Date().toISOString() };
+    const previous = cases;
+    const next = previous.map((item) => (item.id === record.id ? updated : item));
+    setCases(next);
+    void settleOptimisticWrite(
+      () => updateCase(updated),
+      { partners, referrals, referralMatches, touches, followUps, scorecards },
+      { partners, referrals, referralMatches, touches, followUps, scorecards },
+      () => setCases(previous),
+      'The case summary', next, previous,
+    );
+  }
+
+  function openCaseById(caseId: string) {
+    if (activeCaseId === caseId) return;
+    openCase(caseId);
+  }
+
+  // A step completed on a path other than the Done sheet (a VOB answered, an
+  // outcome recorded) that left an open case with no open step: ask for the
+  // next one once the screen is clear. "Later" leaves it under NEEDS A NEXT
+  // STEP on Today until one is set.
+  function promptNextStepIfNone(record: CaseRecord, list: FollowUp[]) {
+    if (!isOpenCase(record) || openStepCount(list, record.id) > 0) return;
+    afterSheetCloses(() => {
+      Alert.alert(
+        'Set the next step',
+        `${record.title} has no open step now. Set what comes next so it stays on Today, or close the case.`,
+        [
+          { text: 'Later', style: 'cancel' },
+          { text: 'Set next step', onPress: () => openNextStepForCase(record) },
+        ],
+      );
+    }, { ifScreenBusy: 'wait' });
+  }
+
+  function openCaseNextStep(record: CaseRecord) {
+    setStepForm({ kind: 'follow_up', when: 'tomorrow', customDate: '', time: '', timePeriod: 'AM', waitingOn: '', note: '' });
+    setCaseNextStepCaseId(record.id);
+  }
+
+  // From Today (NEEDS A NEXT STEP) or a prompt: the next-step editor lives
+  // inside the case file, so open the file first (same render batch).
+  function openNextStepForCase(record: CaseRecord) {
+    if (activeCaseIdRef.current !== record.id) openCase(record.id);
+    openCaseNextStep(record);
+  }
+
+  return {
+    activeCase, openCase, notePendingCaseField, takePendingCaseField, commitCaseSummary, commitCaseQuoted, commitCasePaid, flushPendingCaseFields,
+    closeCase, applyCaseEvent, saveCasePayment, openCaseById, promptNextStepIfNone, openCaseNextStep, openNextStepForCase,
+  };
+}
+
+export type CaseFileModel = ReturnType<typeof useCaseFile>;
+
+// Creating a case and changing its status, details, payments and contacts.
+export function useCaseEdits(
+  shellState: ShellStateModel,
+  sessionState: SessionStateModel,
+  networkState: NetworkStateModel,
+  caseState: CaseStateModel,
+  packetState: PacketStateModel,
+  referralState: ReferralStateModel,
+  directoryState: DirectoryStateModel,
+  workspaceState: WorkspaceStateModel,
+  todayState: TodayStateModel,
+  leadState: LeadStateModel,
+  matchFormState: MatchFormStateModel,
+  recordings: RecordingsModel,
+  snapshotSync: SnapshotSyncModel,
+  caseFile: CaseFileModel,
+  serverRefresh: ServerRefreshModel,
+) {
+  const { anySheetOpenRef, sheetOpenedCountRef } = shellState;
+  const {
+    session, rejectedList, refreshInFlightRef, notifPrePromptVisible, welcomeVisible, authGenerationRef, members, activeUserId, activeUserIdRef,
+    afterSheetCloses,
+  } = sessionState;
+  const {
+    partners, referrals, referralMatches, touches, selectedPartner, showAddPartner, showAddReferral, touchPartner, followUps, setFollowUps,
+    scorecards, latestSnapshotRef,
+  } = networkState;
+  const {
+    cases, setCases, activeCaseId, activeCaseIdRef, outreach, caseContacts, setCaseContacts, setCaseEvents, showNewCase, setShowNewCase, caseForm,
+    setCaseForm, caseContactForm, setCaseContactForm, caseEditForm, setCaseEditForm, caseBusinessForm, setCaseBusinessForm, casePaymentForm,
+    setCasePaymentForm, latestCasesRef,
+  } = caseState;
+  const { packetTarget } = packetState;
+  const { showHandoffs, outcomeFollowUp } = referralState;
+  const { showOrgProfile, showGlobalDirectory, showPartnerImport } = directoryState;
+  const { showBusinessDashboard, showWorkspace } = workspaceState;
+  const { doneCard, nextStepCard, snoozeCard, showQuickAdd, contactPick, todayQuickNote } = todayState;
+  const { showNewLead, caseRetries, setCaseRetries, caseFormRetry, setCaseFormRetry, caseRetriesRef } = leadState;
+  const {
+    showMatchExplanation, selectedMatchId, currentMatchFormRef, matchClientLabel, matchType, matchInsurance, matchNetworkPreferences, matchState,
+    matchBudget, matchTherapies, matchPopulation, matchLocationPreference, matchMustHave, placementSheet, placementCompareId,
+  } = matchFormState;
+  const { showDayReview } = recordings;
+  const { refreshBusiness, settleOptimisticWrite, mutationSlotAvailable } = snapshotSync;
+  const { activeCase, openCase, closeCase, applyCaseEvent, saveCasePayment } = caseFile;
+  const { refreshFromServer } = serverRefresh;
+  function failCaseChange(message: string, rollback: () => void) {
+    if (message.includes('Account changed before the case operation completed')) return;
+    rollback();
+    Alert.alert('Case file', message);
+  }
+
+  function saveNewCase() {
+    if (!caseForm.title.trim()) {
+      Alert.alert('Name the case', 'A title is required — the family name and who the case is about works well.');
+      return;
+    }
+    if (!mutationSlotAvailable('The case')) return;
+    // A retry of a case that did not save sends the same ids again (only
+    // from the form opened for that retry).
+    const retrying = caseFormRetry;
+    const ids = retrying?.ids ?? { caseId: makeId('c'), contactId: makeId('cc'), followUpId: makeId('f') };
+    const submittedForm = caseForm;
+    if (retrying) setCaseRetries((current) => current.filter((item) => item !== retrying));
+    setCaseFormRetry(null);
+    const now = new Date().toISOString();
+    const record: CaseRecord = {
+      id: ids.caseId,
+      title: caseForm.title.trim(),
+      status: caseForm.status,
+      summary: caseForm.summary.trim(),
+      leadSource: caseForm.leadSource,
+      leadSourceDetail: caseForm.leadSourceDetail.trim(),
+      lostReason: '',
+      stageChangedAt: now,
+      paymentStatus: 'none',
+      quotedAmount: null,
+      paidAmount: 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const hasPrimaryContact = Boolean(caseForm.contactName.trim() || caseForm.contactPhone.trim() || caseForm.contactEmail.trim());
+    const primaryContact: CaseContact | null = hasPrimaryContact ? {
+      id: ids.contactId,
+      caseId: record.id,
+      name: caseForm.contactName.trim(),
+      relationship: caseForm.contactRelationship.trim(),
+      phone: caseForm.contactPhone.trim(),
+      email: caseForm.contactEmail.trim(),
+      isPrimary: true,
+      note: '',
+    } : null;
+    const previous = cases;
+    setCases([record, ...cases]);
+    setShowNewCase(false);
+    setCaseForm(makeEmptyCaseForm());
+    let nextFollowUps = followUps;
+    let firstCall: FollowUp | null = null;
+    if (record.status === 'inquiry') {
+      // AUTO-CREATE (v4): a new inquiry is a new lead — the first call goes
+      // on today's list automatically. Case-linked, due today.
+      firstCall = {
+        id: ids.followUpId,
+        caseId: record.id,
+        kind: 'first_call',
+        title: `First call — ${record.title}`,
+        dueOn: localDateStamp(),
+        status: 'open',
+        note: '',
+      };
+    } else {
+      // Follow-up timeline: any other open case starts with a follow-up 48
+      // hours out (closed and lost cases get none).
+      firstCall = initialCaseFollowUp(ids.followUpId, record, new Date());
+    }
+    if (firstCall) {
+      nextFollowUps = [firstCall, ...followUps];
+      setFollowUps(nextFollowUps);
+    }
+    void settleOptimisticWrite(
+      () => createCaseBundle(record, primaryContact, firstCall, activeUserId),
+      { partners, referrals, referralMatches, touches, followUps: nextFollowUps, scorecards },
+      { partners, referrals, referralMatches, touches, followUps, scorecards },
+      () => {
+        setCases(previous);
+        setFollowUps(followUps);
+      },
+      'The case',
+      [record, ...previous],
+      previous,
+      {
+        // The form closed and reset before the write. Bring it back filled
+        // in, with the reason and the same ids, once it has finished closing.
+        onRejected: (error) => {
+          const retryable = isRetryable(error);
+          // The form is filled back in only when it reopens for this retry:
+          // it may be open on another case by now.
+          const retry: CaseRetry = {
+            ids,
+            retryable,
+            form: submittedForm,
+            message: retryable
+              ? 'The case did not reach the server (no connection). Nothing is lost: tap Retry when you have signal.'
+              : `The case was not saved: ${describeError(error)}`,
+          };
+          caseRetriesRef.current = [...caseRetriesRef.current, retry];
+          setCaseRetries((current) => [...current, retry]);
+          // As for a lead: a file opened on the unsaved case closes with it.
+          if (activeCaseIdRef.current === ids.caseId) closeCase();
+          afterSheetCloses(() => { setCaseForm(retry.form); setCaseFormRetry(retry); setShowNewCase(true); }, { ifScreenBusy: 'wait', stillWanted: () => caseRetriesRef.current.includes(retry) });
+          return true;
+        },
+      },
+    ).then((saved) => { if (saved) afterSheetCloses(() => openCase(record.id)); });
+  }
+
+  function openNewCaseForm() {
+    // A case still waiting for its retry (the oldest) opens with its draft,
+    // not blank (and a reopen still pending for it then finds it taken or
+    // done).
+    const waiting = caseRetries[0] ?? null;
+    setCaseFormRetry(waiting);
+    setCaseForm(waiting ? waiting.form : makeEmptyCaseForm());
+    setShowNewCase(true);
+  }
+
+  function closeNewCaseForm() {
+    // Cancelling a retry's form discards that draft; cancelling a new case
+    // leaves one still waiting for its retry alone.
+    const session = caseFormRetry;
+    if (session) setCaseRetries((current) => current.filter((item) => item !== session));
+    setCaseFormRetry(null);
+    setShowNewCase(false);
+  }
+
+  function changeCaseStatus(record: CaseRecord, status: CaseStatus) {
+    if (status === record.status) return;
+    if (!mutationSlotAvailable('The case status change')) return;
+    const changedAt = new Date().toISOString();
+    const updated: CaseRecord = { ...record, status, stageChangedAt: changedAt, updatedAt: changedAt };
+    const previous = cases;
+    const next = previous.map((item) => (item.id === record.id ? updated : item));
+    setCases(next);
+    // Closed or lost: its open steps are skipped (check-ins stay), as the
+    // server's close trigger does, so they leave Today now.
+    const nextFollowUps = skipFollowUpsOnCaseClose(followUps, record.id, record.status, status, changedAt);
+    if (nextFollowUps !== followUps) setFollowUps(nextFollowUps);
+    const eventId = makeId('e');
+    const event: CaseEvent = {
+      id: eventId,
+      caseId: record.id,
+      kind: 'status_change',
+      body: `${record.status} → ${status}`,
+      occurredAt: updated.updatedAt,
+    };
+    applyCaseEvent(event);
+    // Reopened from closed or lost: the server brings back the steps that
+    // close skipped (the app never loads skipped steps), so read them back.
+    const inactive = (value: CaseStatus) => value === 'closed' || value === 'lost';
+    const reopening = inactive(record.status) && !inactive(status);
+    void settleOptimisticWrite(
+      () => updateCaseWithEvent(updated, event),
+      { partners, referrals, referralMatches, touches, followUps: nextFollowUps, scorecards },
+      { partners, referrals, referralMatches, touches, followUps, scorecards },
+      () => {
+        setCases(previous);
+        if (nextFollowUps !== followUps) setFollowUps(followUps);
+        setCaseEvents((current) => current.filter((item) => item.id !== eventId));
+      },
+      'The case status change', next, previous,
+    ).then((saved) => {
+      if (saved && reopening) readBackReopenedCase();
+    });
+  }
+
+  // A closed or lost case was reopened: the server put back the steps its
+  // close skipped, and this device never loads skipped steps, so read them
+  // back. A refresh already running began before the reopen (it finds the
+  // change and keeps nothing it read), so a fresh one follows it.
+  function readBackReopenedCase() {
+    const userId = activeUserIdRef.current;
+    const generation = authGenerationRef.current;
+    const running = refreshInFlightRef.current;
+    void (running ? running.catch(() => 'ok' as const) : Promise.resolve('ok' as const))
+      .then(() => {
+        if (activeUserIdRef.current !== userId || authGenerationRef.current !== generation) return 'ok' as const;
+        return refreshFromServer('pull');
+      })
+      .catch(() => undefined);
+  }
+
+  function selectCasePaymentStatus(record: CaseRecord, status: PaymentStatus) {
+    if (status === record.paymentStatus) return;
+
+    if (status === 'quoted' && record.paidAmount === 0 && record.quotedAmount == null) {
+      // iOS and the web app's dialog both take a typed amount; Android's Alert cannot.
+      if (Platform.OS === 'android') {
+        Alert.alert('Enter the quote first', 'Add the quoted amount. The payment status will change to quoted automatically.');
+        return;
+      }
+      Alert.prompt(
+        'Enter quoted amount',
+        'A case can only be marked quoted when it has a quote. Enter the whole-dollar amount and both will be saved together.',
+        (value) => {
+          if (value == null || value.trim() === '') return;
+          const normalized = value.trim();
+          if (!/^\$?(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(normalized)) {
+            Alert.alert('Enter a valid quote', 'Use a positive whole-dollar amount, such as 7500 or $7,500.');
+            return;
+          }
+          const quotedAmount = Number(normalized.replace(/[$,]/g, ''));
+          if (!Number.isSafeInteger(quotedAmount) || quotedAmount <= 0 || quotedAmount > 10000000) {
+            Alert.alert('Enter a valid quote', 'The quote must be between $1 and $10,000,000.');
+            return;
+          }
+          saveCasePayment(record, { paymentStatus: 'quoted', quotedAmount });
+        },
+        'plain-text',
+        '',
+        'number-pad',
+      );
+      return;
+    }
+
+    if (status === 'quoted' && record.paidAmount > 0) {
+      Alert.alert('Payment already recorded', 'Quoted status requires a zero paid total. Correct the paid amount first, or keep the current payment status.');
+      return;
+    }
+    if (status === 'none' && (record.paidAmount > 0 || record.quotedAmount != null)) {
+      Alert.alert('Clear payment amounts first', 'None requires both the quoted amount and paid total to be empty or zero.');
+      return;
+    }
+    if ((status === 'deposit' || status === 'partial') && record.paidAmount <= 0) {
+      Alert.alert('Record a payment first', 'Deposit and partial statuses require a paid amount greater than zero.');
+      return;
+    }
+    if (status === 'partial' && record.quotedAmount != null && record.paidAmount >= record.quotedAmount) {
+      Alert.alert('Already fully paid', 'The paid total meets or exceeds the quote, so this case cannot be marked partial.');
+      return;
+    }
+    if (status === 'paid' && (record.paidAmount <= 0 || (record.quotedAmount != null && record.paidAmount < record.quotedAmount))) {
+      Alert.alert('Paid total is too low', 'Paid status requires a positive paid total that meets or exceeds the quote.');
+      return;
+    }
+
+    saveCasePayment(record, { paymentStatus: status });
+  }
+
+  function saveCaseDetails() {
+    if (!activeCase || !caseEditForm) return;
+    const title = caseEditForm.title.trim();
+    const summary = caseEditForm.summary.trim();
+    if (!title) {
+      Alert.alert('Name the case', 'A case name is required.');
+      return;
+    }
+    if (title === activeCase.title && summary === activeCase.summary) {
+      setCaseEditForm(null);
+      return;
+    }
+    if (!mutationSlotAvailable('The case details')) return;
+    const detailsPatch: { title?: string; summary?: string } = {};
+    if (title !== activeCase.title) detailsPatch.title = title;
+    if (summary !== activeCase.summary) detailsPatch.summary = summary;
+    const updated: CaseRecord = { ...activeCase, ...detailsPatch, updatedAt: new Date().toISOString() };
+    const previous = cases;
+    const next = previous.map((item) => (item.id === activeCase.id ? updated : item));
+    const changes: string[] = [];
+    if (detailsPatch.title !== undefined) changes.push(`Case name: ${activeCase.title} → ${title}`);
+    if (detailsPatch.summary !== undefined) changes.push('Summary updated');
+    const event: CaseEvent = {
+      id: makeId('e'),
+      caseId: activeCase.id,
+      kind: 'system',
+      body: changes.join(' · '),
+      occurredAt: updated.updatedAt,
+    };
+    let confirmedDetails: Awaited<ReturnType<typeof updateCaseDetailsWithEvent>> | null = null;
+    setCases(next);
+    setCaseEditForm(null);
+    applyCaseEvent(event);
+    void settleOptimisticWrite(
+      async () => {
+        confirmedDetails = await updateCaseDetailsWithEvent(activeCase.id, event.id, detailsPatch, event.body);
+      },
+      { partners, referrals, referralMatches, touches, followUps, scorecards },
+      { partners, referrals, referralMatches, touches, followUps, scorecards },
+      () => {
+        setCases(previous);
+        setCaseEvents((current) => current.filter((item) => item.id !== event.id));
+      },
+      'The case details', next, previous,
+    ).then((saved) => {
+      if (!saved || !confirmedDetails) return;
+      const confirmed = confirmedDetails as Awaited<ReturnType<typeof updateCaseDetailsWithEvent>>;
+      setCases((current) => current.map((item) => item.id === activeCase.id ? {
+        ...item,
+        ...(detailsPatch.title !== undefined ? { title: confirmed.title } : {}),
+        ...(detailsPatch.summary !== undefined ? { summary: confirmed.summary } : {}),
+        updatedAt: confirmed.occurredAt,
+      } : item));
+      setCaseEvents((current) => current.map((item) => item.id === event.id ? {
+        ...item,
+        body: confirmed.eventBody,
+        occurredAt: confirmed.occurredAt,
+      } : item));
+    });
+  }
+
+  function saveCaseBusinessDetails() {
+    if (!activeCase || !caseBusinessForm) return;
+    const leadSource = caseBusinessForm.leadSource.trim() || 'Unspecified';
+    const leadSourceDetail = caseBusinessForm.leadSourceDetail.trim();
+    const lostReason = caseBusinessForm.lostReason.trim();
+    if (leadSource === activeCase.leadSource
+      && leadSourceDetail === activeCase.leadSourceDetail
+      && lostReason === activeCase.lostReason) {
+      setCaseBusinessForm(null);
+      return;
+    }
+    if (!mutationSlotAvailable('The case business details')) return;
+    const updatedAt = new Date().toISOString();
+    const updated: CaseRecord = { ...activeCase, leadSource, leadSourceDetail, lostReason, updatedAt };
+    const previous = cases;
+    const next = previous.map((item) => item.id === activeCase.id ? updated : item);
+    const changes: string[] = [];
+    if (leadSource !== activeCase.leadSource) changes.push(`Lead source: ${activeCase.leadSource} → ${leadSource}`);
+    if (leadSourceDetail !== activeCase.leadSourceDetail) changes.push('Lead-source detail updated');
+    if (lostReason !== activeCase.lostReason) changes.push(lostReason ? 'Lost reason updated' : 'Lost reason cleared');
+    const event: CaseEvent = {
+      id: makeId('e'),
+      caseId: activeCase.id,
+      kind: 'system',
+      body: changes.join(' · ') || 'Business details updated',
+      occurredAt: updatedAt,
+    };
+    let confirmed: Awaited<ReturnType<typeof updateCaseBusinessDetailsWithEvent>> | null = null;
+    setCases(next);
+    setCaseBusinessForm(null);
+    applyCaseEvent(event);
+    void settleOptimisticWrite(
+      async () => {
+        confirmed = await updateCaseBusinessDetailsWithEvent(activeCase.id, event.id, {
+          leadSource,
+          leadSourceDetail,
+          lostReason,
+        }, event.body);
+      },
+      { partners, referrals, referralMatches, touches, followUps, scorecards },
+      { partners, referrals, referralMatches, touches, followUps, scorecards },
+      () => {
+        setCases(previous);
+        setCaseEvents((current) => current.filter((item) => item.id !== event.id));
+      },
+      'The case business details', next, previous,
+    ).then((saved) => {
+      if (!saved || !confirmed) return;
+      const result = confirmed as Awaited<ReturnType<typeof updateCaseBusinessDetailsWithEvent>>;
+      setCases((current) => current.map((item) => item.id === activeCase.id ? {
+        ...item,
+        leadSource: result.leadSource,
+        leadSourceDetail: result.leadSourceDetail,
+        lostReason: result.lostReason,
+        updatedAt: result.occurredAt,
+      } : item));
+      setCaseEvents((current) => current.map((item) => item.id === event.id ? {
+        ...item,
+        body: result.eventBody,
+        occurredAt: result.occurredAt,
+      } : item));
+      void refreshBusiness();
+    });
+  }
+
+  function addCasePayment() {
+    if (!activeCase || !casePaymentForm) return;
+    const paymentForm = casePaymentForm;
+    const amount = parseWholeDollars(casePaymentForm.amount) ?? 0;
+    if (!Number.isSafeInteger(amount) || amount <= 0 || amount > 10000000) {
+      Alert.alert('Enter a payment', 'Add the amount received in whole dollars, up to $10,000,000.');
+      return;
+    }
+    if (!mutationSlotAvailable('The additional payment')) return;
+    const paidAmount = activeCase.paidAmount + amount;
+    const paymentStatus: PaymentStatus = activeCase.quotedAmount != null && paidAmount >= activeCase.quotedAmount ? 'paid' : 'partial';
+    const updated: CaseRecord = { ...activeCase, paidAmount, paymentStatus, updatedAt: new Date().toISOString() };
+    const note = paymentForm.note.trim();
+    const event: CaseEvent = {
+      id: paymentForm.eventId,
+      caseId: activeCase.id,
+      kind: 'payment',
+      body: `Payment received: ${formatMoney(amount)}${note ? ` · ${note}` : ''} · Total paid: ${formatMoney(paidAmount)}`,
+      occurredAt: updated.updatedAt,
+    };
+    const previous = cases;
+    const next = previous.map((item) => (item.id === activeCase.id ? updated : item));
+    const paymentCaseId = activeCase.id;
+    let confirmedPayment: Awaited<ReturnType<typeof recordCasePayment>> | null = null;
+    setCases(next);
+    setCasePaymentForm(null);
+    applyCaseEvent(event);
+    void settleOptimisticWrite(
+      async () => { confirmedPayment = await recordCasePayment(activeCase.id, event.id, amount, note); },
+      { partners, referrals, referralMatches, touches, followUps, scorecards },
+      { partners, referrals, referralMatches, touches, followUps, scorecards },
+      () => {
+        setCases(previous);
+        // Reopened only over its own case file: shown in another one, Save
+        // would record this payment on the wrong family.
+        if (activeCaseIdRef.current === paymentCaseId) setCasePaymentForm(paymentForm);
+        setCaseEvents((current) => current.filter((item) => item.id !== event.id));
+      },
+      'The additional payment', next, previous,
+    ).then((saved) => {
+      if (!saved || !confirmedPayment) return;
+      const confirmed = confirmedPayment as Awaited<ReturnType<typeof recordCasePayment>>;
+      setCases((current) => current.map((item) => item.id === activeCase.id ? {
+        ...item,
+        paidAmount: confirmed.paidAmount,
+        paymentStatus: confirmed.paymentStatus,
+        updatedAt: confirmed.occurredAt,
+      } : item));
+      setCaseEvents((current) => current.map((item) => item.id === event.id ? {
+        ...item,
+        body: confirmed.eventBody,
+        occurredAt: confirmed.occurredAt,
+      } : item));
+    });
+  }
+
+  function saveCaseContact() {
+    if (!caseContactForm || !activeCase) return;
+    if (!caseContactForm.name.trim()) {
+      Alert.alert('Name the contact', 'Add at least a name so you know who this is later.');
+      return;
+    }
+    if (!mutationSlotAvailable('The case contact')) return;
+    const form = caseContactForm;
+    const existing = caseContacts.find((item) => item.id === form.id) || null;
+    const contact: CaseContact = {
+      id: form.id || makeId('cc'),
+      caseId: activeCase.id,
+      name: form.name.trim(),
+      relationship: form.relationship.trim(),
+      phone: form.phone.trim(),
+      email: form.email.trim(),
+      note: form.note.trim(),
+      isPrimary: form.isPrimary || (!existing && caseContacts.length === 0),
+    };
+    // Exactly one primary: the RPC demotes the old primary and upserts this
+    // contact in one transaction; the same result is mirrored optimistically.
+    const previousContacts = caseContacts;
+    const baseContacts = contact.isPrimary
+      ? caseContacts.map((item) => ({ ...item, isPrimary: false }))
+      : caseContacts;
+    const nextContacts = existing
+      ? baseContacts.map((item) => item.id === contact.id ? contact : item)
+      : [...baseContacts, contact];
+    setCaseContacts(activeCase.id, nextContacts);
+    setCaseContactForm(null);
+    void settleOptimisticWrite(
+      () => saveContactAtomic(contact),
+      { partners, referrals, referralMatches, touches, followUps, scorecards },
+      { partners, referrals, referralMatches, touches, followUps, scorecards },
+      () => setCaseContacts(activeCase.id, previousContacts),
+      'The case contact', cases, cases,
+    );
+  }
+
+  function removeCaseContact(contact: CaseContact) {
+    Alert.alert('Remove contact?', `${contact.name} will be removed from this case file.`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Remove', style: 'destructive', onPress: () => {
+        if (!mutationSlotAvailable('The contact removal')) return;
+        const previousContacts = caseContacts;
+        const nextContacts = caseContacts.filter((item) => item.id !== contact.id);
+        setCaseContacts(contact.caseId, nextContacts);
+        void settleOptimisticWrite(
+          () => deleteContact(contact.id),
+          { partners, referrals, referralMatches, touches, followUps, scorecards },
+          { partners, referrals, referralMatches, touches, followUps, scorecards },
+          () => setCaseContacts(contact.caseId, previousContacts),
+          'The contact removal', cases, cases,
+        );
+      } },
+    ]);
+  }
+
+  // ─── Follow-up outreach ─────────────────────────────────────────────────
+  // Draft (by hand or with AI), send from the phone's own Messages / Mail /
+  // dialer, and — once it is sent or the call is logged — close the step it
+  // came from and set the next follow-up 48 hours out (src/lib/outreach.ts).
+
+  // Who signs a draft: the member name, or (offline, before members load) the
+  // name given at sign-up.
+  const senderName = members.find((member) => member.userId === activeUserId.toLowerCase())?.displayName
+    || (typeof session?.user?.user_metadata?.display_name === 'string' ? session.user.user_metadata.display_name : '')
+    || '';
+  latestSnapshotRef.current = { partners, referrals, referralMatches, touches, followUps, scorecards };
+  currentMatchFormRef.current = matchFormSignature([
+    selectedMatchId, matchClientLabel, matchType, matchState, matchInsurance, matchNetworkPreferences,
+    matchBudget, matchTherapies, matchMustHave, matchPopulation, matchLocationPreference,
+  ]);
+  latestCasesRef.current = cases;
+  const sheetOpenNow = Boolean(
+    selectedPartner || showAddPartner || showAddReferral || touchPartner || packetTarget || outcomeFollowUp
+    || activeCaseId || showNewCase || showNewLead || showOrgProfile || showBusinessDashboard || showGlobalDirectory || showPartnerImport || showDayReview || showMatchExplanation
+    || showWorkspace || doneCard || nextStepCard || snoozeCard || showQuickAdd || contactPick || todayQuickNote
+    || outreach || rejectedList || welcomeVisible || notifPrePromptVisible
+    || placementSheet || placementCompareId || showHandoffs,
+  );
+  if (sheetOpenNow && !anySheetOpenRef.current) sheetOpenedCountRef.current += 1;
+  anySheetOpenRef.current = sheetOpenNow;
+
+  return {
+    failCaseChange, saveNewCase, openNewCaseForm, closeNewCaseForm, changeCaseStatus, readBackReopenedCase, selectCasePaymentStatus, saveCaseDetails,
+    saveCaseBusinessDetails, addCasePayment, saveCaseContact, removeCaseContact, senderName,
+  };
+}
+
+export type CaseEditsModel = ReturnType<typeof useCaseEdits>;
+
+// Calls, texts and emails from a case file, notes on its timeline, and its
+// documents.
+export function useCaseTimeline(sessionState: SessionStateModel, caseState: CaseStateModel, caseFile: CaseFileModel, caseEdits: CaseEditsModel) {
+  const { session } = sessionState;
+  const {
+    activeCaseIdRef, caseEvents, setCaseEvents, setCaseDocuments, timelineDraft, setTimelineDraft, timelineKind, setTimelineKind, quickNoteContact,
+    setQuickNoteContact, quickNoteText, setQuickNoteText, docLabel, setDocLabel, setDocUploading, setDocView,
+  } = caseState;
+  const { activeCase, applyCaseEvent } = caseFile;
+  const { failCaseChange } = caseEdits;
+  // One-tap contact action: open the dialer/messages/mail AND log the
+  // timeline event, then offer the skippable quick note.
+  async function contactAction(contact: CaseContact, kind: 'call' | 'text' | 'email') {
+    if (!activeCase) return;
+    const target = kind === 'call' ? contact.phone.replace(/[^\d+]/g, '') : kind === 'text' ? contact.phone.replace(/[^\d+]/g, '') : contact.email;
+    if (!target) {
+      Alert.alert('Nothing to send to', kind === 'email' ? 'This contact has no email address.' : 'This contact has no phone number.');
+      return;
+    }
+    if (kind === 'email') {
+      try {
+        const url = `mailto:${target}`;
+        const supported = await Linking.canOpenURL(url);
+        if (!supported) throw new Error('Unsupported contact action');
+        await Linking.openURL(url);
+      } catch {
+        Alert.alert('Unable to open', 'This device could not open that action. Nothing was logged.');
+        return;
+      }
+      // A browser says nothing about whether a mail app opened (a computer
+      // may have none): ask, as for a call or a text.
+      if (IS_WEB) {
+        const sent = await new Promise<boolean>((resolve) => {
+          Alert.alert(`Email ${contact.name}`, `${target}\n\nYour email app should open. Log it here once it is sent.`, [
+            { text: 'Not now', style: 'cancel', onPress: () => resolve(false) },
+            { text: 'I emailed', onPress: () => resolve(true) },
+          ], { cancelable: true, onDismiss: () => resolve(false) });
+        });
+        if (!sent) return;
+      }
+    } else {
+      const opened = await openCallOrText(kind, contact.phone, contact.name);
+      if (opened === 'declined') return;
+      if (opened === 'failed') {
+        Alert.alert('Unable to open', 'This device could not open that action. Nothing was logged.');
+        return;
+      }
+    }
+    const verbs = { call: 'Called', text: 'Texted', email: 'Emailed' } as const;
+    const eventId = makeId('e');
+    const event: CaseEvent = {
+      id: eventId,
+      caseId: activeCase.id,
+      kind,
+      body: `${verbs[kind]} ${contact.name}${contact.relationship ? ` (${contact.relationship})` : ''}`,
+      contactId: contact.id,
+      occurredAt: new Date().toISOString(),
+    };
+    applyCaseEvent(event);
+    logCaseEvent(activeCase.id, kind, event.body, { contactId: contact.id }, eventId)
+      .catch((error) => failCaseChange(`The ${kind} could not be logged: ${error.message}`, () => {
+        setCaseEvents((current) => current.filter((item) => item.id !== eventId));
+      }));
+    setQuickNoteContact({ contact, kind });
+    setQuickNoteText('');
+  }
+
+  function saveQuickNote() {
+    if (!quickNoteContact || !activeCase || !quickNoteText.trim()) {
+      setQuickNoteContact(null);
+      setQuickNoteText('');
+      return;
+    }
+    const { contact } = quickNoteContact;
+    const eventId = makeId('e');
+    const event: CaseEvent = {
+      id: eventId,
+      caseId: activeCase.id,
+      kind: 'note',
+      body: quickNoteText.trim(),
+      contactId: contact.id,
+      occurredAt: new Date().toISOString(),
+    };
+    applyCaseEvent(event);
+    setQuickNoteContact(null);
+    setQuickNoteText('');
+    logCaseEvent(activeCase.id, 'note', event.body, { contactId: contact.id }, eventId)
+      .catch((error) => failCaseChange(`The note could not be saved: ${error.message}`, () => {
+        setCaseEvents((current) => current.filter((item) => item.id !== eventId));
+      }));
+  }
+
+  function addTimelineEntry() {
+    if (!activeCase || !timelineDraft.trim()) return;
+    const eventId = makeId('e');
+    const event: CaseEvent = {
+      id: eventId,
+      caseId: activeCase.id,
+      kind: timelineKind,
+      body: timelineDraft.trim(),
+      occurredAt: new Date().toISOString(),
+    };
+    applyCaseEvent(event);
+    setTimelineDraft('');
+    setTimelineKind('note');
+    logCaseEvent(activeCase.id, event.kind, event.body, {}, eventId)
+      .catch((error) => failCaseChange(`The entry could not be saved: ${error.message}`, () => {
+        setCaseEvents((current) => current.filter((item) => item.id !== eventId));
+      }));
+  }
+
+  // ─── Case documents (private bucket, signed URLs only) ───────────────────
+
+  async function pickCaseDocument() {
+    if (!activeCase || !session?.user?.id) return;
+    let result: ImagePicker.ImagePickerResult;
+    try {
+      result = await ImagePicker.launchImageLibraryAsync({ quality: 0.8, allowsMultipleSelection: false });
+    } catch {
+      Alert.alert('Photos unavailable', 'The photo library could not be opened. Case documents need a development build (expo-image-picker is a native module).');
+      return;
+    }
+    if (result.canceled || !result.assets?.length) return;
+    const asset = result.assets[0];
+    const documentId = newDocumentId();
+    const fileName = asset.fileName || `photo-${Date.now()}.jpg`;
+    const mimeType = asset.mimeType || 'image/jpeg';
+    const label = docLabel.trim() || fileName.replace(/\.[^.]+$/, '');
+    setDocUploading(true);
+    let uploadedPath: string | null = null;
+    let metadataSaved = false;
+    try {
+      const { storagePath } = await uploadCaseFile({
+        ownerId: session.user.id,
+        caseId: activeCase.id,
+        documentId,
+        localUri: asset.uri,
+        fileName,
+        mimeType,
+        sizeBytes: asset.fileSize ?? null,
+      });
+      uploadedPath = storagePath;
+      const document: CaseDocument = {
+        id: documentId,
+        caseId: activeCase.id,
+        label,
+        storagePath,
+        mimeType,
+        sizeBytes: asset.fileSize ?? null,
+        createdAt: new Date().toISOString(),
+      };
+      const eventId = makeId('e');
+      const event: CaseEvent = {
+        id: eventId,
+        caseId: activeCase.id,
+        kind: 'document',
+        body: `Added document: ${label}`,
+        documentId: document.id,
+        occurredAt: new Date().toISOString(),
+      };
+      await saveDocumentWithEvent(document, event);
+      metadataSaved = true;
+      if (activeCaseIdRef.current === document.caseId) setCaseDocuments((current) => [...current, document]);
+      setDocLabel('');
+      applyCaseEvent(event);
+    } catch (error) {
+      let cleanupWarning = '';
+      if (uploadedPath && !metadataSaved) {
+        try {
+          await removeCaseFile(uploadedPath);
+        } catch (cleanupError) {
+          cleanupWarning = ` The uploaded file also needs cleanup: ${describeError(cleanupError)}`;
+        }
+      }
+      Alert.alert('Upload failed', `The document could not be uploaded: ${describeError(error)}.${cleanupWarning}`);
+    } finally {
+      setDocUploading(false);
+    }
+  }
+
+  async function viewCaseDocument(document: CaseDocument) {
+    try {
+      const url = await createCaseFileSignedUrl(document.storagePath);
+      if (document.mimeType.startsWith('image/')) {
+        setDocView({ url, mimeType: document.mimeType, label: document.label });
+      } else {
+        Linking.openURL(url).catch(() => Alert.alert('Unable to open', 'This device could not open that document.'));
+      }
+    } catch (error) {
+      // Documents open through a 60-second signed link, so unlike the saved
+      // timeline they cannot be shown from the offline copy.
+      if (isServerUnreachable(error)) {
+        Alert.alert('Connection needed', 'Documents open through a short-lived signed link, so this one needs a connection. The saved copy lists it but cannot open it.');
+        return;
+      }
+      Alert.alert('Could not open', describeError(error));
+    }
+  }
+
+  function removeCaseDocument(document: CaseDocument) {
+    Alert.alert('Delete document?', `"${document.label}" will be permanently removed.`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: async () => {
+        const linkedEventIds = caseEvents.filter((event) => event.documentId === document.id).map((event) => event.id);
+        setCaseDocuments((current) => current.filter((item) => item.id !== document.id));
+        try {
+          await deleteDocumentRow(document.id);
+          try {
+            await removeCaseFile(document.storagePath);
+          } catch (storageError) {
+            try {
+              await restoreDocumentRow(document, linkedEventIds);
+            } catch (restoreError) {
+              throw new Error(`File deletion failed (${describeError(storageError)}) and document metadata recovery also failed (${describeError(restoreError)}). Refresh the case before retrying.`);
+            }
+            throw storageError;
+          }
+        } catch (error) {
+          // Put the document back only into its own case file: another one
+          // may be open by now, and its saved copy would take this list.
+          failCaseChange(`The document could not be deleted: ${describeError(error)}`, () => {
+            if (activeCaseIdRef.current !== document.caseId) return;
+            setCaseDocuments((current) => (current.some((item) => item.id === document.id) ? current : [...current, document]));
+          });
+        }
+      } },
+    ]);
+  }
+
+  return {
+    contactAction, saveQuickNote, addTimelineEntry, pickCaseDocument, viewCaseDocument, removeCaseDocument,
+  };
+}
+
+export type CaseTimelineModel = ReturnType<typeof useCaseTimeline>;

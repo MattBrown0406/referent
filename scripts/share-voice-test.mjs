@@ -10,6 +10,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readAppSource } from './lib/app-source.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmpDir = path.join(repoRoot, 'node_modules', '.cache', 'share-voice-test');
@@ -113,7 +114,7 @@ check(() => {
 }, 'duplicate key');
 
 // ─── Wiring ────────────────────────────────────────────────────────────────
-const app = read('App.tsx');
+const app = readAppSource();
 const sheet = read('src/lib/DayReviewSheet.tsx');
 const receiver = read('src/lib/share-receiver.ts');
 const voice = read('src/lib/voice-note.ts');

@@ -9,6 +9,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readAppSource } from './lib/app-source.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmpDir = path.join(repoRoot, 'node_modules', '.cache', 'family-assessment-test');
@@ -268,12 +269,12 @@ check(() => {
 }, 'the AI rates on the app\'s own words');
 
 // ─── Wiring ────────────────────────────────────────────────────────────────
-const appTsx = read('App.tsx');
+const appTsx = readAppSource();
 const sheet = read('src/lib/FamilyAssessmentSheet.tsx');
 const page = read('portal/src/FamilyAssessment.tsx');
 const upload = read('supabase/functions/family-assessment-upload/index.ts');
 check(() => {
-  assert.match(appTsx, /if \(familyAssessmentCaseId === activeCase\.id\) return FamilyAssessmentModal\(activeCase\);/);
+  assert.match(appTsx, /if \(familyAssessmentCaseId === activeCase\.id\) return FamilyAssessmentModal\(app, activeCase\);/);
   assert.ok(appTsx.indexOf('if (assessmentCaseId === activeCase.id) return LevelOfCareModal') < appTsx.indexOf('if (familyAssessmentCaseId === activeCase.id)'),
     'the level-of-care sheet opens over the assessment, and closing it comes back');
   assert.match(appTsx, /seed=\{levelOfCareSeed\}/);
@@ -349,7 +350,7 @@ check(() => {
 
 check(() => {
   const sheet = read('src/lib/FamilyAssessmentSheet.tsx');
-  const app = read('App.tsx');
+  const app = readAppSource();
   assert.match(sheet, /requestCardReading\(assessment\.id, cardSides\(assessment\), carriers, key\)/);
   assert.match(sheet, /The card photos go to Anthropic on your own key to be read/);
   assert.match(sheet, /deleted while the card was being read, so nothing was filled in/);

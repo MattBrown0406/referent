@@ -16,6 +16,7 @@ import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readAppSource } from './lib/app-source.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmpDir = path.join(repoRoot, 'node_modules', '.cache', 'program-referral-test');
@@ -141,7 +142,7 @@ function ok(label, value) {
   const portalApp = read('portal/src/App.tsx');
   ok('the portal shows referrals after placement requests',
     portalApp.indexOf('<PlacementRequests') > 0 && portalApp.indexOf('<ProgramReferrals') > portalApp.indexOf('<PlacementRequests'));
-  ok('the case file shows the referral card, keyed by case', /<ProgramReferralCard\s+key=\{record\.id\}\s+caseId=\{record\.id\}/.test(read('App.tsx')));
+  ok('the case file shows the referral card, keyed by case', /<ProgramReferralCard\s+key=\{record\.id\}\s+caseId=\{record\.id\}/.test(readAppSource()));
   ok('Workspace shows the settings card', /<ProgramReferralSettingsCard visible=\{visible\} \/>/.test(read('src/lib/WorkspaceScreen.tsx')));
   const ui = read('portal/src/ProgramReferrals.tsx');
   for (const name of ['program_referral_targets', 'program_refer_family', 'list_program_referrals', 'program_referral_stats']) {

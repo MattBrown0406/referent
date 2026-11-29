@@ -8,6 +8,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readAppSource } from './lib/app-source.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmpDir = path.join(repoRoot, 'node_modules', '.cache', 'match-explanation-test');
@@ -186,7 +187,7 @@ check(() => {
 
 // ─── Wiring ────────────────────────────────────────────────────────────────
 const sheet = read('src/lib/MatchExplanationSheet.tsx');
-const app = read('App.tsx');
+const app = readAppSource();
 const api = read('src/lib/ai-assist-api.ts');
 check(() => {
   assert.match(app, /<MatchExplanationSheet\n\s+visible=\{showMatchExplanation\}\n\s+userId=\{activeUserId\}\n\s+profile=\{draftMatchProfile\}\n\s+ranked=\{matches\}/, 'the sheet gets the Match screen’s own ranking');
