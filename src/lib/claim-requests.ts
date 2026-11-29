@@ -5,7 +5,10 @@ import { supabase } from './supabase';
 // side (platform admins only; every RPC re-checks that on the server):
 //   * claim requests (migration 20261108150000): a program signs up in the
 //     portal, finds its listing and asks; the admin approves or declines in
-//     Workspace > Program claim requests;
+//     Workspace > Program claim requests. Since 20261128130000 a request
+//     that proves an email address at the program's own domain is approved
+//     without the admin; each request still waiting says why it needs a
+//     person (docs/PROGRAM_INVITES.md);
 //   * a claim code (create_center_claim_code): the admin issues one from the
 //     listing's Directory card and sends the program a link that opens the
 //     portal with the code filled in.
@@ -27,6 +30,13 @@ export type ProgramClaimRequest = {
   contactPhone: string;
   note: string;
   createdAt: string;
+  /** Why it was not approved automatically, in plain words ('' from an older server). */
+  reviewLabel: string;
+  reviewReason: string;
+  /** The address at the program they proved with a code ('' when none was). */
+  verifiedEmail: string;
+  /** The practice whose invitation brought them ('' when none did). */
+  invitedBy: string;
 };
 
 type Row = Record<string, unknown>;
@@ -49,6 +59,10 @@ export function mapClaimRequest(row: Row): ProgramClaimRequest {
     contactPhone: text(row.contact_phone),
     note: text(row.note),
     createdAt: text(row.created_at),
+    reviewLabel: text(row.review_label),
+    reviewReason: text(row.review_reason),
+    verifiedEmail: text(row.verified_email),
+    invitedBy: text(row.invited_by),
   };
 }
 

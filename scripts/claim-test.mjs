@@ -121,7 +121,8 @@ const portalApp = read('portal/src/App.tsx');
 const claimPage = read('portal/src/ClaimRequest.tsx');
 check(() => assert.match(portalApp, /claimCodeFromLocation\(window\.location\.pathname, window\.location\.hash\)/), 'the /claim link fills the code in');
 check(() => assert.match(portalApp, /window\.history\.replaceState\(null, '', '\/'\)/), 'and leaves the address bar');
-check(() => assert.match(portalApp, /\{pendingClaimCode \? null : <ClaimRequest onError=\{setError\} onNotice=\{setNotice\} \/>\}/));
+check(() => assert.match(portalApp, /\{pendingClaimCode \? null : \(\s*<ClaimRequest\s+onError=\{setError\}\s+onNotice=\{setNotice\}/),
+  'with a claim code from ReferralFit the search is not shown (the invitation props came with 20261128130000)');
 check(() => assert.match(claimPage, /supabase\.rpc\('request_program_claim'/));
 check(() => assert.match(claimPage, /supabase\.rpc\('claimable_program_listings'/));
 
@@ -160,7 +161,8 @@ check(() => {
   delete globalThis.window;
 });
 const portalApp2 = read('portal/src/App.tsx');
-check(() => assert.match(portalApp2, /if \(hadSessionRef\.current\) \{ forgetClaimCode\(\); prefilledRef\.current = false; \}/), 'sign-out forgets the invite code');
+check(() => assert.match(portalApp2, /if \(hadSessionRef\.current\) \{ forgetClaimCode\(\); forgetInvite\(\); prefilledRef\.current = false; \}/),
+  'sign-out forgets the invite code and a practice\'s invitation');
 check(() => assert.match(portalApp2, /if \(\(code === 'P0002' \|\| code === '22023'\) && claimCode\.trim\(\)\.toLowerCase\(\) === pendingClaimCode\) forgetClaimCode\(\);/),
   'a refused code frees the search, but a typo keeps the code the link brought');
 const answerPage = read('portal/src/AnswerLink.tsx');

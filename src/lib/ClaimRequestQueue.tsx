@@ -129,6 +129,9 @@ export default function ClaimRequestQueue({ onBack, onCountChange }: Props) {
           <Text style={styles.helpText}>
             Oldest first. Approve when you are confident the person works at the program: their email matches the program's website, or you called the program's main number.
           </Text>
+          <Text style={styles.helpText}>
+            A program that proves an email address at its own website's domain is approved without you. Each request here says why it needs you.
+          </Text>
           {items.map((item) => {
             const busy = busyId === item.id;
             return (
@@ -140,8 +143,20 @@ export default function ClaimRequestQueue({ onBack, onCountChange }: Props) {
                     {item.emailMatchesWebsite ? 'Email matches the program’s website' : 'Email does not match the website: check first'}
                   </Text>
                 </View>
+                {item.reviewLabel ? (
+                  <View style={styles.reasonBox}>
+                    <Text style={styles.reasonLabel}>Why it needs you</Text>
+                    <Text style={styles.reasonText}>{item.reviewLabel}</Text>
+                  </View>
+                ) : null}
+                {item.verifiedEmail ? (
+                  <View style={styles.matchBadge}>
+                    <Text style={styles.matchText}>Proved by a code sent to {item.verifiedEmail}</Text>
+                  </View>
+                ) : null}
                 <View style={styles.fieldList}>
                   <View style={styles.fieldRow}><Text style={styles.fieldLabel}>Email</Text><Text style={styles.fieldValue}>{item.requesterEmail}</Text></View>
+                  {item.invitedBy ? <View style={styles.fieldRow}><Text style={styles.fieldLabel}>Invited by</Text><Text style={styles.fieldValue}>{item.invitedBy}</Text></View> : null}
                   <View style={styles.fieldRow}>
                     <Text style={styles.fieldLabel}>Name</Text>
                     <Text style={styles.fieldValue}>{item.contactRole ? `${item.contactName}, ${item.contactRole}` : item.contactName}</Text>
@@ -238,6 +253,9 @@ const styles = StyleSheet.create({
   noMatchBadge: { alignSelf: 'flex-start', backgroundColor: COLORS.amberSoft, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
   noMatchText: { color: COLORS.amber, fontSize: 13, fontWeight: '700' },
   warning: { fontSize: 14, color: COLORS.coral, fontWeight: '600' },
+  reasonBox: { backgroundColor: COLORS.amberSoft, borderRadius: 8, padding: 10, gap: 2 },
+  reasonLabel: { fontSize: 12, fontWeight: '700', color: COLORS.amber },
+  reasonText: { fontSize: 14, color: COLORS.ink, lineHeight: 19 },
   fieldList: { gap: 6 },
   fieldRow: { flexDirection: 'row', gap: 10 },
   fieldLabel: { width: 88, fontSize: 13, fontWeight: '600', color: COLORS.gray },

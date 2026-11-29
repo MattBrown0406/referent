@@ -70,6 +70,13 @@ for next time. It never touches verification, matching or ranking.
 
 ## Program claims (self-serve, 20261108150000)
 
+Since 20261128130000 a program that proves an email address at the domain
+of its listing's website (a one-time code, or the link of an invitation
+ReferralFit emailed there) is approved without ReferralFit, and a practice
+can invite a partner program to claim its listing. Everything that cannot be
+proved that way still waits in the queue below, now with the reason shown.
+The rule, the limits and the data kept: `docs/PROGRAM_INVITES.md`.
+
 A program no longer needs ReferralFit to run SQL. In the center portal a
 signed-in account searches for its listing ("Find your program": active
 program listings only, never an interventionist's or therapist's) and asks to
