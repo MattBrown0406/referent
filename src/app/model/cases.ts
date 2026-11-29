@@ -42,7 +42,7 @@ import {
 } from '../../lib/cases';
 import { sameAttachTarget } from '../../lib/case-hub';
 import { type ScrollMemory } from '../components/RememberedScrollView';
-import { paymentStatusAfter, pendingCaseEdits, type CaseFieldEdit } from '../../lib/case-fields';
+import { paymentStatusAfter, pendingCaseEdits, type CaseFieldEdit, type PendingCaseFields } from '../../lib/case-fields';
 import type { CachedCopyState, CaseContactFormState, CaseEditFormState, CaseBusinessFormState, CasePaymentFormState, CaseRetry } from '../types';
 import { LIST_ROWS_SHOWN } from '../constants';
 import { makeEmptyCaseForm, matchFormSignature } from '../helpers/forms';
@@ -80,6 +80,11 @@ export function useCaseState(networkState: NetworkStateModel) {
   // value still being typed when the file closes or another editor opens is
   // saved first instead of being lost with the keyboard.
   const pendingCaseFieldsRef = useRef<{ caseId: string; summary?: string; quoted?: string; paid?: string } | null>(null);
+  // Fields that were left (or whose file closed) while another save was
+  // running, waiting their turn, per case. Kept apart from what is being
+  // typed now, so a waiting save never takes a field half-typed and a new
+  // case's typing never throws away another case's waiting text.
+  const deferredCaseFieldsRef = useRef<Map<string, PendingCaseFields>>(new Map());
   // Where the open case file is scrolled to, so it comes back there after a
   // form opened from it closes (RememberedScrollView). A newly opened case
   // file starts at the top.
@@ -141,7 +146,7 @@ export function useCaseState(networkState: NetworkStateModel) {
   const latestCasesRef = useRef<CaseRecord[]>([]);
 
   return {
-    cases, setCases, activeCaseId, setActiveCaseId, activeCaseIdRef, pendingCaseFieldsRef, caseFileScrollRef, allCaseContacts, setAllCaseContacts, outreach,
+    cases, setCases, activeCaseId, setActiveCaseId, activeCaseIdRef, pendingCaseFieldsRef, deferredCaseFieldsRef, caseFileScrollRef, allCaseContacts, setAllCaseContacts, outreach,
     setOutreach, caseContacts, setCaseContacts, caseEvents, setCaseEvents, caseDocuments, setCaseDocuments, caseListSource, setCaseListSource,
     caseFileSource, setCaseFileSource, showNewCase, setShowNewCase, showClosedCases, setShowClosedCases, closedCaseLimit, setClosedCaseLimit,
     caseSearch, setCaseSearch, caseSearchResults, setCaseSearchResults, pendingCaseMatchId, setPendingCaseMatchId, caseSearching, setCaseSearching,
@@ -173,7 +178,7 @@ export function useCaseFile(
   const { activeUserId, activeUserIdRef, localChangeSerialRef, afterSheetCloses, mutationActiveRef } = sessionState;
   const { partners, referrals, referralMatches, touches, followUps, scorecards } = networkState;
   const {
-    cases, setCases, activeCaseId, setActiveCaseId, activeCaseIdRef, pendingCaseFieldsRef, caseFileScrollRef, setAllCaseContacts, setCaseEvents, setCaseDocuments,
+    cases, setCases, activeCaseId, setActiveCaseId, activeCaseIdRef, pendingCaseFieldsRef, deferredCaseFieldsRef, caseFileScrollRef, setAllCaseContacts, setCaseEvents, setCaseDocuments,
     setCaseListSource, setCaseFileSource, setCaseContactForm, setCaseEditForm, setCaseBusinessForm, setCasePaymentForm, setTimelineDraft,
     setTimelineKind, setQuickNoteContact, setDocLabel, setDocView, setCaseNextStepCaseId, caseLoadGenerationRef,
   } = caseState;
@@ -249,7 +254,16 @@ export function useCaseFile(
 
   function notePendingCaseField(caseId: string, field: 'summary' | 'quoted' | 'paid', text: string) {
     const current = pendingCaseFieldsRef.current;
+    // Typing in another case never throws away what was left in the last one: it waits its turn.
+    if (current && current.caseId !== caseId) deferCaseFields(current);
     pendingCaseFieldsRef.current = { ...(current && current.caseId === caseId ? current : { caseId }), [field]: text };
+  }
+
+  /** Moves fields out of "being typed" into the waiting queue for their case (newer text wins per field). */
+  function deferCaseFields(pending: { caseId: string } & PendingCaseFields) {
+    const { caseId, ...fields } = pending;
+    const queue = deferredCaseFieldsRef.current;
+    queue.set(caseId, { ...(queue.get(caseId) ?? {}), ...fields });
   }
 
   // Save whatever is still being typed in a case file: EVERY pending field
@@ -263,25 +277,44 @@ export function useCaseFile(
   // opens, when the app goes to the background, and when a browser tab is
   // hidden or closed. While another save is running it waits for it rather
   // than dropping what was typed (one save at a time, session.ts).
+  //
+  // What is pending at the moment of the call is taken then (a snapshot)
+  // and queued per case; the waiting retry saves only that queue, never a
+  // field the person has started typing since (which would save it half
+  // typed, and remount the input under their fingers).
   const flushRetryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  function flushPendingCaseFields(tries = 0) {
-    const pending = pendingCaseFieldsRef.current;
-    if (!pending) return;
+  function flushPendingCaseFields(tries = 0, takeTyped = true) {
+    if (takeTyped && pendingCaseFieldsRef.current) {
+      deferCaseFields(pendingCaseFieldsRef.current);
+      pendingCaseFieldsRef.current = null;
+    }
+    const queue = deferredCaseFieldsRef.current;
+    const next = queue.entries().next();
+    if (next.done) return;
     if (mutationActiveRef.current) {
       if (flushRetryRef.current || tries >= FLUSH_RETRY_TRIES) return;
       flushRetryRef.current = setTimeout(() => {
         flushRetryRef.current = null;
-        flushRef.current(tries + 1);
+        flushRef.current(tries + 1, false);
       }, FLUSH_RETRY_MS);
       return;
     }
-    const record = cases.find((item) => item.id === pending.caseId);
-    pendingCaseFieldsRef.current = null;
-    if (!record) return;
-    const { edits, problems } = pendingCaseEdits(record, pending, parseWholeDollars);
-    if (problems.includes('quoted')) Alert.alert('Check the quote', WHOLE_DOLLARS_HINT);
-    if (problems.includes('paid')) Alert.alert('Check the amount paid', WHOLE_DOLLARS_HINT);
-    saveCaseFieldEdits(record, edits);
+    const [caseId, fields] = next.value;
+    queue.delete(caseId);
+    const record = cases.find((item) => item.id === caseId);
+    if (record) {
+      const { edits, problems } = pendingCaseEdits(record, fields, parseWholeDollars);
+      if (problems.includes('quoted')) Alert.alert('Check the quote', WHOLE_DOLLARS_HINT);
+      if (problems.includes('paid')) Alert.alert('Check the amount paid', WHOLE_DOLLARS_HINT);
+      saveCaseFieldEdits(record, edits);
+    }
+    // Another case still waiting (rare): its turn comes once this save is done.
+    if (queue.size && !flushRetryRef.current) {
+      flushRetryRef.current = setTimeout(() => {
+        flushRetryRef.current = null;
+        flushRef.current(0, false);
+      }, FLUSH_RETRY_MS);
+    }
   }
   // The newest render's flush, for the timer above and the listeners below.
   const flushRef = useRef(flushPendingCaseFields);
@@ -296,10 +329,21 @@ export function useCaseFile(
     const subscription = AppState.addEventListener('change', (state) => { if (state === 'background') flushRef.current(); });
     if (!IS_WEB || typeof window === 'undefined') return () => subscription.remove();
     const onPageHide = () => flushRef.current();
+    // A save started as the page goes away never reaches the server (the
+    // browser drops it), so while something typed is not saved yet the
+    // browser asks first ("Leave site? Changes you made may not be saved").
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!pendingCaseFieldsRef.current && !deferredCaseFieldsRef.current.size) return;
+      flushRef.current();
+      event.preventDefault();
+      event.returnValue = '';
+    };
     window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('beforeunload', onBeforeUnload);
     return () => {
       subscription.remove();
       window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('beforeunload', onBeforeUnload);
     };
   }, []);
 

@@ -193,7 +193,7 @@ SELECT is(
 -- o1's is a placement check-in, kept open: a push. m1's was scheduled on
 -- the case AFTER it closed (a lost lead's call back, a placed case's next
 -- step): an ordinary open step, so a push, as on Today.
-SELECT set_config('test.tz', ((((9 - extract(hour FROM now() AT TIME ZONE 'UTC')::integer + 36) % 24) - 12) * 60)::text, true);
+SELECT set_config('test.tz', ((9 - extract(hour FROM now() AT TIME ZONE 'UTC')::integer) * 60)::text, true);
 INSERT INTO public.notification_preferences (user_id, push_enabled, tz_offset_minutes) VALUES
   ('11000000-0000-0000-0000-0000000011a1', true, current_setting('test.tz')::integer),
   ('12000000-0000-0000-0000-0000000011a1', true, current_setting('test.tz')::integer),

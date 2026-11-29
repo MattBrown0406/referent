@@ -82,7 +82,8 @@ SET LOCAL ROLE authenticated;
 -- Since 20261128130000 the queue no longer says whether the sign-in email
 -- matches the website: that email is not confirmed, so a match proved
 -- nothing. It says what was proved (here, nothing).
-SELECT is((SELECT string_agg(requester_email || ':' || verified_by || ':' || (to_jsonb(q) ? 'email_matches_website'), ',' ORDER BY requester_email)
+-- (The column stays for App Store builds 1.2 and 1.4.0, always false.)
+SELECT is((SELECT string_agg(requester_email || ':' || verified_by || ':' || email_matches_website, ',' ORDER BY requester_email)
              FROM public.list_program_claim_requests() q),
   'admissions@juniperridge.example::false,someone@gmail.example::false',
   'the admin sees both waiting requests, and a sign-in email at the program''s domain is not shown as a match');

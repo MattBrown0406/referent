@@ -34,6 +34,7 @@ import { matchIsSample } from '../../lib/sample-data';
 import { blockedForSample } from '../../lib/SampleGuardNotice';
 import { buildFitReasons, buildPacket, PacketAudience, PacketFitInput, packetFitInput, withDisclosure } from '../../lib/packet';
 import { CaseEvent, logCaseEvent } from '../../lib/cases';
+import { labelCarriesCaseName } from '../../lib/identifying-text';
 import { localDateStamp, addDaysStamp } from '../helpers/dates';
 import { makeId } from '../helpers/async';
 import type { ShellStateModel } from './shell';
@@ -115,6 +116,7 @@ export function usePacketActions(
     matchPopulation, setMatchPopulation, matchLocationPreference, setMatchLocationPreference, matchMustHave, setMatchMustHave,
     pendingPlacementChoice, setPendingPlacementChoice, selectedMatchIdRef,
   } = matchFormState;
+  const { pendingCaseMatchId } = caseState;
   const { sampleIdx } = sampleState;
   const { settleOptimisticWrite, mutationSlotAvailable } = snapshotSync;
   const { applyCaseEvent } = caseFile;
@@ -208,7 +210,7 @@ export function usePacketActions(
   // From a recommended match card: the profile only gets assigned (status →
   // Referred) if the packet is actually sent. The shortlist is captured now,
   // while the card order the clinician saw is still on screen.
-  async function openPacketComposer(partner: Partner, score: ProgramScore, licenseChecked = false, licenseOverride: LicenseConcern | null = null) {
+  async function openPacketComposer(partner: Partner, score: ProgramScore, licenseChecked = false, licenseOverride: LicenseConcern | null = null, labelChecked = false) {
     // A packet goes out for a case: a Quick match picks its case first.
     if (!requireMatchCase('packet')) return;
     // Send packet to or from a sample row: nothing goes out (said before the
@@ -217,6 +219,20 @@ export function usePacketActions(
     if (!licenseChecked && licenseConcernFor(partner)) {
       // The composer presents once the Alert has finished going away.
       confirmLicenseConcern(partner, 'packet', (concern) => afterSheetCloses(() => { void openPacketComposer(partner, score, true, concern); }));
+      return;
+    }
+    // A label that names the family is caught before the match is saved with
+    // it (opening the composer saves the match first).
+    const formCaseId = referralMatches.find((item) => item.id === selectedMatchId)?.caseId || pendingCaseMatchId || null;
+    if (!labelChecked && labelCarriesCaseName(matchClientLabel, handoffCaseNames(formCaseId ?? undefined))) {
+      Alert.alert(
+        'The label names the family',
+        `"${matchClientLabel.trim()}" is in this family's case. The packet goes to a program, so use initials or a private label instead.`,
+        [
+          { text: 'Change the label', style: 'cancel' },
+          { text: 'Use it anyway', onPress: () => { void openPacketComposer(partner, score, licenseChecked, licenseOverride, true); } },
+        ],
+      );
       return;
     }
     const openings = screenOpenings();
@@ -610,7 +626,7 @@ export function usePacketActions(
       if (assignOnSend) countUse('referral_logged');
       Alert.alert('Packet logged', followUp
         ? `Referral logged, touch recorded, and a follow-up was set for ${shortDate(followUp.dueOn)}.`
-        : 'Packet stamped on the existing referral and the touch recorded. Its admit check is already on Today, or its answer is already recorded.');
+        : 'Packet stamped on the existing referral and the touch recorded. Its admit check is already scheduled, or its answer is already recorded.');
     });
   }
 

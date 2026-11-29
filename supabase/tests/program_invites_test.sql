@@ -622,8 +622,8 @@ SELECT is((SELECT review_reason || '|' || verified_email || '|' || verified_by |
   'the queue shows why it needs a person, the address that was proved and how, and that the website is not confirmed');
 SELECT is((SELECT string_agg(review_reason || '/' || verified_by || '/' || website_unconfirmed, ',' ORDER BY review_reason) FROM public.list_program_claim_requests() WHERE listing_name = 'Willow Detox'),
   'no_work_email//false', 'and the reason for each other waiting request, with nothing proved');
-SELECT is((SELECT count(*)::integer FROM public.list_program_claim_requests() q WHERE to_jsonb(q) ? 'email_matches_website'), 0,
-  'the queue no longer compares the unconfirmed sign-in email with the website');
+SELECT is((SELECT count(*)::integer FROM public.list_program_claim_requests() q WHERE q.email_matches_website IS DISTINCT FROM false), 0,
+  'the queue never vouches for the unconfirmed sign-in email: the column older builds read is always false');
 -- Staff: Website confirmed.
 SELECT is(public.confirm_listing_website('d7000000-0000-0000-0000-0000000000f1', 'https://aspen-new.example/'), true, 'staff confirm the website they looked at');
 SELECT is((SELECT review_reason || '|' || website_unconfirmed || '|' || (review_label LIKE 'You confirmed the listing''s website%')

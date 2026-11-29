@@ -217,7 +217,7 @@ export function useSnapshotSync(
   const {
     cases, setCases, setActiveCaseId, setAllCaseContacts, setOutreach, setCaseEvents, setCaseDocuments, setCaseListSource, setCaseFileSource,
     setShowNewCase, setClosedCaseLimit, setCaseSearch, setCaseSearchResults, setPendingCaseMatchId, setCaseForm, setCaseContactForm, setCaseEditForm,
-    setCaseBusinessForm, setCasePaymentForm, setQuickNoteContact, setDocView, setCaseCloseLoopSaving, caseLoadGenerationRef, pendingCaseFieldsRef,
+    setCaseBusinessForm, setCasePaymentForm, setQuickNoteContact, setDocView, setCaseCloseLoopSaving, caseLoadGenerationRef, pendingCaseFieldsRef, deferredCaseFieldsRef,
     setShowClosedCases, setTimelineDraft, setCaseNextStepCaseId,
   } = caseState;
   const {
@@ -483,6 +483,7 @@ export function useSnapshotSync(
     setActiveCaseId(null);
     // Text still being typed into the previous account's case file is never saved under this one.
     pendingCaseFieldsRef.current = null;
+    deferredCaseFieldsRef.current.clear();
     setSelectedPartner(null);
     setTouchPartner(null);
     setTouchNote('');

@@ -326,12 +326,25 @@ export const medicaidPlansByState: Record<string, string[]> = {
 
 /**
  * The state a piece of text names: a state code as a whole word in capitals
- * ("Henderson family, OR") or a state's name. 'ANY' when it names none. The
- * same reading "Find programs" gives a case's title and summary.
+ * ("Henderson family, OR"), or a state's name where it reads as a place:
+ * after "in", "from", "near", "to" or a comma, or at the very end ("family
+ * in Oregon", "Portland, Oregon"). A name that is a family's or a person's
+ * name ("Washington family", "Virginia Lopez") is not a state. The longest
+ * name wins ("West Virginia", not "Virginia"). 'ANY' when it names none.
  */
 export function stateCodeInText(text: string): string {
+  const byCode = stateOptions.find((state) => new RegExp(`\\b${state.code}\\b`).test(text));
+  if (byCode) return byCode.code;
   const lower = text.toLowerCase();
-  return stateOptions.find((state) => new RegExp(`\\b${state.code}\\b`).test(text) || lower.includes(state.name.toLowerCase()))?.code || 'ANY';
+  const names = stateOptions.slice().sort((a, b) => b.name.length - a.name.length);
+  for (const state of names) {
+    const name = state.name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`(?:\\b(?:in|from|near|to)\\s+|,\\s*)${name}\\b|(?:^|\\s)${name}\\s*[.!]?\\s*$`).test(lower)) {
+      // "in West Virginia" must not also read as Virginia: the longer name is checked first.
+      return state.code;
+    }
+  }
+  return 'ANY';
 }
 
 /**

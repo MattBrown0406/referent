@@ -725,11 +725,21 @@ check('the case file saves EVERY field still being typed, not only the first', (
   assert.equal(caseFields.paymentStatusAfter({ quotedAmount: null, paidAmount: 500 }, { paidAmount: 0 }), 'none');
 
   const flush = body('flushPendingCaseFields');
-  assert.match(flush, /const \{ edits, problems \} = pendingCaseEdits\(record, pending, parseWholeDollars\);[\s\S]{0,300}saveCaseFieldEdits\(record, edits\);/);
+  assert.match(flush, /const \{ edits, problems \} = pendingCaseEdits\(record, fields, parseWholeDollars\);[\s\S]{0,300}saveCaseFieldEdits\(record, edits\);/);
+  // A waiting save takes only what was left when it was asked (a snapshot per
+  // case), never a field typed since, and typing in another case never throws
+  // away a case's waiting text (confirming audit, 2026-11-29).
+  const casesModel = read('src/app/model/cases.ts');
+  assert.match(casesModel, /if \(takeTyped && pendingCaseFieldsRef\.current\) \{\s*deferCaseFields\(pendingCaseFieldsRef\.current\);\s*pendingCaseFieldsRef\.current = null;/);
+  assert.match(casesModel, /flushRef\.current\(tries \+ 1, false\)/, 'the retry never takes what is being typed now');
+  assert.match(casesModel, /if \(current && current\.caseId !== caseId\) deferCaseFields\(current\);/);
+  assert.match(read('src/app/model/session.ts'), /pendingCaseFieldsRef\.current = null;\s*deferredCaseFieldsRef\.current\.clear\(\);/, 'nothing waiting is saved under the next account');
+  assert.match(read('src/app/sheets/CaseDetailModal.tsx'), /<RememberedScrollView key=\{`case-file:\$\{record\.id\}`\}/, 'each case file has its own scroll view');
   assert.doesNotMatch(flush, /else if \(pending\./, 'no chain that commits one field and drops the rest');
   // While another save runs the text waits for it: it is never dropped with "Save in progress".
-  assert.match(flush, /if \(mutationActiveRef\.current\) \{\s*if \(flushRetryRef\.current \|\| tries >= FLUSH_RETRY_TRIES\) return;\s*flushRetryRef\.current = setTimeout\(\(\) => \{\s*flushRetryRef\.current = null;\s*flushRef\.current\(tries \+ 1\);\s*\}, FLUSH_RETRY_MS\);\s*return;\s*\}/);
-  assert.ok(flush.indexOf('if (mutationActiveRef.current)') < flush.indexOf('pendingCaseFieldsRef.current = null;'), 'nothing is taken off the list while it cannot be saved');
+  assert.match(flush, /if \(mutationActiveRef\.current\) \{\s*if \(flushRetryRef\.current \|\| tries >= FLUSH_RETRY_TRIES\) return;\s*flushRetryRef\.current = setTimeout\(\(\) => \{\s*flushRetryRef\.current = null;\s*flushRef\.current\(tries \+ 1, false\);\s*\}, FLUSH_RETRY_MS\);\s*return;\s*\}/);
+  // What is typed moves to the waiting queue at once; nothing leaves the queue while it cannot be saved.
+  assert.ok(flush.indexOf('if (mutationActiveRef.current)') < flush.indexOf('queue.delete(caseId);'), 'nothing is taken off the waiting queue while it cannot be saved');
   // Several fields: one save, the writes in order, one timeline entry per changed amount (as when saved one by one).
   const save = body('saveCaseFieldEdits');
   assert.match(save, /if \(edits\.length === 1\) \{[\s\S]{0,400}saveCaseSummary\(record, only\.summary\);[\s\S]{0,200}saveCasePayment\(record, \{ quotedAmount: only\.quotedAmount \}\);[\s\S]{0,120}saveCasePayment\(record, \{ paidAmount: only\.paidAmount \}\);/, 'one changed field saves as it always has');
@@ -750,7 +760,11 @@ check('the case file saves EVERY field still being typed, not only the first', (
   assert.match(body('closeCase'), /^function closeCase\(\) \{\s*flushPendingCaseFields\(\);/);
   assert.match(body('openCase'), /if \(pendingCaseFieldsRef\.current && pendingCaseFieldsRef\.current\.caseId !== caseId\) flushPendingCaseFields\(\);/);
   assert.match(app, /const subscription = AppState\.addEventListener\('change', \(state\) => \{ if \(state === 'background'\) flushRef\.current\(\); \}\);/);
-  assert.match(app, /const onPageHide = \(\) => flushRef\.current\(\);\s*window\.addEventListener\('pagehide', onPageHide\);/);
+  assert.match(app, /const onPageHide = \(\) => flushRef\.current\(\);[\s\S]{0,900}window\.addEventListener\('pagehide', onPageHide\);\s*window\.addEventListener\('beforeunload', onBeforeUnload\);/);
+  // A reload or a closed tab never loses typed text silently: the browser asks first (confirming re-test, 2026-11-29).
+  assert.match(read('src/app/model/cases.ts'), /const onBeforeUnload = \(event: BeforeUnloadEvent\) => \{\s*if \(!pendingCaseFieldsRef\.current && !deferredCaseFieldsRef\.current\.size\) return;\s*flushRef\.current\(\);\s*event\.preventDefault\(\);/);
+  // A label that names the family is caught before the match is saved with it.
+  assert.match(read('src/app/model/packets.ts'), /if \(!labelChecked && labelCarriesCaseName\(matchClientLabel, handoffCaseNames\(formCaseId \?\? undefined\)\)\) \{[\s\S]{0,600}\}\s*const openings = screenOpenings\(\);\s*const matchProfile = await currentOrSavedMatch\(\);/);
   assert.match(app, /const flushRef = useRef\(flushPendingCaseFields\);\s*flushRef\.current = flushPendingCaseFields;/, 'the listeners and the timer run the newest render’s flush');
   // Text typed for the previous account is never saved under the next.
   const reset = app.slice(app.indexOf('const resetAccountState = useCallback('), app.indexOf('}, [applySnapshot]);', app.indexOf('const resetAccountState = useCallback(')));
@@ -782,7 +796,7 @@ check('a match started from a case is labelled with initials, never the case’s
   // The label is printed in both copies of the packet, which is why it matters.
   const packet = read('src/lib/packet.ts');
   assert.match(packet, /const header = `Placement recommendation — \$\{matchProfile\.clientLabel\}`;/);
-  assert.match(packet, /`Looking for placement for \$\{matchProfile\.clientLabel\}\./);
+  assert.match(packet, /`Looking for placement for \$\{matchProfile\.clientLabel\.replace\(\/\\\.\+\$\/, ''\)\}\./);
   // A new match from a case, and a quick match attached with no label typed, start from the initials.
   assert.match(body('startMatchForCase'), /setMatchClientLabel\(matchLabelFromCaseTitle\(record\.title\)\);/);
   assert.doesNotMatch(app, /setMatchClientLabel\(record\.title\)/, 'the title itself is never the label');
@@ -813,7 +827,7 @@ check('each form opened from the case file has its own scroll view, and the case
   }
   assert.equal(new Set(Object.values(keys)).size, Object.keys(keys).length, 'a different key each');
   const file = read('src/app/sheets/CaseDetailModal.tsx');
-  assert.match(file, /<RememberedScrollView key="case-file" memory=\{caseFileScrollRef\} memoryKey=\{record\.id\} contentContainerStyle=\{styles\.modalContent\} keyboardShouldPersistTaps="handled">/);
+  assert.match(file, /<RememberedScrollView key=\{`case-file:\$\{record\.id\}`\} memory=\{caseFileScrollRef\} memoryKey=\{record\.id\} contentContainerStyle=\{styles\.modalContent\} keyboardShouldPersistTaps="handled">/);
   assert.doesNotMatch(file, /<ScrollView /, 'the case file has no scroll view that a form could inherit');
   // Still one native sheet, its contents swapped: every form is returned in place of the file.
   assert.match(file, /if \(benefitsForm\) return CaseBenefitsModal\(app, activeCase\);\s*if \(vobForm\) return VobRequestModal\(app, activeCase\);\s*if \(vobAnswerForm\) return VobAnswerModal\(app, activeCase\);/);
@@ -846,6 +860,14 @@ check('regional plans can be entered on a new case, and filtered by in the Direc
   assert.equal(data.stateCodeInText('Lindqvist family in Oregon'), 'OR');
   assert.equal(data.stateCodeInText('Lindqvist family, or a cousin'), 'ANY', 'a state code is capitals, as "Find programs" reads it');
   assert.equal(data.stateCodeInText('Lindqvist family'), 'ANY');
+  // A family's or a person's name is not a state.
+  assert.equal(data.stateCodeInText('Washington family — son, 22'), 'ANY');
+  assert.equal(data.stateCodeInText('Virginia Lopez (mother)'), 'ANY');
+  assert.equal(data.stateCodeInText('West Virginia Smith'), 'ANY');
+  assert.equal(data.stateCodeInText('Smith family in West Virginia'), 'WV', 'the longer name wins');
+  assert.equal(data.stateCodeInText('Moved from Washington to Idaho'), 'WA', 'the first place named');
+  assert.equal(data.stateCodeInText('Portland, Oregon'), 'OR');
+  assert.equal(data.stateCodeInText('Lopez family, Texas'), 'TX');
   const oregon = data.insuranceProvidersForState('OR');
   assert.ok(oregon.includes('Regence BlueCross BlueShield of Oregon'));
   assert.ok(!data.insuranceProvidersForState('ANY').some((plan) => /Regence/.test(plan)), 'with no state only the national plans are listed');

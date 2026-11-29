@@ -71,7 +71,7 @@ export function useSampleActions(
   const {
     setPartners, setReferrals, setReferralMatches, setTouches, setFollowUps, setScorecards, selectedPartner, setSelectedPartner,
   } = networkState;
-  const { setCases, setAllCaseContacts, activeCaseId, pendingCaseMatchId, pendingCaseFieldsRef } = caseState;
+  const { setCases, setAllCaseContacts, activeCaseId, pendingCaseMatchId, pendingCaseFieldsRef, deferredCaseFieldsRef } = caseState;
   const { selectedMatchId } = matchFormState;
   const { sampleIdx } = sampleState;
   const { applyMatchToForm } = snapshotSync;
@@ -118,6 +118,12 @@ export function useSampleActions(
     if (now.activeCaseId && idx.cases.has(now.activeCaseId.toLowerCase())) {
       // Nothing typed into the removed case is saved to it.
       if (pendingCaseFieldsRef.current?.caseId === now.activeCaseId) pendingCaseFieldsRef.current = null;
+    }
+    // Nor to any other removed sample case still waiting its turn.
+    for (const caseId of [...deferredCaseFieldsRef.current.keys()]) {
+      if (idx.cases.has(caseId.toLowerCase())) deferredCaseFieldsRef.current.delete(caseId);
+    }
+    if (now.activeCaseId && idx.cases.has(now.activeCaseId.toLowerCase())) {
       now.closeCase();
     }
     if (now.selectedPartner && partnerIsSample(now.selectedPartner, idx)) setSelectedPartner(null);

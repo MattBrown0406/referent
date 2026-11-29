@@ -107,7 +107,7 @@ export function CaseDetailModal({ app }: { app: AppModel }) {
           </View>
           {/* The forms opened from here (insurance plan, benefits check, a contact...) replace this sheet's contents, each with its own
               scroll view. This one remembers its place, so closing a form comes back to the card it was opened from. */}
-          <RememberedScrollView key="case-file" memory={caseFileScrollRef} memoryKey={record.id} contentContainerStyle={styles.modalContent} keyboardShouldPersistTaps="handled">
+          <RememberedScrollView key={`case-file:${record.id}`} memory={caseFileScrollRef} memoryKey={record.id} contentContainerStyle={styles.modalContent} keyboardShouldPersistTaps="handled">
 
             {/* Header: title, status picker chip, payment row, summary */}
             <View style={styles.profileHero}>

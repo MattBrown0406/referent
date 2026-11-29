@@ -1226,7 +1226,11 @@ RETURNS TABLE (
   listing_claimed boolean, requester_email text, contact_name text, contact_role text,
   contact_phone text, note text, created_at timestamptz,
   review_reason text, review_label text, verified_email text, verified_by text, invited_by text,
-  website_unconfirmed boolean, auto_claims_off boolean
+  website_unconfirmed boolean, auto_claims_off boolean,
+  -- Kept for the App Store builds 1.2 and 1.4.0, whose queue reads it. Always
+  -- false: an unconfirmed sign-in email is never vouched for, so those builds
+  -- show "check first" on every request.
+  email_matches_website boolean
 )
 LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = public
@@ -1242,7 +1246,8 @@ BEGIN
          r.review_reason, public.program_claim_reason_label(r.review_reason), r.verified_email, r.verified_by,
          (SELECT public.program_invite_practice_name(i.org_id) FROM public.program_invites i WHERE i.id = r.invite_id),
          public.directory_website_domain(g.website) <> '' AND NOT public.program_listing_website_trusted(g.id),
-         public.program_listing_auto_claims_off(g.id)
+         public.program_listing_auto_claims_off(g.id),
+         false
     FROM public.program_claim_requests r
     JOIN public.global_partners g ON g.id = r.global_partner_id
     JOIN auth.users u ON u.id = r.user_id
