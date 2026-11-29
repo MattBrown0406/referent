@@ -9,18 +9,20 @@ without Matt in the middle:
    that program to claim its directory listing.
 2. **Claim by email at the program's own domain.** A program proves it
    receives mail at the domain of its listing's website and manages the
-   listing at once. Matt reviews only what cannot be proved that way.
+   listing at once, when ReferralFit set or confirmed that website. Matt
+   reviews only what cannot be proved that way, and is emailed about every
+   claim approved without him.
 
 Not built here: loading public federal data, and "Bed watch".
 
 | Piece | File |
 | --- | --- |
 | Migration | `supabase/migrations/20261128130000_program_invites.sql` |
-| pgTAP | `supabase/tests/program_invites_test.sql` (145 tests) |
+| pgTAP | `supabase/tests/program_invites_test.sql` (229 tests) |
 | Emails | `supabase/functions/email-dispatch/email.ts`, `index.ts`, `email_test.ts` |
 | Portal | `portal/src/App.tsx` (the `/i#<token>` link), `portal/src/ClaimRequest.tsx`, `portal/src/ProgramEmailStop.tsx` (`/s#<token>`), `portal/src/claim-rules.ts` |
 | App (on the partner page, see WIRING) | `src/lib/ProgramInviteCard.tsx`, `src/lib/program-invites.ts`, `src/lib/program-invites-api.ts`, mounted in `src/app/sheets/PartnerDetailModal.tsx` |
-| ReferralFit's queue | `src/lib/ClaimRequestQueue.tsx`, `src/lib/claim-requests.ts` (the reason is shown) |
+| ReferralFit's queue and staff actions | `src/lib/ClaimRequestQueue.tsx`, `src/lib/claim-requests.ts` (the reason, what was proved, Website confirmed, Remove this manager) |
 | Node test | `scripts/program-invite-test.mjs` (in `npm test`) |
 
 Read with `docs/DIRECTORY_OWNERSHIP.md` (claims), `docs/DIRECTORY_SUBMISSIONS.md`
@@ -65,12 +67,22 @@ Step by step, for a live unclaimed listing:
 4. When the program claims the listing, the card reads "Claimed by the
    program" and "They claimed it after your invitation".
 
-**Get a link to send yourself** is always there for an invitable program.
-It shows a short message with the link, with Copy and Share, for a text or
-the practice's own email. It is the only way when the partner has no email
-address, when the address is not the program's own (see the limits), when
-the address opted out, or when the practice emailed them in the last 30
-days. The card says which.
+**Get a link to send yourself** is always there for an invitable program,
+for every practice. It shows a short message with the link, with Copy and
+Share, for a text or the practice's own email.
+
+When the email button is not offered, the card says why, in one of these
+ways (`program_invite_email_block` decides, `emailBlockedReason` words it):
+
+| The card says | When |
+| --- | --- |
+| "No email address on file for this partner. ..." | The partner has no address. |
+| "ReferralFit emails a program only at the address on its listing or at its own website. ..." | The address is not one ReferralFit emails (see the limits). |
+| "ReferralFit emails invitations for practices that have used it for at least 7 days and have a case or three partners of their own. Until then, send them the link yourself." | The practice is new (see the limits). |
+| "Two of your invitation emails could not be delivered in the last 30 days. For now, send them the link yourself." | Two of this practice's emails were refused by the mail provider, bounced, or were marked as spam in 30 days. |
+| "You can email them again after December 28. ..." | This practice emailed this program in the last 30 days. |
+| "You have emailed 10 invitations today. ..." | This practice's daily limit. |
+| **"ReferralFit cannot email this address. Send them the link yourself."** | Everything that is about the program and not about this practice: the address or the program opted out, the address bounced, another practice invited them recently, the limits per address, per listing and per website. **It never says which**, so a practice learns nothing about what the program or another practice did. |
 
 ## What a program sees
 
@@ -87,7 +99,11 @@ days. The card says which.
    and their email address at the program.
 4. If the invitation was emailed to an address at the domain of the
    listing's website and it is opened within 7 days, that is the proof:
-   **"You now manage this listing."** No code.
+   **"You now manage this listing."** No code. The link is proof once: for
+   the first account that brings it, and never again once the listing has
+   been claimed. When ReferralFit has not set or confirmed the listing's
+   website, the link still proves the mailbox, and the request waits for
+   ReferralFit ("We could not verify automatically...").
 5. Otherwise a one-time 8-digit code goes to the address they gave. They
    enter it: **"You now manage this listing."**
 6. The portal opens their listing and scrolls to **Beds available today**.
@@ -113,28 +129,41 @@ address again. Mail clients also get one-click unsubscribe.
 
 ## The automatic-approval rule
 
-One function decides: `program_claim_auto_reason(listing, email domain)`.
-It returns nothing when the claim is approved without staff, or the reason
-it waits. **A claim is approved automatically only when all of this holds:**
+One function decides: `program_claim_auto_reason(listing, email domain,
+account)`. It returns nothing when the claim is approved without staff, or
+the reason it waits. `program_claim_bind` calls it again with the listing
+locked, for the address the request proved, and binds only on "nothing".
+**A claim is approved automatically only when all of this holds:**
 
 1. The person **proved** they receive mail at an address: they entered the
-   one-time code sent to it, or they opened the link of an invitation that
-   ReferralFit emailed to it no more than 7 days ago. (The account's own
-   sign-in email proves nothing: email confirmation is off in production.)
+   one-time code sent to it, or they were the first account to open the link
+   of an invitation that ReferralFit emailed to it no more than 7 days ago,
+   for a listing nobody has claimed since. (The account's own sign-in email
+   proves nothing: email confirmation is off in production.)
 2. The listing is a **live treatment program** listing (active, not merged,
    not an interventionist's or therapist's).
-3. **Nobody manages it yet** (no center account, no owning workspace), and
-   no practice has an open request to manage it.
-4. The listing **has a website**, and that website is **not on a shared
-   host** (see the deny list).
+3. **Nobody manages it yet** (no center account, no owning workspace).
+4. The listing **has a website**, that website is **not on a shared host**
+   (the deny list), and it is **the site's home page**: a website with
+   anything after the host (`bighost.com/juniper`, `bighost.com/?id=7`) is a
+   page on a larger site and waits for Matt.
 5. The address is **not free mail or a shared domain** (the same list).
 6. The address is **at the listing's website domain, or under it**
    (`ana@example.com` and `ana@mail.example.com` match `www.example.com`;
    `example-admissions.com` does not). When the website is itself a
    subdomain of something bigger (`recovery.hospital.org`), only an address
    at that subdomain matches: `someone@hospital.org` waits for Matt.
-7. The listing's website was **not set or changed in the last 30 days by
-   anyone outside ReferralFit** (see below).
+7. **ReferralFit stands behind the website**: a platform admin (or the SQL
+   editor) set it, or a platform admin tapped **Website confirmed** after
+   someone else set it. A website a practice supplied never approves a
+   claim by itself, however long ago it was set. There is no waiting period
+   that runs out.
+8. **Automatic claims are not off** for the listing (they go off when staff
+   remove a manager, and stay off until staff turn them on).
+9. **Nobody else is waiting for the listing**: no practice has an open
+   request to manage it, and no other program account has a waiting
+   request. If one does, both wait for Matt. An automatic approval never
+   declines somebody else's request.
 
 Everything else stays a waiting request in Workspace > Program claim
 requests, with the reason shown, and Matt is emailed as before.
@@ -146,20 +175,31 @@ requests, with the reason shown, and Matt is emailed as before.
 | `domain_mismatch` | Their email is not at the domain of the listing's website. |
 | `no_website` | The listing has no website to check an email against. |
 | `shared_website` | The listing's website is on a shared site (a site builder, a social page, a government or school site), so an email cannot prove who they are. |
-| `website_changed_recently` | The listing's website was set or changed in the last 30 days by someone outside ReferralFit. Check that it is the program's real website. |
+| `website_page` | The listing's website is a page on a larger site (something follows the site's name), so an email at that site cannot prove who they are. |
+| `website_unconfirmed` | The listing's website was set by a practice, not by ReferralFit, and nobody at ReferralFit has confirmed it. Open it and check it is the program's real website before you decide. |
+| `website_confirmed` | You confirmed the listing's website after this request was made. Approve it if they proved an address at that website. |
+| `auto_claims_off` | Automatic claims are off for this listing (a manager was removed, or you turned them off). Call the main number on the program's website before approving. |
 | `workspace_claim_waiting` | A practice also asked to manage this listing. |
+| `other_request_waiting` | Another account also asked to manage this listing. Decide which one is the program. |
 | `code_not_confirmed` | A code was sent to their email at the program, and they have not entered it. |
 | `address_opted_out` | That address asked not to get email from ReferralFit, so no code was sent. |
 | `too_many_codes` | Too many codes were sent today, so no code was sent. |
 | `already_claimed`, `already_manages`, `listing_unavailable` | Another account manages it, this account manages another, or the listing is not live. |
 
-When a person proved their address but something else holds the claim back
-(`website_changed_recently`, `workspace_claim_waiting`), the queue also shows
-"Proved by a code sent to pat@program.com", so Matt's decision is quick.
+For the four reasons where the address is at the listing's website and a
+person must still decide (`website_unconfirmed`, `auto_claims_off`,
+`workspace_claim_waiting`, `other_request_waiting`), the code still goes out
+(or the emailed link still counts), so the queue shows what was proved, for
+example "Proved by a code sent to pat@program.com". When ReferralFit has
+not confirmed the website, the line under it says so: "That address is at
+the website now on the listing, which ReferralFit has not confirmed." The
+same words are in Matt's email. Nothing calls an unconfirmed website "the
+program's domain".
 
 ReferralFit's "a program asked" email is held for 30 minutes while a code is
-out. A request that confirms itself never reaches Matt. One that does not
-arrives with its reason.
+out. A request that confirms itself never sends that email (Matt gets the
+"claimed without review" email instead). One that does not arrives with its
+reason.
 
 ### The website rule
 
@@ -170,18 +210,23 @@ editing its own listing. There was no record of who set it.
 
 The migration adds `listing_website_changes`: one row per listing, written
 by a trigger whenever the website's domain changes (or a listing is created
-with one): when, and whether **staff** did it. Staff means a platform admin,
-or no signed-in user at all (the SQL editor, a migration). Listings that
-practices submitted before the migration are backfilled as non-staff, dated
-when they were created.
+with one): when, whether **staff** did it, and whether staff **confirmed** it
+since. Staff means a platform admin, or no signed-in user at all (the SQL
+editor, a migration). Listings that practices submitted before the migration
+are backfilled as not set by staff, not confirmed.
 
-**Rule:** a website set or changed by anyone else in the last 30 days never
-auto-approves. This is the case that matters: a practice submits "Real
-Program" with a look-alike website it controls, and then claims it by email
-at that domain. With the rule, that claim waits for Matt for 30 days after
-the website was set, even after he approved the listing. Approving a
-submission does **not** count as staff confirming the website. A platform
-admin editing the website does.
+**Rule:** a website set or changed by anyone else never approves a claim
+until a platform admin taps **Website confirmed** for that listing. This is
+the case that matters: a practice submits "Real Program" with a look-alike
+website it controls, and then claims it by email at that domain. With the
+rule, that claim waits for Matt however long the practice waits.
+
+- Approving a submission does **not** confirm the website.
+- A platform admin **changing** the website to another domain makes it
+  ReferralFit's own (staff set it).
+- A platform admin **saving** a listing with the website as it was does
+  **not** confirm it. Only the button does (`confirm_listing_website`).
+- A new change by anyone else clears the confirmation.
 
 ### The deny list
 
@@ -193,11 +238,50 @@ providers' mail, site builders and shared hosts (wixsite.com,
 squarespace.com, godaddysites.com, wordpress.com, sites under google.com,
 linktr.ee and others), and social and directory sites (facebook.com,
 instagram.com, psychologytoday.com and others). Also never matched, by rule
-rather than by name: `.gov`, `.edu` and `.mil` hosts, United States locality
-names (`clinic.bend.or.us`), and anything that is not a plain host name.
+rather than by name: `.gov`, `.edu` and `.mil` hosts, every United States
+state or locality name (anything at or under a two-letter state label:
+`state.mn.us`, `k12.or.us`, `portland.or.us`, `clinic.bend.or.us`, and the
+reserved `fed.us`, `nsn.us`, `dni.us`, `isa.us`, `kids.us`), and anything
+that is not a plain host name. An ordinary `.us` domain (`newleaf.us`) is
+fine.
 
 To add a domain: add it to both lists, in the same place, in a new
 migration that redefines the function.
+
+## Staff actions (Matt)
+
+All three are in the app under **Workspace and settings > Program claim
+requests** (`ClaimRequestQueue`). Each is a platform-admin call that checks
+for a platform admin on the server.
+
+| Action | Where | What it does | Call |
+| --- | --- | --- | --- |
+| **Website confirmed** | On a waiting request whose listing's website a practice set (the request says "The listing's website was set by a practice, not by ReferralFit..."), next to "Program website" and "Call the program's main number" | Says the website on the listing is the program's own. From then on a person who proves an address there is approved without Matt. It does not approve the request in front of him: that request then reads "You confirmed the listing's website after this request was made", and he approves or declines it. If the website changed since he looked, nothing is confirmed. | `confirm_listing_website(listing, website)` |
+| **Remove this manager** | In the section **Approved without you**, which lists every automatic approval of the last 90 days that still stands, with how it was proved | Undoes a claim. The program account loses the listing, its request reads declined with "ReferralFit removed this account from the listing while it checks who manages it. Reply to this email if that is wrong.", and it is emailed. **Automatic claims go off for that listing**, so the same account, or another with the same proof, cannot claim it again without Matt. The emailed invitation link that was used is dead. The listing keeps what the removed account wrote on it (beds, contacts, and its website and email address if the account changed them): check it. A website the account changed is not confirmed, so it approves nothing. | `remove_program_manager(listing, words)` |
+| **Allow automatic claims again** | In the section **Automatic claims are off**, which lists those listings | Turns automatic claims back on for the listing. | `set_listing_auto_claims(listing, true)` |
+
+`set_listing_auto_claims(listing, false)` turns automatic claims off for a
+listing without removing anyone (SQL editor: there is no button for it).
+
+What the queue shows as proof: a green line only when the person proved an
+address ("Proved by a code sent to ...", or "Proved by opening the
+invitation ReferralFit emailed to an address at ..."). Otherwise "Nothing
+proved: check first". The account's sign-in email is shown as "Sign-in
+email (not confirmed)" for contact, and is never compared with the website.
+Approve when the person proved an address by code, or you called the main
+number on the program's website.
+
+## What Matt gets by email
+
+| Email | When | Says |
+| --- | --- | --- |
+| "Claim request: <listing>" (`claim_request`, as before) | A request needs him. Held 30 minutes while a code is out. | Why it needs him, what was proved and how, and whether ReferralFit has confirmed the website the address is at. |
+| **"Claimed without review: <listing>"** (`claim_auto_approved`, new) | **Every** automatic approval, at once | The listing and its city, how the address was proved (a code, or the emailed invitation), and **only the domain** of that address. Where to undo it: Program claim requests > Approved without you > Remove this manager. |
+
+A reply to a code email ("If this was not you ... reply to this email and we
+will stop the request") reaches Matt (`EMAIL_REPLY_TO`, default
+matt@freedominterventions.com). To stop the request, decline it in the
+queue.
 
 ## Limits (anti-abuse)
 
@@ -206,30 +290,49 @@ migration that redefines the function.
 | Limit | Value |
 | --- | --- |
 | Who can be invited | A partner that is a treatment program, linked to a listing that is live and unclaimed (email or link) or under review (link only) |
-| Where ReferralFit emails | Only the address on the program's own listing, or an address at the domain of the listing's website. Anything else: the link |
+| Where ReferralFit emails | Only the address on the program's own listing, or an address at the domain of the listing's website when ReferralFit stands behind that website (staff set or confirmed it, not a shared host, not a page on a larger site). The mail domain must be a plain host name. Anything else: the link |
+| Which practices ReferralFit emails for | A workspace at least 7 days old with at least one case or three partners of its own (sample rows do not count). Every practice can use the link |
+| A practice whose emails do not arrive | Two invitation emails refused by the mail provider, bounced or marked as spam in 30 days: the link only, until 30 days have passed |
 | Same practice, same program, by email | Once every 30 days (a failed email does not count) |
-| One practice, emails | 10 a day |
+| One practice, emails | 10 a day (a failed email counts) |
 | One practice, invitations of any kind | 30 a day |
 | One address, across all practices | Once every 14 days, and 3 in any 90 days |
+| One listing, across all practices | 2 emails in 14 days |
+| One website domain, across all practices and listings | 2 emails in 14 days |
 | All practices together, emails | 200 a day (referralfit.com's sending reputation) |
 | The practitioner's own email | Must be confirmed, as for family assessment emails |
 | An address that opted out or bounced | Never emailed again, by anyone |
+| A program that opted out, or marked an invitation as spam | No invitation is emailed for that listing again, to any address, from any practice |
 | An invitation link | Works for 30 days |
 
-The practice's name comes from the workspace. A workspace still called "My
-Practice", or one whose name contains a link or an address, reads "A
-practice on ReferralFit" (so an invitation cannot be turned into an
-advertisement).
+An address is counted without its `+tag` and without capitals:
+`intake+a@program.com` and `Intake@program.com` are one mailbox for every
+limit above and for "never email again" (`program_email_normal`).
+
+**The partner row is not trusted.** A practice's partner rows are its own to
+edit, and a row can be made to point at any listing with any address. So
+nothing about the partner decides where ReferralFit sends mail: only the
+listing does (its own address, or its website when ReferralFit stands behind
+it). The most a made-up partner row can do is ask ReferralFit to invite a
+real program at that program's own address, within the limits above.
+
+The practice's name comes from the workspace. It reads "A practice that
+uses ReferralFit" when the workspace is still called "My Practice", or when
+its name carries a link, an address or any dotted word (`evil.com`,
+`Best.Deals`), has five or more digits or a toll-free number in it (a phone
+number), or uses ReferralFit's own name. The database, the email and the
+app apply the same rule. The email says "<practice> asked us to invite
+you": ReferralFit does not say the practice works with the program.
 
 **Codes**
 
 | Limit | Value |
 | --- | --- |
 | A code | 8 digits, 30 minutes, 5 tries, kept only as a hash |
-| Where a code goes | Only to an address the rule above accepts for that listing (rules 2 to 6). Nobody else can be mailed through this |
+| Where a code goes | Only to an address at the listing's website (rules 2 to 6). Nobody else can be mailed through this |
 | New code | One a minute. Asking for a new one retires the old one |
 | One account | 5 codes a day |
-| One address | 3 codes a day |
+| One address (without its `+tag`) | 3 codes a day |
 | One listing | 10 codes a day |
 | All together | 300 a day |
 
@@ -238,9 +341,11 @@ code is a 1 in 2,000,000 chance per listing per day.
 
 **Bounces.** Resend tells the function when an email bounced for good or was
 marked as spam (a signed webhook, see Deploy). The address is added to the
-"never email again" list and the invitation reads failed. Without the
-webhook, an address the provider refuses outright still marks the
-invitation failed, but only opting out adds it to the list.
+"never email again" list, the invitation reads failed and counts toward the
+practice's two in 30 days, and a spam complaint also ends invitation emails
+for that listing. Without the webhook, an address the provider refuses
+outright still marks the invitation failed, but only opting out adds it to
+the list.
 
 ## A partner that is not in the directory yet
 
@@ -254,10 +359,13 @@ The simplest safe design: **the existing submission flow is not bypassed.**
   and to open the link again then. ReferralFit sends no email for a listing
   it has not approved, so an email only ever names a listing ReferralFit
   reviewed.
-- Approved: email or link, as above. A listing a practice submitted waits
-  30 days before its website can approve a claim automatically (the website
-  rule). Until then the program's request goes to Matt with that reason and,
-  if they entered a code, with their address proved.
+- Approved: email or link, as above. The email goes to the address on the
+  listing (the one the practice submitted and Matt approved). A listing a
+  practice submitted never approves a claim automatically until Matt
+  confirms its website (the website rule). Until then the program's request
+  goes to Matt with that reason and, if they entered a code or opened the
+  emailed link, with their address proved. He taps Website confirmed and
+  approves, in one visit.
 
 A program whose listing does not exist can still ask to be listed the
 existing way (the portal's "email matt@..." line). No new way to create a
@@ -267,28 +375,38 @@ listing was added.
 
 | Table | What | Kept |
 | --- | --- | --- |
-| `program_invites` | The practice, the practitioner, the partner, the listing, email or link, the **hash** of the link's token, the **hash** of the address and its domain (never the address), when it was made, sent, failed, claimed | 180 days after it expires |
+| `program_invites` | The practice, the practitioner, the partner, the listing, email or link, the **hash** of the link's token, the **hash** of the address and its domain (never the address), the listing's website domain, when it was made, sent, failed (and why: refused, bounced, complained), claimed, and the one account whose claim an emailed link stood as proof for | 180 days after it expires |
 | `program_claim_codes` | The request, the account, the listing, the address the code went to, the **hash** of the code, tries, times | 30 days |
 | `program_claim_requests` (new columns) | `review_reason`, `verified_email` (the address proved by a code, or `@domain` for an invitation link), `verified_by`, `invite_id` | With the request |
 | `program_email_suppressions` | The **hash** of an address that opted out, bounced or complained, and which | For good |
-| `program_email_stop_tokens` | The **hash** of each email's "do not email me again" token and the hash of its address | 2 years |
-| `listing_website_changes` | Per listing: when its website last changed, whether staff changed it, who | With the listing |
+| `program_email_stop_tokens` | The **hash** of each email's "do not email me again" token, the hash of its address, and the listing the email was about | 2 years |
+| `listing_website_changes` | Per listing: when its website last changed, whether staff changed it, who, and when and by whom it was confirmed | With the listing |
+| `program_listing_controls` | Per listing: automatic claims off (when, by whom), and invitation emails off (when) | With the listing |
 | `email_outbox` | While an email waits: the address. Once it is sent or has failed, the address, the link, the code and the opt-out token are removed from the row | 30 days |
 
 No client role can read or write any of these tables (row security on, no
 grants, not even the service role). Everything goes through SECURITY DEFINER
-functions with a fixed `search_path`.
+functions with a fixed `search_path`. Whether a practice is old enough to
+have invitations emailed is worked out by counting its cases and partners:
+nothing in them is read.
 
 ## Security review (what was checked)
 
 - **Claiming a listing you do not control.** A copied link proves nothing.
-  An emailed link proves only the mailbox it went to, and only when that
-  mailbox is at the listing's website domain. A code goes only to such an
-  address. The account's sign-in email is never trusted. Look-alike
-  domains, free mail, shared hosts, listings with no website, recently
-  changed websites and already-claimed listings all go to Matt. Two
-  accounts confirming at the same moment cannot both be bound (the listing
-  row is locked).
+  An emailed link proves only the mailbox it went to, only when that
+  mailbox is at the listing's website domain, only for the first account
+  that brings it, and never after the listing has been claimed. A code goes
+  only to such an address. The account's sign-in email is never trusted, and
+  never shown as a match. Look-alike domains, free mail, shared hosts, pages
+  on a larger site, listings with no website, websites ReferralFit has not
+  confirmed, listings with automatic claims off, listings somebody else is
+  waiting for and already-claimed listings all go to Matt. The decision is
+  taken with the listing row locked, so two accounts confirming at the same
+  moment cannot both be bound, and nothing changes between the decision and
+  the binding.
+- **Undoing a wrong claim sticks.** Remove this manager turns automatic
+  claims off for the listing. The same account with the same link, another
+  account with a forwarded link, and a fresh code all wait for Matt.
 - **Tokens and codes.** Stored as hashes. The link token and the code are
   made when the email is made ready, and leave the outbox when it is sent or
   fails. Tokens travel in URL fragments. The one-click unsubscribe address
@@ -296,21 +414,57 @@ functions with a fixed `search_path`.
   function log none of them.
 - **Email abuse.** ReferralFit mails only a program's own address, about a
   listing ReferralFit reviewed, with the practice's cleaned name and no free
-  text. Codes go only to addresses at the listing's own domain. Every limit
-  is counted under a lock. Opt-outs and bounces are final.
+  text, and only for practices that have been here a week with work of
+  their own. Codes go only to addresses at the listing's own domain. Every
+  limit is counted under a lock, on the address without its `+tag`.
+  Opt-outs and bounces are final, and an opt-out covers the listing.
 - **Cross-workspace reads.** `program_invite_state` answers only for the
-  caller's own partner and only about its own practice's invitations. The
-  one thing a practice can learn about others is that "ReferralFit emailed
-  this program an invitation not long ago", when the 14-day limit refuses an
-  email. It does not say who.
+  caller's own partner and only about its own practice's invitations. When
+  ReferralFit will not email for a reason that is about the program (an
+  opt-out, a bounce, another practice's invitation, a limit across
+  practices), the practice reads one sentence, "ReferralFit cannot email
+  this address. Send them the link yourself.", whatever the reason.
+- **Two managers.** `approve_center_claim_request` (a workspace asking for a
+  listing) refuses a listing a program account already manages.
+
+### Audit of 2026-11-28 (what changed)
+
+| # | Finding | Fix |
+| --- | --- | --- |
+| 1 | The queue showed a green "Email matches the program's website" from the unconfirmed sign-in email | Gone from the queue, the approve dialog, the queue's call and Matt's email. Green only for a proved address. The sign-in email is labelled "not confirmed" |
+| 2 | A practice-supplied website approved claims by itself after 30 days, and Matt heard nothing | No expiry: staff must tap Website confirmed. Matt is emailed about every automatic approval |
+| 3 | Undoing a claim did not stick, and an emailed link was proof for anyone for 7 days | Remove this manager turns automatic claims off for the listing. An emailed link is proof for one account, and dead once the listing is claimed |
+| 4 | Limits: `+tag` addresses, opt-outs per address only, no limit per listing or website, practices whose mail bounces, brand-new practices, the partner row | See Limits |
+| 5 | Wording that vouched for more than was known | "at the website now on the listing, which ReferralFit has not confirmed", "reply to this email and we will stop the request", "asked us to invite you", a stricter practice-name rule |
+| 6 | An automatic approval declined another account's waiting request | Both wait for Matt |
+| 7 | A page on a shared host, and state or locality `.us` names | Both wait for Matt |
+| 8 | The doc said any staff save ends the website hold. It did not | Only Website confirmed does, and the doc says so |
+| 9 | A practice was told that an address opted out or was recently invited. Mail domains that are not host names | One neutral sentence. A plain host name is required |
+| 10 | A workspace claim could be approved on a listing a program account manages | Refused |
 
 ## Deploy
 
 Nothing here was deployed. Order: **the function first, then the database,
 then the portal.** Each step is safe without the next: the new function
 ignores kinds an older database never queues; the new database only queues
-the two new emails when someone invites or claims; the new portal falls back
-to the old request on an older database.
+the three new emails when someone invites or claims; the new portal falls
+back to the old request on an older database. The function must go first:
+an older function cannot write the "Claimed without review" email, and
+would drop it (`render_failed`), so Matt would not hear of automatic
+approvals. The app's queue (Website confirmed, Approved without you) ships
+with the next build and web deploy: deploy the web app with the database,
+so the staff actions are there from the first automatic approval. The three
+staff calls need a signed-in platform admin. From the SQL editor, which has
+no signed-in user, say who you are first, in the same run:
+
+```sql
+BEGIN;
+SELECT set_config('request.jwt.claim.sub', (SELECT user_id::text FROM public.platform_admins LIMIT 1), true);
+SELECT public.remove_program_manager('<listing id>', '');
+-- or: SELECT public.confirm_listing_website('<listing id>', '<the website on it>');
+-- or: SELECT public.set_listing_auto_claims('<listing id>', true);
+COMMIT;
+```
 
 1. **Function** (from the repo root):
 
@@ -351,13 +505,17 @@ Verify after step 2:
 -- The rule answers.
 SELECT public.program_registrable_domain('mail.example.co.uk');          -- example.co.uk
 SELECT public.program_domain_denied('juniper.wixsite.com');              -- true
+SELECT public.program_domain_denied('k12.or.us');                        -- true
+SELECT public.program_website_is_page('https://bighost.com/juniper');    -- true
 -- Tables exist with no client grants.
 SELECT relname, relrowsecurity FROM pg_class
- WHERE relname IN ('program_invites', 'program_claim_codes', 'program_email_suppressions', 'program_email_stop_tokens', 'listing_website_changes');
+ WHERE relname IN ('program_invites', 'program_claim_codes', 'program_email_suppressions', 'program_email_stop_tokens',
+                   'listing_website_changes', 'program_listing_controls');
 -- The daily clean-up job.
 SELECT jobname, schedule FROM cron.job WHERE jobname = 'referralfit-program-invites-prune-daily';
--- Listings whose website was set by a practice (held for 30 days from changed_at).
-SELECT count(*) FROM public.listing_website_changes WHERE NOT by_staff;
+-- Listings whose website a practice set and nobody at ReferralFit has confirmed:
+-- none of them approves a claim until you tap Website confirmed.
+SELECT count(*) FROM public.listing_website_changes WHERE NOT by_staff AND confirmed_at IS NULL;
 ```
 
 What happened lately (Matt, SQL editor):
@@ -368,30 +526,42 @@ SELECT r.decided_at, public.listing_display_name(r.global_partner_id) AS listing
   FROM public.program_claim_requests r
  WHERE r.status = 'approved' AND r.decided_by IS NULL AND r.verified_by <> ''
  ORDER BY r.decided_at DESC LIMIT 50;
--- Invitations: sent, failed, claimed.
-SELECT channel, count(*) AS made, count(sent_at) AS sent, count(failed_at) AS failed, count(claimed_at) AS claimed
-  FROM public.program_invites GROUP BY channel;
+-- Invitations: sent, failed (and why), claimed.
+SELECT channel, failure, count(*) AS made, count(sent_at) AS sent, count(failed_at) AS failed, count(claimed_at) AS claimed
+  FROM public.program_invites GROUP BY channel, failure;
+-- Listings with a switch set.
+SELECT public.listing_display_name(global_partner_id) AS listing, auto_claims_off_at, invite_emails_off_at
+  FROM public.program_listing_controls;
 ```
 
-To undo an automatic claim: delete the account's row in `center_members`
-(the listing is unclaimed again and keeps its details).
+To undo an automatic claim: **Remove this manager** in the app (Staff
+actions above). Do not delete the `center_members` row by hand: that leaves
+automatic claims on, and the same account can claim the listing again.
+To let a program be invited by email again after it opted out by mistake:
+`UPDATE public.program_listing_controls SET invite_emails_off_at = NULL WHERE global_partner_id = '<listing>';`
+(the address itself stays on the never-again list).
 
 ## Proposed privacy-policy paragraph
 
 > **Invitations to treatment programs.** A practice that uses ReferralFit
-> can invite a treatment program it works with to claim the program's
-> listing in our directory. We email the program at its business address
-> (the address on its listing, or an address at its own website), or we give
-> the practice a link to send. An invitation names the practice and the
-> program's listing. It never includes information about a client, a family
-> or a case. We keep a record of each invitation (which practice, which
-> listing, when it was sent and whether it was delivered) and a one-way
-> hash of the address, so we can limit how often a program is emailed. Every
-> invitation has a "Don't email me again" link. If you use it, we keep only
-> the hash of your address so that we never email it again. When someone
-> claims a listing, we send a one-time code to the email address they give
-> at the program's domain and keep that address with the claim, as the
-> record of who manages the listing.
+> can invite a treatment program to claim the program's listing in our
+> directory. We email the program at its business address (the address on
+> its listing, or an address at its own website), or we give the practice a
+> link to send. An invitation names the practice and the program's listing.
+> It never includes information about a client, a family or a case. We keep
+> a record of each invitation (which practice, which listing, when it was
+> sent and whether it was delivered) and a one-way hash of the address, so
+> we can limit how often a program is emailed. Every invitation has a
+> "Don't email me again" link. If you use it, we keep only the hash of your
+> address so that we never email it again, and a mark on your program's
+> listing so that no practice's invitation is emailed for it again. When
+> someone claims a listing, we send a one-time code to the email address
+> they give at the program's domain and keep that address with the claim,
+> as the record of who manages the listing.
+
+Changed on 2026-11-28 (the audit): "a treatment program it works with"
+became "a treatment program" (ReferralFit does not check that), and the
+sentence about the mark on the listing is new.
 
 The Terms could add one line under program accounts: "Claiming a listing is
 free. A program cannot pay ReferralFit for placement or ranking."
@@ -455,45 +625,82 @@ the count, and that a sample program never gets the card.
 
 ## Tests
 
-- `supabase/tests/program_invites_test.sql` (145): the domain rules and the
-  deny list, every reason of the decision, website-change tracking,
-  invitations (hashed tokens, each limit, what the email carries, opting
-  out, a bounce), codes (tries, expiry, limits), the portal's calls,
-  approval by invitation link, the queue's reason, and every grant.
-- `supabase/functions/email-dispatch/email_test.ts` (`deno test`): both
-  emails, the opt-out links, a practice name that is really a link, the
-  webhook signature, which events stop mail.
-- `scripts/program-invite-test.mjs`: the card's rules and calls, the
-  portal's rules, the deny list equal on both sides, the migration's paste
-  rules and grants.
-- By hand on 2026-11-28, on a local stack (not in CI): the migration applied
-  twice to a fresh database, and one pass through PostgREST, Auth, the
-  function and a stand-in for Resend (no email left the machine): invite by
-  link and by email, the code, the emailed link as proof, the bed counts,
-  one-click unsubscribe, a forged and a signed bounce. The portal's signed-in
-  claim screens were not clicked through in a browser.
+- `supabase/tests/program_invites_test.sql` (229): the domain rules and the
+  deny list (state and locality names, pages on a larger site, `+tag`
+  addresses), every reason of the decision, website tracking and Website
+  confirmed, invitations (hashed tokens, each limit, the new-practice gate,
+  the link-only rule, what the email carries, opting out for the address
+  and the listing, a bounce), codes (tries, expiry, limits), the portal's
+  calls, approval by invitation link (once, one account), Remove this
+  manager and that it sticks, automatic claims off and on, two accounts
+  waiting for one listing, the email to staff for every automatic approval,
+  the queue's reason and proof, the workspace-claim guard, and every grant.
+- `supabase/functions/email-dispatch/email_test.ts` (`deno test`): the
+  emails, the opt-out links, practice names that are not shown, what Matt's
+  emails say about proof and an unconfirmed website, the "claimed without
+  review" email, the reply-to of a program email, the webhook signature,
+  which events stop mail.
+- `scripts/program-invite-test.mjs`: the card's rules and calls, the queue's
+  proof lines, dialogs and staff calls, the portal's rules, the deny list
+  and the name rule equal on every side, the migration's paste rules and
+  grants, and each fix of the audit held in place.
+- `scripts/claim-test.mjs`: the queue no longer reads the sign-in email
+  comparison.
+- By hand on 2026-11-28, on a scratch local stack (not in CI): every
+  migration applied to a fresh database, this migration applied a second
+  time, and the full pgTAP suite. Before the fixes, each finding was
+  reproduced on the same stack with the migration as it was. The app's and
+  the portal's screens were not clicked through in a simulator or a
+  browser, and no email left the machine.
 
 ## Decisions for Matt to confirm
 
 1. **The numbers.** 30 days between emails to the same program from one
    practice, 10 emails a day per practice, one email per address every 14
-   days across all practices, 200 a day in all, links good for 30 days.
+   days across all practices, **2 emails per listing and 2 per website
+   domain every 14 days across all practices**, 200 a day in all, links good
+   for 30 days. The limit per website means a network with many listings on
+   one domain gets at most two emailed invitations in 14 days in all: the
+   rest go by link.
 2. **ReferralFit emails only the program's own address** (the one on its
-   listing, or one at its website's domain). A partner contact at a personal
-   address gets the link from the practice instead.
+   listing, or one at its website's domain when ReferralFit set or confirmed
+   that website). A partner contact at a personal address gets the link from
+   the practice instead. The partner row itself is not trusted.
 3. **No email while a listing is under review**, and no invitation at all
    before the partner is submitted.
 4. **An emailed invitation's link counts as proof for 7 days** (no code
-   needed), when it went to an address at the listing's website domain.
-5. **The 30-day website hold**, and that approving a submission does not
-   end it. To end it for one listing, a platform admin saves the listing's
-   website (any staff write resets it), or approves the waiting request.
-6. **The deny list**, and treating `.gov`, `.edu` and `.mil` sites as shared.
+   needed), when it went to an address at the listing's website domain,
+   **for the first account that opens it, once.**
+5. **A practice-supplied website never approves a claim until you tap
+   Website confirmed.** No 30 days. Approving a submission does not confirm
+   it. Every listing practices submitted before this goes to you on its
+   first claim (one tap, then Approve). If that is too much work, a list of
+   "websites to confirm" on the listing review screen is the next step: it
+   is not built.
+6. **The deny list**, treating `.gov`, `.edu`, `.mil` and every state or
+   locality `.us` name as shared, and sending a website with a path
+   (`example.com/admissions`) to you even when the program owns the whole
+   site. To fix one, save the listing with the home page as its website.
 7. **A program gets the "You can now manage ..." email** after an automatic
-   approval too, as a receipt. Matt gets none.
-8. **A practice can learn that some practice invited a program recently**
-   (the 14-day refusal), never who.
-9. **Privacy policy and Terms**: the paragraph above.
+   approval too, as a receipt. **You get "Claimed without review" for every
+   one.**
+8. **A practice is told only "ReferralFit cannot email this address"** when
+   the reason is about the program or another practice.
+9. **ReferralFit emails invitations only for practices 7 days old with one
+   case or three partners of their own.** Newer practices use the link.
+10. **Remove this manager emails the removed account** ("We could not
+    confirm your request...", with the reason), and turns automatic claims
+    off for that listing until you turn them on.
+11. **Another account's waiting request stops an automatic approval.** Any
+    account can make a waiting request, so somebody can force a listing's
+    first claim onto your desk. It cannot get them the listing.
+12. **An opt-out covers the whole listing**: one person at a program who
+    presses "Don't email me again" (or marks an invitation as spam) ends
+    emailed invitations for that listing from every practice. Programs can
+    still be sent the link, and can still claim.
+13. **Practice names**: "J.R. Smith Interventions" (a dotted word) and
+    names with a toll-free number read "A practice that uses ReferralFit".
+14. **Privacy policy and Terms**: the paragraph above.
 
 ## Known limits
 
@@ -502,7 +709,16 @@ the count, and that a sample program never gets the card.
 - A code email that the provider refuses is not shown as failed in the
   portal. The page offers "Send a new code".
 - The website rule knows only about changes since the migration, plus the
-  listings practices submitted before it.
+  listings practices submitted before it. A website that staff copied from
+  a practice by hand counts as staff's.
+- Website confirmed is offered only on a waiting request. There is no list
+  of unconfirmed websites to work through ahead of time.
+- Remove this manager is offered for automatic approvals of the last 90
+  days. For any other program account, call
+  `remove_program_manager('<listing>', '')` as a platform admin.
+- A practice that is 7 days old needs only one case to have invitations
+  emailed, and a case is free to make. The age is what slows abuse down,
+  with the limits per listing, per website and in all.
 - The deny list is checked against a host's registrable domain, worked out
   with a short list of country-code second levels (`co.uk`, `com.au`,
   `or.us` and so on), not the full public suffix list. The match itself
@@ -513,5 +729,6 @@ the count, and that a sample program never gets the card.
   mailbox) is still safe, because of rule 6. A shared host where sites live
   under a path (`provider.net/name`) is not, until it is added to the list.
   Add such hosts as they turn up.
-- Unclaiming a listing (deleting its `center_members` row) does not reset
-  `claimed_at` on its old invitations.
+- Removing a manager does not reset `claimed_at` on the listing's old
+  invitations, on purpose: an emailed link that has claimed once is never
+  proof again.

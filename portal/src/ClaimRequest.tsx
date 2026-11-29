@@ -251,14 +251,14 @@ export default function ClaimRequest({ onError, onNotice, invite = null, inviteT
       {invited ? (
         <p className="help">
           <b>{chosen?.name}</b>{chosen?.place ? `, ${chosen.place}` : ''}. Tell us who you are. With an email address at your
-          program you are approved right away. It's free.{' '}
+          program you are usually approved right away. It's free.{' '}
           <button type="button" className="linklike" onClick={() => setChosen(null)}>Not your program? Search instead.</button>
         </p>
       ) : (
         <>
           <p className="help">
-            Search for your program and ask to manage its listing. With an email address at your program you are approved
-            right away; otherwise ReferralFit approves it, usually within one business day. It's free.
+            Search for your program and ask to manage its listing. With an email address at your program you are usually
+            approved right away; otherwise ReferralFit approves it, usually within one business day. It's free.
           </p>
           <form onSubmit={search} className="claim-search">
             <label>Program name or website</label>
@@ -305,7 +305,7 @@ export default function ClaimRequest({ onError, onNotice, invite = null, inviteT
               <input id="claim-work-email" type="email" value={workEmail} onChange={(e) => setWorkEmail(e.target.value)} maxLength={254}
                 placeholder="you@yourprogram.com" autoComplete="email" />
               <p className="help">
-                {hint || 'We send a one-time code there. Enter it and you manage the listing right away.'}
+                {hint || 'We send a one-time code there. Enter it to confirm it is your program.'}
               </p>
             </>
           ) : null}

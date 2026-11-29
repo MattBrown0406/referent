@@ -9,7 +9,8 @@ domain:
 | `daily_summary` | a practice member who turned it on | around 7 AM in their time zone, only on days with something waiting | off |
 | `bed_reminder` | a program's center account | its beds were not confirmed in the last five days (counts read Unconfirmed at seven), at most every five days, sent at 16:00 UTC (9 AM Pacific) | on |
 | `claim_request` | every platform admin | a program asks to manage its listing (`20261108150000`) | always (account email, no unsubscribe) |
-| `claim_decision` | the program that asked | ReferralFit approves or declines its request | always (account email, no unsubscribe) |
+| `claim_decision` | the program that asked | ReferralFit approves or declines its request, a request approves itself, or staff remove the program's manager | always (account email, no unsubscribe) |
+| `claim_auto_approved` | every platform admin | **every** claim approved without staff (`20261128130000`): the listing, how the address was proved, and that address's domain only | always (account email, no unsubscribe) |
 | `program_invite` | a program's own address (it may have no account) | a practice invites a partner program to claim its listing (`20261128130000`, `docs/PROGRAM_INVITES.md`) | on, with its own "Don't email me again" for that address |
 | `program_claim_code` | the address at the program a person gave | they ask to manage a listing and prove the address with a one-time code | on, with the same opt-out |
 
@@ -17,8 +18,19 @@ The two program emails go to an address, not an account, so they do not use
 `email_preferences`. Each carries a stop token for that one address
 (`/s#<token>`, and one-click unsubscribe with `kind=program_mail`); an
 address that opts out, bounces for good or complains is never emailed again
-(`program_email_suppressions`, hashes only). Bounces and complaints arrive
-as a signed Resend webhook on this same function (`RESEND_WEBHOOK_SECRET`).
+(`program_email_suppressions`, hashes only, counted without a `+tag`), and
+an opt-out or a spam complaint also ends invitation emails for that listing
+from every practice (`program_listing_controls`). Bounces and complaints
+arrive as a signed Resend webhook on this same function
+(`RESEND_WEBHOOK_SECRET`). A reply to a program email always reaches
+ReferralFit (`EMAIL_REPLY_TO`, default matt@freedominterventions.com): the
+code email says "reply to this email and we will stop the request".
+
+ReferralFit's "a program asked" email (`claim_request`) says what the person
+proved and how. It never says that the account's sign-in email matches the
+program's website: that email is not confirmed. When the address proved is
+at a website ReferralFit has not confirmed, it says "at the website now on
+the listing, which ReferralFit has not confirmed".
 
 Migration: `supabase/migrations/20261108120000_email_alerts.sql`.
 Function: `supabase/functions/email-dispatch` (Resend).
