@@ -121,6 +121,9 @@ const CLOSED = new Set(['closed', 'lost']);
 // A new lead in this review that is not saved yet: rows below it can be
 // about it. Its case exists only in the review until the lead is saved.
 export const PENDING_STATUS = 'pending';
+/** A case the practitioner made in this review for a note about a family not in ReferralFit yet; created at Approve. */
+export const NEW_CASE_STATUS = 'new_case';
+export type PendingCase = { id: string; title: string; contact?: { name: string; phone: string; email: string; about: string } };
 
 // ─── Names ─────────────────────────────────────────────────────────────────
 
@@ -323,6 +326,8 @@ export type ReviewRow = {
   include: boolean;
   /** Why the row looks the way it does ("Already a case: ..."). */
   hint: string;
+  /** Found saved before as the review was built (markSavedBefore): switched off for that reason, so decided. */
+  savedEarlier: boolean;
   ids: RowIds;
 };
 
@@ -415,6 +420,25 @@ export function withPendingLeads(workspace: Workspace, rows: ReviewRow[], firstC
   };
 }
 
+/**
+ * The review's new cases (made with "New case" on a row), shown like the
+ * workspace's own until they exist: once created and loaded, the real case
+ * is shown instead.
+ */
+export function withPendingCases(workspace: Workspace, pending: PendingCase[]): Workspace {
+  const known = new Set(workspace.cases.map((record) => record.id));
+  const add = pending.filter((item) => !known.has(item.id));
+  if (!add.length) return workspace;
+  return { ...workspace, cases: [...add.map((item) => ({ id: item.id, title: item.title, status: NEW_CASE_STATUS, updatedAt: '' })), ...workspace.cases] };
+}
+
+/** A name for a new case from what the notes say: "Ana Rivera — son Luis" (as a new lead's case is named). */
+export function suggestedCaseTitle(row: Pick<ReviewRow, 'found'>): string {
+  const person = row.found.personName.trim();
+  const about = `${row.found.aboutRelationship.trim()} ${row.found.aboutFirstName.trim()}`.trim();
+  return (person && about ? `${person} — ${about}` : person || about).slice(0, 120);
+}
+
 function newRowIds(makeId: () => string): RowIds {
   return { caseId: makeId(), contactId: makeId(), followUpId: makeId(), write: makeId() };
 }
@@ -450,6 +474,7 @@ function blankRow(found: FoundItem, index: number, today: string, makeId: () => 
     hint: found.verified ? ''
       : found.namesFound === false ? 'A name or organization here is not in your notes. Check it before saving.'
         : 'Not found word for word in your notes. Check it before saving.',
+    savedEarlier: false,
     ids: newRowIds(makeId),
   };
 }
@@ -904,19 +929,384 @@ export function signatureHash(value: string): string {
   return `h:${(4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36)}`;
 }
 
-/** This row was saved before: in this review (its signature), or from the same recording in an earlier one (its fingerprint). */
-export function savedBefore(row: ReviewRow, saved: Set<string>): boolean {
-  return rowSignatures(row).some((signature) => saved.has(signature) || saved.has(signatureHash(signature)));
+type Target = { kind: ReviewKind; caseId: string | null; partnerId: string | null };
+
+const sameTarget = (a: Target, b: Target) => a.kind === b.kind && a.caseId === b.caseId && a.partnerId === b.partnerId;
+
+// The places a row read again may have been saved on. Its own pick when it
+// is sure; with no pick, or one made by name only, also each case or
+// partner it could be: a note saved on a case picked by hand comes back
+// with no case picked, and is still that note. A new partner may have been
+// saved as a note on a partner it may be ("Possibly already in your
+// network"), and a new lead as a note on a case it may be.
+function possibleTargets(row: ReviewRow): Target[] {
+  const out: Target[] = [{ kind: row.kind, caseId: row.caseId, partnerId: row.partnerId }];
+  const add = (target: Target) => { if (!out.some((known) => sameTarget(known, target))) out.push(target); };
+  if (row.kind === 'new_partner') {
+    for (const partnerId of row.partnerChoices) add({ kind: 'partner_note', caseId: row.caseId, partnerId });
+    return out;
+  }
+  if (row.kind === 'new_lead') {
+    for (const caseId of row.possibleCases) add({ kind: 'case_note', caseId, partnerId: row.partnerId });
+    return out;
+  }
+  if (row.kind !== 'case_note' && row.kind !== 'partner_note' && row.kind !== 'follow_up' && row.kind !== 'referral') return out;
+  const options = (picked: string | null, unsure: boolean, choices: string[]) =>
+    (picked && !unsure ? [picked] : [...new Set([picked, null, ...choices])]);
+  const cases = row.kind === 'partner_note' ? [row.caseId] : options(row.caseId, row.caseUnsure, row.caseChoices);
+  const partners = row.kind === 'case_note' ? [row.partnerId] : options(row.partnerId, row.partnerUnsure, row.partnerChoices);
+  for (const caseId of cases) {
+    for (const partnerId of partners) {
+      // A follow-up is saved on one place only.
+      if (row.kind === 'follow_up' && caseId && partnerId) continue;
+      add({ kind: row.kind, caseId, partnerId });
+    }
+  }
+  return out;
 }
 
-/** Rows that were saved earlier in this review start switched off. */
-export function markSavedBefore(rows: ReviewRow[], saved: Set<string>): ReviewRow[] {
-  if (!saved.size) return rows;
-  return rows.map((row) => {
-    if (!savedBefore(row, saved)) return row;
-    const when = rowSignatures(row).some((signature) => saved.has(signature)) ? 'Saved earlier in this review.' : 'Saved in an earlier review.';
-    return { ...row, include: false, hint: row.hint ? `${when} ${row.hint}` : when };
+const knownBy = (saved: Set<string>, signature: string) => saved.has(signature) || saved.has(signatureHash(signature));
+
+// A signature by the row's text or summary (not its quote, nor a lead's quote with its caller).
+const byWording = (signature: string) => /\|[ts]:/.test(signature);
+
+/** A saved signature this row matches, on one of its possible places, and how well (higher is closer). */
+type Claim = { target: Target; signature: string; score: number };
+
+function claims(row: ReviewRow, saved: Set<string>): Claim[] {
+  if (!saved.size) return [];
+  const out: Claim[] = [];
+  possibleTargets(row).forEach((target, index) => {
+    const own = index === 0;
+    for (const signature of rowSignatures({ ...row, ...target })) {
+      // Another place is known by the row's own wording only, never by its
+      // quote: two items often quote one sentence ("both Sarahs want the
+      // Saturday family session"), and the one saved on one Sarah's case
+      // must not hide the other's.
+      if (!own && !byWording(signature)) continue;
+      if (!knownBy(saved, signature)) continue;
+      out.push({ target, signature, score: (own ? 10 : 0) + (signature.includes('|t:') ? 3 : signature.includes('|s:') ? 2 : 1) });
+    }
   });
+  return out;
+}
+
+const uniqueTargets = (list: Claim[]) => list.reduce<Target[]>((out, claim) => (out.some((target) => sameTarget(target, claim.target)) ? out : [...out, claim.target]), []);
+
+/**
+ * Where this row was saved before (none when it was not): in this review
+ * (its signature), or from the same recording in an earlier one (its
+ * fingerprint). The row's own place first, then each case or partner it
+ * could be (possibleTargets), known there by its wording only.
+ */
+export function savedTargets(row: ReviewRow, saved: Set<string>): Target[] {
+  return uniqueTargets(claims(row, saved));
+}
+
+/** This row was saved before: in this review (its signature), or from the same recording in an earlier one (its fingerprint). */
+export function savedBefore(row: ReviewRow, saved: Set<string>): boolean {
+  return claims(row, saved).length > 0;
+}
+
+const NO_WORKSPACE: Workspace = { cases: [], contacts: [], partners: [], followUps: [], referrals: [], directory: null };
+
+/** How well a row matches one place: its closest signature there. */
+const closest = (list: Claim[]) => Math.max(0, ...list.map((claim) => claim.score));
+
+/**
+ * Which saved place each row is (one-to-one): the closest claims first; a
+ * row that takes a place lets go of its other claims, and the signatures it
+ * took there are no one else's. Between equals: the row with fewer places
+ * left, then the place fewer rows want, then the first row (rows that are
+ * alike end up the same whichever comes first). Each row's place and the
+ * signatures it took; a row with none is not there.
+ */
+function assignSaved(all: Claim[][]): Map<number, Claim[]> {
+  const taken = new Set<string>();
+  const placed = new Map<number, Claim[]>();
+  for (;;) {
+    // Each unplaced row's places, by the signatures still free there.
+    const open: { index: number; list: Claim[] }[] = [];
+    all.forEach((rowClaims, index) => {
+      if (placed.has(index)) return;
+      for (const target of uniqueTargets(rowClaims)) {
+        const list = rowClaims.filter((claim) => sameTarget(claim.target, target) && !taken.has(claim.signature));
+        if (list.length) open.push({ index, list });
+      }
+    });
+    if (!open.length) return placed;
+    const left = (index: number) => open.filter((option) => option.index === index).length;
+    const wanted = (list: Claim[]) => open.filter((option) => option.list.some((claim) => list.some((mine) => mine.signature === claim.signature))).length;
+    let best = open[0];
+    for (const option of open.slice(1)) {
+      const order = closest(option.list) - closest(best.list) || left(best.index) - left(option.index) || wanted(best.list) - wanted(option.list);
+      if (order > 0) best = option;
+    }
+    placed.set(best.index, best.list);
+    for (const claim of best.list) taken.add(claim.signature);
+  }
+}
+
+/**
+ * Rows that were saved before start switched off. One saved on a case or
+ * partner it could be (picked by hand then) shows that place again, set the
+ * way the row's own pickers set it (a referral's client label follows its
+ * case). Saved places and rows are matched one to one (assignSaved): two
+ * notes worded alike, one saved on each Sarah's case, each go back to their
+ * own case; with only one saved, one row is the saved one and the other
+ * stays as it was. A row that alone matches two saved places is saved, with
+ * no place guessed for it.
+ */
+export function markSavedBefore(rows: ReviewRow[], saved: Set<string>, workspace: Workspace = NO_WORKSPACE): ReviewRow[] {
+  if (!saved.size) return rows;
+  const all = rows.map((row) => claims(row, saved));
+  const placed = assignSaved(all);
+  const taken = new Set([...placed.values()].flat().map((claim) => claim.signature));
+  return rows.map((row, index) => {
+    const kept = placed.get(index);
+    if (!kept) return row;
+    const ownTarget: Target = { kind: row.kind, caseId: row.caseId, partnerId: row.partnerId };
+    const target = kept[0].target;
+    const own = sameTarget(target, ownTarget);
+    // Another place this row matches that no other row took: it was saved
+    // on two, and neither is guessed (its own pick stays).
+    const alsoElsewhere = all[index].some((claim) => !sameTarget(claim.target, target) && !taken.has(claim.signature));
+    const place = own ? target : alsoElsewhere ? null : target;
+    let next = row;
+    if (place && !own) {
+      // As the practitioner would have: a new lead made a note on its case,
+      // a new partner a note on the partner it is.
+      if (place.kind === 'case_note' && next.kind === 'new_lead') next = switchKind(next, 'case_note');
+      if (place.caseId !== next.caseId) next = chooseCase(next, place.caseId, workspace);
+      if (place.partnerId !== next.partnerId || place.kind !== next.kind) next = choosePartner(next, place.partnerId);
+      next = { ...next, caseUnsure: false, partnerUnsure: false, noLink: false };
+    }
+    const when = kept.some((claim) => saved.has(claim.signature)) ? 'Saved earlier in this review.' : 'Saved in an earlier review.';
+    return { ...next, include: false, savedEarlier: true, hint: row.hint ? `${when} ${row.hint}` : when };
+  });
+}
+
+/**
+ * Fingerprints kept with a recording: those it had and those just saved,
+ * each once, the newest `max` kept (the oldest drop first).
+ */
+export function mergeFingerprints(before: string[], added: string[], max = 200): string[] {
+  const fresh = new Set(added);
+  return [...new Set([...before.filter((hash) => !fresh.has(hash)), ...added])].filter(Boolean).slice(-max);
+}
+
+// ─── Recordings in the box ─────────────────────────────────────────────────
+
+type BlockLike = { id: string; text: string };
+const spaced = (value: string) => value.replace(/\s+/g, ' ').trim();
+
+/**
+ * The recordings (each under its header) still written in the notes box,
+ * word for word apart from spacing: the review stays linked to them when
+ * text is typed, shared or spoken beside them, and lets go of one edited or
+ * deleted.
+ */
+export function blocksInNotes<T extends BlockLike>(notes: string, blocks: T[]): T[] {
+  const box = spaced(notes);
+  return blocks.filter((block) => spaced(block.text) && box.includes(spaced(block.text)));
+}
+
+/** What the box holds besides those recordings: notes typed, shared or spoken there ('' for none). */
+export function notesBesides(notes: string, blocks: BlockLike[]): string {
+  let rest = spaced(notes);
+  for (const block of blocks) {
+    const text = spaced(block.text);
+    if (text) rest = rest.split(text).join(' ');
+  }
+  return spaced(rest);
+}
+
+/**
+ * At most `max` recordings in one review, the oldest first (as read), so
+ * one review rarely finds more than it can list (20 items); the rest wait
+ * for the next read and are counted with those already waiting.
+ */
+export const RECORDINGS_PER_REVIEW = 3;
+
+/**
+ * The "Read the next N now" button, naming what that read takes: up to
+ * `max`, the oldest first, so the ones a review held (not read in full)
+ * before the ones still waiting. '' when there is nothing to read.
+ */
+export function nextReadLabel(held: number, waiting: number, noun: string, max = RECORDINGS_PER_REVIEW): string {
+  const some = (count: number) => (count === 1 ? noun : `${count} ${noun}s`);
+  const heldTaken = Math.min(Math.max(held, 0), max);
+  const nextTaken = Math.min(Math.max(waiting, 0), max - heldTaken);
+  if (!heldTaken) return nextTaken ? `Read the next ${some(nextTaken)} now` : '';
+  if (held > heldTaken) return `Read ${heldTaken} of the ${held} ${noun}s not read in full again now`;
+  if (!nextTaken) return `Read the ${some(held)} not read in full again now`;
+  return `Read the ${some(held)} not read in full again, and the next ${some(nextTaken)}, now`;
+}
+
+export function firstRecordings<T extends { text: string; blocks: BlockLike[]; later: number }>(plan: T, max = RECORDINGS_PER_REVIEW): T {
+  if (plan.blocks.length <= max) return plan;
+  const blocks = plan.blocks.slice(0, max);
+  return { ...plan, blocks, text: blocks.map((block) => block.text).join('\n\n'), later: plan.later + plan.blocks.length - blocks.length };
+}
+
+/**
+ * The recordings of a read that are done as soon as the review comes back:
+ * those nothing was found in. None while an item's quote is in no one of
+ * them (it could be from any), and none when the review stopped at its cap
+ * (what it left out may be in any of them).
+ */
+export function recordingsDoneOnRead(blockIds: string[], rowIds: Iterable<string[]>, truncated: boolean): string[] {
+  const lists = [...rowIds];
+  if (truncated || lists.some((ids) => !ids.length)) return [];
+  const withRows = new Set(lists.flat());
+  return blockIds.filter((id) => !withRows.has(id));
+}
+
+/**
+ * Recordings read again next time whatever happens to this review's rows,
+ * when it stopped at its cap: every one, when it read several (what it left
+ * out may be in any of them, even one with items listed; the next read
+ * takes fewer at a time, so they are not held forever); of a single one,
+ * only when nothing was listed from it (one with items listed is done once
+ * they are decided).
+ */
+export function recordingsHeld(blockIds: string[], rowIds: Iterable<string[]>, truncated: boolean): string[] {
+  if (!truncated) return [];
+  if (blockIds.length > 1) return [...blockIds];
+  const withRows = new Set([...rowIds].flat());
+  return blockIds.filter((id) => !withRows.has(id));
+}
+
+/** At most this many extra reviews, with fewer recordings each, when a review of several stopped at its cap. */
+export const NARROWED_READS = 2;
+
+/**
+ * A review of several recordings stopped at its cap: the older half (at
+ * least one) is read again on its own, the rest wait for the next read.
+ * null when there is only one (nothing to narrow).
+ */
+export function olderHalf<T>(blocks: T[]): T[] | null {
+  if (blocks.length <= 1) return null;
+  return blocks.slice(0, Math.max(1, Math.floor(blocks.length / 2)));
+}
+
+/** "2 more Fieldy conversations wait for the next review." ('' for none). */
+export function waitingLine(count: number, recorder: { name: string; noun: string }): string {
+  if (count <= 0) return '';
+  return `${count} more ${recorder.name} ${count === 1 ? `${recorder.noun} waits` : `${recorder.noun}s wait`} for the next review.`;
+}
+
+/** "2 Fieldy conversations are read again next time." ('' for none): closing says what will happen. */
+export function readAgainLine(count: number, recorder: { name: string; noun: string }): string {
+  if (count <= 0) return '';
+  return `${count} ${recorder.name} ${count === 1 ? `${recorder.noun} is` : `${recorder.noun}s are`} read again next time.`;
+}
+
+/**
+ * Said when a review of `from` recordings was read again with the oldest
+ * `read`: it stopped at its cap ('cap'), or it failed for its length (came
+ * back incomplete, was turned down, took too long: 'failed').
+ */
+export function narrowedMessage(from: number, read: number, recorder: { name: string; noun: string }, why: 'cap' | 'failed' = 'cap'): string {
+  const oldest = read === 1 ? `the oldest ${recorder.noun}` : `the oldest ${read}`;
+  return why === 'failed'
+    ? `Your ${from} ${recorder.name} ${recorder.noun}s could not be reviewed together, so this review reads ${oldest} on its own.`
+    : `Your ${from} ${recorder.name} ${recorder.noun}s held more than one review can show (20 items), so this review reads ${oldest} on its own.`;
+}
+
+/** "1 urgent item already found in the Fieldy conversations that wait is shown here too." ('' for none). */
+export function carriedLine(count: number, recorder: { name: string; noun: string }): string {
+  if (count <= 0) return '';
+  return `${count === 1 ? '1 urgent item' : `${count} urgent items`} already found in the ${recorder.name} ${recorder.noun}s that wait ${count === 1 ? 'is' : 'are'} shown here too.`;
+}
+
+/**
+ * Said when a recording's review failed even read on its own: it can be
+ * tried again, or let go ("Done with this"); it no longer holds newer ones back.
+ */
+export function failedAloneLine(recorder: { name: string; noun: string }): string {
+  return `This ${recorder.name} ${recorder.noun} could not be reviewed even on its own. Try again later, or tap Done with this ${recorder.noun} so it is not offered again; until then it is read only when nothing newer waits.`;
+}
+
+/** The same item found by two reads: same kind, and the same quote or the same summary. */
+export function sameFinding(a: FoundItem, b: FoundItem): boolean {
+  if (a.kind !== b.kind) return false;
+  const quote = comparable(a.evidence);
+  return Boolean(quote && quote === comparable(b.evidence)) || Boolean(comparable(a.summary) && comparable(a.summary) === comparable(b.summary));
+}
+
+/**
+ * A review stopped at its cap and was read again with fewer recordings:
+ * the urgent items it had already found in those set aside are not dropped
+ * ("she's not safe tonight, call her back by 6"). Each is shown with the
+ * narrowed review (unless that review found it too), tied to the set-aside
+ * recordings it is from (every one of them when its quote is in none), so
+ * a save is remembered there and not offered again when they are read.
+ * `sourceOf`: the recordings of the first read an item's quote is in.
+ */
+export function carriedUrgent(items: FoundItem[], setAsideIds: string[], sourceOf: (item: FoundItem) => string[], shown: FoundItem[] = []): { found: FoundItem; ids: string[] }[] {
+  const aside = new Set(setAsideIds);
+  const out: { found: FoundItem; ids: string[] }[] = [];
+  for (const item of items) {
+    if (!item.urgent) continue;
+    const from = sourceOf(item);
+    const ids = from.length ? from.filter((id) => aside.has(id)) : [...setAsideIds];
+    if (!ids.length) continue;
+    if (shown.some((other) => sameFinding(item, other)) || out.some((other) => sameFinding(item, other.found))) continue;
+    out.push({ found: item, ids });
+  }
+  return out;
+}
+
+/**
+ * When a recording whose review failed on its own was last tried: its mark
+ * is "<since> <last tried>" (an older mark has the first time only). NaN when
+ * the mark cannot be read.
+ */
+export function lastTried(mark: string | undefined): number {
+  const [since, tried] = (mark || '').split(' ');
+  const at = Date.parse(tried || since || '');
+  return Number.isNaN(at) ? Number.NaN : at;
+}
+
+/**
+ * The mark for a recording whose review failed on its own, tried again `now`:
+ * since when (kept from the first failure), and when it was last tried.
+ */
+export function failedMark(previous: string | undefined, now: string): string {
+  const since = (previous || '').split(' ')[0];
+  return `${since && !Number.isNaN(Date.parse(since)) ? since : now} ${now}`;
+}
+
+/**
+ * A recording whose review failed on its own (came back incomplete, was
+ * turned down, took too long) waits apart, before the review is planned: it
+ * takes no room in it, so it never holds newer recordings back. `apart`
+ * comes least recently tried first, so with several, each gets its turn.
+ */
+export function apartFromFailed<T extends { id: string }>(items: T[], marks: Record<string, string>): { others: T[]; apart: T[] } {
+  const others = items.filter((item) => !marks[item.id]);
+  const tried = (item: T) => {
+    const at = lastTried(marks[item.id]);
+    return Number.isNaN(at) ? 0 : at;
+  };
+  const apart = items.filter((item) => marks[item.id])
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) => tried(a.item) - tried(b.item) || a.index - b.index)
+    .map((entry) => entry.item);
+  return { others, apart };
+}
+
+/**
+ * The review of the others, when it reads anything; else the recording
+ * tried least recently, alone. Those still apart are counted as waiting.
+ */
+export function planAroundFailed<T extends { text: string; blocks: BlockLike[]; later: number; skipped: string[] }>(
+  others: T, apart: unknown[], alone: (index: number) => T,
+): T {
+  if (others.blocks.length || !apart.length) return { ...others, later: others.later + apart.length };
+  const one = alone(0);
+  return { ...one, skipped: [...others.skipped, ...one.skipped], later: others.later + one.later + apart.length - 1 };
 }
 
 // ─── The writes ────────────────────────────────────────────────────────────
@@ -1033,11 +1423,34 @@ export function countLine(kinds: ReviewKind[]): string {
   return parts.length ? `${parts.join(', ')}.` : 'Nothing to add.';
 }
 
+/** "Saved: 2 new leads." after Approve; '' when nothing was saved (never "Saved: Nothing to add."). */
+export function savedLine(kinds: ReviewKind[]): string {
+  return kinds.length ? `Saved: ${countLine(kinds)}` : '';
+}
+
+/**
+ * What the review says when it stopped at its cap (20 items, the most
+ * important first). `held`: the recordings nothing was listed from, read
+ * again next time.
+ */
+export function stoppedAtCapMessage(held: number, recorder: { name: string; noun: string } | null, recordings = 0): string {
+  const first = 'There was more than one review can show (20 items). These are the most important.';
+  if (!recorder) return `${first} For the rest, review a shorter part of the notes.`;
+  // Several recordings, all held: read again next time, fewer at a time.
+  if (recordings > 1 && held >= recordings) {
+    return `${first} These ${recordings} ${recorder.name} ${recorder.noun}s are read again next time, a few at a time, for the rest; what you save now is not offered again.`;
+  }
+  if (!held) return `${first} A few smaller items in ${recordings === 1 ? `this ${recorder.noun}` : `these ${recorder.noun}s`} may not be listed.`;
+  const what = held === 1 ? `The ${recorder.name} ${recorder.noun} with nothing listed here is` : `The ${held} ${recorder.name} ${recorder.noun}s with nothing listed here are`;
+  return `${first} ${what} read again next time.`;
+}
+
 /** A case's title for the review; a new lead above reads as one. */
 export function caseLabel(workspace: Workspace, caseId: string): string {
   const record = workspace.cases.find((item) => item.id === caseId);
   if (!record) return 'A case';
-  return record.status === PENDING_STATUS ? `${record.title} (new lead above)` : record.title;
+  if (record.status === PENDING_STATUS) return `${record.title} (new lead above)`;
+  return record.status === NEW_CASE_STATUS ? `${record.title} (new case)` : record.title;
 }
 
 /**

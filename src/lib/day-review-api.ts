@@ -28,9 +28,24 @@ export type ReviewFailureReason =
   | 'unavailable'; // anything else, usually passing
 
 export class ReviewUnavailableError extends Error {
-  constructor(message: string, readonly reason: ReviewFailureReason) {
+  /** `code`: the function's own error code ('incomplete', 'timeout', …), '' when there is none. */
+  constructor(message: string, readonly reason: ReviewFailureReason, readonly code = '') {
     super(message);
   }
+}
+
+/**
+ * The review failed for what it was given, not for the key, the cap or the
+ * connection: it came back incomplete, was turned down, or took too long.
+ * A read of several recordings that failed so is read again with fewer.
+ * `alone`: one recording read on its own; then only the function's own
+ * answers count (incomplete, turned down, its own time limit), never the
+ * phone giving up waiting ('phone_timeout'): one slow moment never marks a
+ * normal recording as one that cannot be reviewed.
+ */
+export function failedForLength(error: unknown, alone = false): boolean {
+  return error instanceof ReviewUnavailableError
+    && (error.reason === 'refused' || error.code === 'incomplete' || error.code === 'timeout' || (!alone && error.code === 'phone_timeout'));
 }
 
 type FunctionErrorBody = { error?: { code?: string; message?: string } };
@@ -59,7 +74,7 @@ const DAY_REVIEW_CLIENT_TIMEOUT_MS = 58_000;
  * returns what the function found. The key rides in the request body, never
  * a header, and is never stored by the function.
  */
-export async function requestDayReview(notes: string, today: string, apiKey: string): Promise<{ items: FoundItem[]; remaining: number | null }> {
+export async function requestDayReview(notes: string, today: string, apiKey: string): Promise<{ items: FoundItem[]; remaining: number | null; truncated: boolean }> {
   let result: Awaited<ReturnType<typeof supabase.functions.invoke>>;
   try {
     result = await supabase.functions.invoke('day-review', {
@@ -73,22 +88,27 @@ export async function requestDayReview(notes: string, today: string, apiKey: str
     const name = (result.error as { name?: string }).name || '';
     const cause = (result.error as { context?: { name?: unknown } }).context;
     if (name === 'FunctionsFetchError' && cause?.name === 'AbortError') {
-      throw new ReviewUnavailableError('The review took too long. Try a shorter part of the day.', 'unavailable');
+      // The phone stopped waiting (the function's own time limit answers 'timeout').
+      throw new ReviewUnavailableError('The review took too long. Try a shorter part of the day.', 'unavailable', 'phone_timeout');
     }
     if (name === 'FunctionsFetchError' || name === 'FunctionsRelayError') throw new ReviewUnavailableError(OFFLINE_MESSAGE, 'offline');
     const payload = await functionErrorBody(result.error);
     const code = payload.error?.code || '';
     const message = payload.error?.message || 'Review is unavailable right now.';
-    if (KEY_CODES.includes(code)) throw new ReviewUnavailableError(message, 'key');
-    if (code === 'daily_limit') throw new ReviewUnavailableError(message, 'limit');
-    if (code === 'refused') throw new ReviewUnavailableError(message, 'refused');
-    throw new ReviewUnavailableError(message, 'unavailable');
+    if (KEY_CODES.includes(code)) throw new ReviewUnavailableError(message, 'key', code);
+    if (code === 'daily_limit') throw new ReviewUnavailableError(message, 'limit', code);
+    if (code === 'refused') throw new ReviewUnavailableError(message, 'refused', code);
+    throw new ReviewUnavailableError(message, 'unavailable', code);
   }
-  const data = result.data as { items?: unknown; remaining?: unknown } | null;
+  const data = result.data as { items?: unknown; remaining?: unknown; truncated?: unknown } | null;
   if (!data || !Array.isArray(data.items)) {
     throw new ReviewUnavailableError('The review came back unreadable. Try again.', 'unavailable');
   }
-  return { items: readFoundItems(data.items), remaining: typeof data.remaining === 'number' ? data.remaining : null };
+  // truncated: the review stopped at its cap (20 items). A function deployed
+  // before it said so sends no such field: taken as not truncated. Nor is a
+  // review with nothing in it (a false alarm would hold recordings for nothing).
+  const items = readFoundItems(data.items);
+  return { items, remaining: typeof data.remaining === 'number' ? data.remaining : null, truncated: data.truncated === true && items.length > 0 };
 }
 
 export type SaveResult = {

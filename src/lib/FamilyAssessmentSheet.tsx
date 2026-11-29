@@ -4,6 +4,8 @@
 // read the answers by section, see the card photos and the signed consent,
 // and rate the level of care: by hand with the family's answers under each
 // area, or starting from an AI suggestion on the practitioner's own key.
+// With a key, the card photos can also be read into the case's Benefits
+// (read_card): the Benefits form opens filled in, to check before saving.
 // Shown inside the case file's own modal (App.tsx CaseDetailModal swaps it in).
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -22,7 +24,12 @@ import {
   View,
 } from 'react-native';
 
-import { AssistUnavailableError, requestLevelSuggestion } from './ai-assist-api';
+import * as Clipboard from 'expo-clipboard';
+
+import { AssistUnavailableError, requestCardReading, requestLevelSuggestion } from './ai-assist-api';
+import { cardSides, type CardReading } from './card-reading';
+import { assessmentNames, caseBriefText, shareBriefProblem, type BriefInput } from './case-brief';
+import { copyForSure } from './web-share';
 import {
   answerSections,
   assessmentAlerts,
@@ -72,24 +79,43 @@ type Props = {
   onClose: () => void;
   /** Rate the level of care, starting from what the assessment says. */
   onRateLevel: (seed: LevelOfCareSeed) => void;
+  /** Open Match filled in from the family's answers (src/lib/assessment-match.ts). */
+  onMatch?: (answers: FamilyAssessment['answers']) => void;
+  /** For the case brief (src/lib/case-brief.ts): the carrier on Benefits and the level-of-care rating. */
+  planCarrier?: string;
+  rated?: BriefInput['rated'];
+  /** The case's title and contact names: an edited brief may not mention them. */
+  caseNames?: string[];
+  /** The app's carrier names for this case (the Benefits form's list), for the card reading. */
+  carriers: string[];
+  /** Why the Benefits form cannot open right now (still loading, offline), or null. */
+  benefitsBlock: { title: string; message: string } | null;
+  /** The card was read: open this case's Benefits form with it. */
+  onCardRead: (caseId: string, reading: CardReading) => void;
 };
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-export default function FamilyAssessmentSheet({ caseId, userId, recipient, onClose, onRateLevel }: Props) {
+export default function FamilyAssessmentSheet({ caseId, userId, recipient, onClose, onRateLevel, onMatch, planCarrier, rated, caseNames, carriers, benefitsBlock, onCardRead }: Props) {
   const [practiceName, setPracticeName] = useState('Your practice');
   const [list, setList] = useState<FamilyAssessment[] | null>(null);
   const [loadError, setLoadError] = useState('');
   const [name, setName] = useState(recipient.name);
   const [email, setEmail] = useState(recipient.email);
-  const [busy, setBusy] = useState<'' | 'email' | 'share' | 'stop' | 'delete' | 'ai'>('');
+  const [busy, setBusy] = useState<'' | 'email' | 'share' | 'stop' | 'delete' | 'ai' | 'card'>('');
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
-  const [photos, setPhotos] = useState<{ front: string | null; back: string | null }>({ front: null, back: null });
+  // `ready`: the links were asked for (so "cannot be shown" never flashes while they load).
+  const [photos, setPhotos] = useState<{ front: string | null; back: string | null; ready?: boolean }>({ front: null, back: null });
   const [openSection, setOpenSection] = useState<string | null>(null);
   const [showConsent, setShowConsent] = useState(false);
   const [hasKey, setHasKey] = useState(false);
   // An earlier assessment the practitioner opened (the newest is shown otherwise).
   const [shownId, setShownId] = useState<string | null>(null);
+  // In a browser: the link just made, shown with its own Copy and Share
+  // buttons. Safari allows the share sheet and the clipboard only during a
+  // tap, never after the wait for the server, so the web never shares or
+  // copies on the tap that made the link.
+  const [webLink, setWebLink] = useState<string | null>(null);
   const mountedRef = useRef(true);
   // One action at a time, even with two quick taps before a re-render.
   const busyRef = useRef(false);
@@ -118,6 +144,11 @@ export default function FamilyAssessmentSheet({ caseId, userId, recipient, onClo
   const earlier = useMemo(() => (list && newest ? list.filter((item) => item.id !== newest.id) : []), [list, newest]);
   const finished = current?.status === 'submitted' ? current : null;
   const live = current && current.id === newest?.id && isOpen(current) ? current : null;
+  // The case brief for programs, as built from the answers; the practitioner's edits replace it until another assessment shows.
+  const builtBrief = useMemo(() => (finished ? caseBriefText({ answers: finished.answers, planCarrier, rated }) : ''), [finished, planCarrier, rated]);
+  const [briefEdit, setBriefEdit] = useState<{ id: string; text: string } | null>(null);
+  const brief = briefEdit && finished && briefEdit.id === finished.id ? briefEdit.text : builtBrief;
+
   // Danger in answers saved before the family finished: the alerts show (the answers do not, until they send it).
   // Only on the newest assessment: an old stopped or expired one is history, not "reach out today".
   const earlyAlerts = current && current.id === newest?.id && !finished && current.status !== 'revoked' && Object.keys(current.answers).length ? assessmentAlerts(current) : [];
@@ -126,7 +157,7 @@ export default function FamilyAssessmentSheet({ caseId, userId, recipient, onClo
   useEffect(() => {
     if (!finished || (!finished.cardFront && !finished.cardBack)) { setPhotos({ front: null, back: null }); return; }
     let active = true;
-    void cardPhotoUrls(finished).then((urls) => { if (active) setPhotos(urls); });
+    void cardPhotoUrls(finished).then((urls) => { if (active) setPhotos({ ...urls, ready: true }); });
     return () => { active = false; };
   }, [finished]);
 
@@ -146,7 +177,10 @@ export default function FamilyAssessmentSheet({ caseId, userId, recipient, onClo
     try {
       const sent = await sendFamilyAssessment(caseId, who, address, how === 'email');
       setShownId(null);
-      if (how === 'share' && sent.link) {
+      if (how === 'share' && sent.link && Platform.OS === 'web') {
+        setWebLink(linkMessage(practiceName, sent.link));
+        setMessage({ ok: true, text: 'The new link is below. Copy it or share it. It works for 30 days; only the ten newest links work.' });
+      } else if (how === 'share' && sent.link) {
         const shared = await Share.share({ message: linkMessage(practiceName, sent.link) });
         setMessage(shared?.action === Share.dismissedAction
           ? { ok: true, text: 'Not sent. The new link was made anyway; only the ten newest links work.' }
@@ -215,6 +249,57 @@ export default function FamilyAssessmentSheet({ caseId, userId, recipient, onClo
     );
   }
 
+  function readCard() {
+    if (!finished || busy || busyRef.current || !cardSides(finished).length) return;
+    // A reading the form could not take is a call paid for nothing: say so first.
+    if (benefitsBlock) { Alert.alert(benefitsBlock.title, benefitsBlock.message); return; }
+    Alert.alert(
+      'Read the card into Benefits?',
+      'The card photos go to Anthropic on your own key to be read. ReferralFit keeps nothing from the reading. The Benefits form then opens filled in, and nothing is saved until you check it and tap Save.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Read the card', onPress: () => { void runCardReading(finished); } },
+      ],
+    );
+  }
+
+  async function runCardReading(assessment: FamilyAssessment) {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy('card');
+    setMessage(null);
+    try {
+      const key = await getAnthropicKey(userId);
+      if (!key) { setHasKey(false); setMessage({ ok: false, text: 'Add your Anthropic key in Workspace and settings, AI drafts.' }); return; }
+      const reading = await requestCardReading(assessment.id, cardSides(assessment), carriers, key);
+      if (!mountedRef.current) return;
+      // Deleted while it was being read (here or on another phone): nothing is filled in.
+      // Offline now: the reading stands, and the practitioner checks every field anyway.
+      try {
+        const rows = await listFamilyAssessments(caseId);
+        if (!mountedRef.current) return;
+        setList(rows);
+        if (!rows.some((item) => item.id === assessment.id)) {
+          setShownId(null);
+          setMessage({ ok: false, text: 'This assessment was deleted while the card was being read, so nothing was filled in.' });
+          return;
+        }
+      } catch {
+        // keep going
+      }
+      if (!mountedRef.current) return;
+      onCardRead(assessment.caseId, reading);
+    } catch (error) {
+      if (!mountedRef.current) return;
+      if (error instanceof AssistUnavailableError && error.reason === 'key') setHasKey(false);
+      if (error instanceof AssistUnavailableError && error.reason === 'gone') { setShownId(null); void load(); }
+      setMessage({ ok: false, text: error instanceof Error ? error.message : 'The card could not be read right now.' });
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) setBusy('');
+    }
+  }
+
   async function runSuggestion(assessment: FamilyAssessment) {
     setBusy('ai');
     setMessage(null);
@@ -240,6 +325,38 @@ export default function FamilyAssessmentSheet({ caseId, userId, recipient, onClo
     }
   }
 
+  // The brief goes only where the practitioner sends it (the share sheet or
+  // a copy). The same check as every text programs read, line by line.
+  function briefReady(): string | null {
+    if (!finished) return null;
+    const body = brief.trim();
+    if (!body) { setMessage({ ok: false, text: 'The brief is empty. Use “Start over” to build it again.' }); return null; }
+    const problem = shareBriefProblem(body, [...(caseNames || []), recipient.name, ...assessmentNames(finished.answers)]);
+    if (problem) { Alert.alert('Check the brief', problem); return null; }
+    return body;
+  }
+
+  async function shareBrief() {
+    const body = briefReady();
+    if (!body) return;
+    try {
+      await Share.share({ message: body });
+    } catch {
+      setMessage({ ok: false, text: 'The brief could not be shared. Copy it instead.' });
+    }
+  }
+
+  async function copyBrief() {
+    const body = briefReady();
+    if (!body) return;
+    try {
+      await Clipboard.setStringAsync(body);
+      setMessage({ ok: true, text: 'Brief copied. Paste it into your message to the program.' });
+    } catch {
+      setMessage({ ok: false, text: 'The brief could not be copied. Select the text and copy it.' });
+    }
+  }
+
   const sendForm = (
     <View style={styles.card}>
       <Text style={styles.cardTitle}>{current ? 'Send a new assessment' : 'Send the family assessment'}</Text>
@@ -259,10 +376,33 @@ export default function FamilyAssessmentSheet({ caseId, userId, recipient, onClo
     </View>
   );
 
+  async function copyWebLink() {
+    if (!webLink) return;
+    try {
+      if (!(await copyForSure(webLink))) throw new Error('not copied');
+      setMessage({ ok: true, text: 'Link copied. Paste it into a text or an email to the family.' });
+    } catch {
+      setMessage({ ok: false, text: 'This browser did not copy it. Select the link in the box and copy it.' });
+    }
+  }
+
+  const webLinkCard = webLink ? (
+    <View style={styles.card}>
+      <Text style={styles.cardTitle}>The family’s link</Text>
+      <TextInput value={webLink} editable={false} multiline selectTextOnFocus accessibilityLabel="The message with the family's link" style={[styles.input, styles.briefInput, { minHeight: 90 }]} />
+      <TouchableOpacity accessibilityRole="button" onPress={() => { void copyWebLink(); }} style={styles.primaryButton}>
+        <Text style={styles.primaryButtonText}>Copy the link</Text>
+      </TouchableOpacity>
+      <TouchableOpacity accessibilityRole="button" onPress={() => { void Share.share({ message: webLink }).catch(() => undefined); }} style={styles.secondaryButton}>
+        <Text style={styles.secondaryButtonText}>Share the link</Text>
+      </TouchableOpacity>
+    </View>
+  ) : null;
+
   return (
     <SafeAreaView style={styles.page}>
       <View style={styles.header}>
-        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Back to case file" disabled={busy === 'ai'} onPress={onClose} style={styles.headerButton}>
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Back to case file" disabled={busy === 'ai' || busy === 'card'} onPress={onClose} style={styles.headerButton}>
           <Text style={styles.headerButtonText}>Back</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle} accessibilityRole="header">Family assessment</Text>
@@ -282,6 +422,8 @@ export default function FamilyAssessmentSheet({ caseId, userId, recipient, onClo
               <TouchableOpacity accessibilityRole="button" onPress={() => { void load(); }} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>Try again</Text></TouchableOpacity>
             </View>
           ) : null}
+
+          {webLinkCard}
 
           {list && current ? (
             <View style={styles.card}>
@@ -347,12 +489,60 @@ export default function FamilyAssessmentSheet({ caseId, userId, recipient, onClo
                 ) : null}
               </View>
 
-              {photos.front || photos.back ? (
+              {onMatch ? (
+                <View style={styles.card}>
+                  <Text style={styles.cardTitle}>Find programs</Text>
+                  <Text style={styles.body}>Open Match filled in from these answers: who your loved one is, how the family pays, what they asked for, and the level of care you rated. The ranked programs and a draft for the family are one tap away.</Text>
+                  <TouchableOpacity accessibilityRole="button" disabled={Boolean(busy)} onPress={() => onMatch(finished.answers)} style={[styles.primaryButton, busy && styles.off]}>
+                    <Text style={styles.primaryButtonText}>See matches from these answers</Text>
+                  </TouchableOpacity>
+                  <Text style={styles.hint}>Nothing is saved until you save the match. You check every field first.</Text>
+                </View>
+              ) : null}
+
+              {builtBrief ? (
+                <View style={styles.card}>
+                  <Text style={styles.cardTitle}>Case brief for programs</Text>
+                  <Text style={styles.body}>A short summary for a program’s admissions team, from the family’s choices and your level-of-care rating. It leaves out names, contact details, dates, ID and phone numbers, money and anything the family typed in their own words. Read it, change what you like, then send it with a referral.</Text>
+                  <TextInput
+                    value={brief}
+                    onChangeText={(value) => finished && setBriefEdit({ id: finished.id, text: value })}
+                    multiline
+                    maxLength={3000}
+                    accessibilityLabel="The case brief"
+                    style={[styles.input, styles.briefInput]}
+                  />
+                  <TouchableOpacity accessibilityRole="button" disabled={Boolean(busy)} onPress={() => { void shareBrief(); }} style={[styles.primaryButton, busy && styles.off]}>
+                    <Text style={styles.primaryButtonText}>Share the brief</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity accessibilityRole="button" disabled={Boolean(busy)} onPress={() => { void copyBrief(); }} style={[styles.secondaryButton, busy && styles.off]}>
+                    <Text style={styles.secondaryButtonText}>Copy the brief</Text>
+                  </TouchableOpacity>
+                  {briefEdit && finished && briefEdit.id === finished.id ? (
+                    <TouchableOpacity accessibilityRole="button" onPress={() => setBriefEdit(null)} style={styles.textButton}>
+                      <Text style={styles.textButtonText}>Start over from the answers</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                  <Text style={styles.hint}>Sending to a partner from Match? “Add the case brief” puts it in the program’s copy of the packet.</Text>
+                </View>
+              ) : null}
+
+              {finished.cardFront || finished.cardBack ? (
                 <View style={styles.card}>
                   <Text style={styles.cardTitle}>Insurance card</Text>
                   {photos.front ? <Image source={{ uri: photos.front }} style={styles.photo} resizeMode="contain" accessibilityLabel="Front of the insurance card" /> : null}
                   {photos.back ? <Image source={{ uri: photos.back }} style={styles.photo} resizeMode="contain" accessibilityLabel="Back of the insurance card" /> : null}
-                  <Text style={styles.hint}>Private: these links stop working after five minutes.</Text>
+                  <Text style={styles.hint}>{photos.front || photos.back ? 'Private: these links stop working after five minutes.' : photos.ready ? 'The photos cannot be shown right now. Open this again to try once more.' : 'Loading the photos…'}</Text>
+                  {aiKeysSupported && hasKey ? (
+                    <>
+                      <TouchableOpacity accessibilityRole="button" accessibilityState={{ busy: busy === 'card' }} disabled={Boolean(busy)} onPress={readCard} style={[styles.secondaryButton, busy && styles.off]}>
+                        {busy === 'card' ? <ActivityIndicator color={COLORS.forest} accessibilityLabel="Reading the card" /> : <Text style={styles.secondaryButtonText}>Read the card into Benefits</Text>}
+                      </TouchableOpacity>
+                      <Text style={styles.hint}>Fills in the carrier, plan name and last four of the member ID for you to check. Only empty fields are filled.</Text>
+                    </>
+                  ) : aiKeysSupported ? (
+                    <Text style={styles.hint}>Add your Anthropic key (Workspace and settings, AI drafts) and the app can read this card into Benefits for you.</Text>
+                  ) : null}
                 </View>
               ) : null}
 
@@ -428,6 +618,7 @@ const styles = StyleSheet.create({
   label: { fontSize: 11, fontWeight: '800', letterSpacing: 0.8, color: COLORS.muted, marginTop: 8 },
   sectionLabel: { fontSize: 11, fontWeight: '800', letterSpacing: 0.8, color: COLORS.muted, marginTop: 6 },
   input: { minHeight: 44, borderWidth: 1, borderColor: COLORS.line, borderRadius: 10, backgroundColor: COLORS.white, paddingHorizontal: 12, paddingVertical: 10, fontSize: 15, color: COLORS.ink },
+  briefInput: { minHeight: 220, maxHeight: 420, textAlignVertical: 'top', fontSize: 14, lineHeight: 20, marginTop: 10 },
   primaryButton: { minHeight: 50, borderRadius: 14, backgroundColor: COLORS.forest, alignItems: 'center', justifyContent: 'center', marginTop: 10 },
   primaryButtonText: { color: COLORS.white, fontSize: 16, fontWeight: '800' },
   secondaryButton: { minHeight: 46, borderRadius: 12, borderWidth: 1, borderColor: COLORS.forest, alignItems: 'center', justifyContent: 'center', marginTop: 8, paddingHorizontal: 14 },

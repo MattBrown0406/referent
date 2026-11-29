@@ -41,8 +41,21 @@ const authSession = read('src/lib/auth-session.ts');
 assert.match(authSession, /export async function checkLinkToken\([\s\S]{0,600}fetch\(`\$\{SUPABASE_URL\}\/auth\/v1\/user`/, 'a link\'s token is read by a plain request, which never touches this device\'s session');
 assert.ok(!app.includes('supabase.auth.signOut()'), 'signing out ends this device\'s session only, never the phone\'s');
 // ...and a session that ended any other way does the same.
-assert.match(app, /resetAccountState\(\);\s*(\/\/[^\n]*\n\s*)+if \(IS_WEB\) \{\s*void wipeAccountDataWithoutSession\(userId\)/,
-  'signed out elsewhere, revoked, or another account: the browser keeps practice data only for the account signed in now');
+assert.match(app, /resetAccountState\(\);\s*(\/\/[^\n]*\n\s*)+if \(IS_WEB\) \{\s*(\/\/[^\n]*\n\s*)*removeBrowserAnthropicKeys\(userId\);\s*(\/\/[^\n]*\n\s*)*removeBrowserRecorderSignIns\(userId\);\s*void wipeAccountDataWithoutSession\(userId\)/,
+  'signed out elsewhere, revoked, or another account: the browser keeps practice data, an Anthropic key and a Fieldy sign-in only for the account signed in now');
+assert.match(app, /await wipeAccountDataWithoutSession\(\);\s*removeBrowserAnthropicKeys\(\);\s*removeBrowserRecorderSignIns\(\);/, 'Sign out removes every Anthropic key and Fieldy sign-in from this browser');
+
+// Fieldy connects in the browser (Matt, 2026-11-21); Plaud stays phone-only.
+const fieldy = read('src/lib/fieldy.ts');
+assert.match(fieldy, /export const FIELDY_WEB_CLIENT_ID = '[A-Za-z0-9]{16,}';/, 'the web client registered on Matt\'s OK');
+assert.match(fieldy, /'https:\/\/app\.referralfit\.com\/oauth\/fieldy'/);
+assert.match(fieldy, /if \(recorder\.id !== 'fieldy' \|\| !clientId \|\| !origin\) return null;/, 'Plaud never connects in a browser');
+assert.match(read('index.ts'), /captureFieldyReturn\(\);/, 'the return page leaves the code out of the address bar');
+assert.match(read('scripts/register-fieldy-web-client.mjs'), /const send = process\.argv\.includes\('--send'\);/, 'the registration sends nothing without --send');
+const outreachApi = read('src/lib/outreach-api.ts');
+assert.match(outreachApi, /export const aiKeysSupported = [^;]*Platform\.OS === 'web'/, 'AI helps work in the browser, on a key kept in this browser (Matt, 2026-11-21)');
+assert.match(outreachApi, /name\.startsWith\(KEY_PREFIX\) && name !== keep/, 'only the signed-in account keeps its key in this browser');
+assert.match(outreachApi, /if \(Platform\.OS === 'web'\) \{\s*return new Promise<SendResult>[\s\S]{0,200}A browser can't place calls/, 'Follow up\'s Call shows the number in a browser');
 
 // System notifications are never touched in a browser.
 const notifications = read('src/lib/notifications.ts');
@@ -56,10 +69,18 @@ assert.match(supabase, /const LOCAL_URL = DEV_BUILD \? process\.env\.EXPO_PUBLIC
 // Hosting: one page app, never framed, not indexed.
 const vercel = JSON.parse(read('vercel.json'));
 assert.equal(vercel.outputDirectory, 'dist');
-assert.deepEqual(vercel.rewrites, [{ source: '/(.*)', destination: '/index.html' }]);
+// Every page is the app, but a missing bundle file is a 404, never the page cached for a year.
+assert.deepEqual(vercel.rewrites, [{ source: '/((?!_expo/|assets/).*)', destination: '/index.html' }]);
 const headers = Object.fromEntries(vercel.headers.find((rule) => rule.source === '/(.*)').headers.map((h) => [h.key, h.value]));
 assert.equal(headers['X-Frame-Options'], 'DENY');
 assert.match(headers['Content-Security-Policy'], /frame-ancestors 'none'/);
+// Only the app's own scripts run, and it talks only to its own servers (the Anthropic key and the Fieldy sign-in live in this browser).
+assert.match(headers['Content-Security-Policy'], /script-src 'self';/);
+assert.match(headers['Content-Security-Policy'], /connect-src 'self' blob: data: https:\/\/ovfafffvcpaahktvlsdm\.supabase\.co wss:\/\/ovfafffvcpaahktvlsdm\.supabase\.co https:\/\/api\.fieldy\.ai/);
+const keyField = read('src/lib/AiDraftKey.tsx');
+assert.match(keyField, /secureTextEntry=\{!KEY_IN_BROWSER\}\s*autoComplete="off"/, 'the key field in a browser is never a password field');
+assert.match(read('src/lib/web-share.ts'), /export async function copyForSure/, 'a copy that did not happen is never reported as copied');
+assert.match(read('src/lib/FamilyAssessmentSheet.tsx'), /sent\.link && Platform\.OS === 'web'\) \{\s*setWebLink/, 'the family link is shown in the browser, copied on its own tap');
 assert.equal(headers['Referrer-Policy'], 'no-referrer');
 assert.match(headers['X-Robots-Tag'], /noindex/);
 assert.equal(JSON.parse(read('app.json')).expo.web.output, 'single');

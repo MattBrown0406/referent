@@ -445,7 +445,21 @@ function usable(item: FoundItem): boolean {
   }
 }
 
+/**
+ * What the review found, and whether it stopped at its cap (`truncated`):
+ * it listed as many as it may (or more). Only the count says so: a model's
+ * own "there was more" under the cap can only be a false alarm, and would
+ * hold recordings for nothing. The phone then reads fewer recordings at a
+ * time instead of taking them as done (docs/DAY_REVIEW.md, "Bug audit,
+ * 2026-11-21").
+ */
+export type ReviewAnswer = { items: FoundItem[]; truncated: boolean };
+
 export function parseReviewOutput(raw: string, request: ReviewRequest): FoundItem[] {
+  return parseReviewAnswer(raw, request).items;
+}
+
+export function parseReviewAnswer(raw: string, request: ReviewRequest): ReviewAnswer {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -454,6 +468,8 @@ export function parseReviewOutput(raw: string, request: ReviewRequest): FoundIte
   }
   const list = record(parsed).items;
   if (!Array.isArray(list)) throw new ReviewOutputError('The review came back unreadable.');
+  // At the cap: what it left out may be anywhere in the notes.
+  const truncated = list.length >= LIMITS.items;
   const phones = notesPhones(request.text);
   const emails = notesEmails(request.text);
   const notesComparable = ` ${comparable(request.text)} `;
@@ -496,5 +512,5 @@ export function parseReviewOutput(raw: string, request: ReviewRequest): FoundIte
     if (usable(item)) items.push(item);
   }
   // Anything urgent first; otherwise the order of the notes.
-  return items.filter((item) => item.urgent).concat(items.filter((item) => !item.urgent));
+  return { items: items.filter((item) => item.urgent).concat(items.filter((item) => !item.urgent)), truncated };
 }

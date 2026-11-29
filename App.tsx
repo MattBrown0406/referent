@@ -81,12 +81,15 @@ import BusinessDashboard from './src/lib/BusinessDashboard';
 import NewLeadSheet, { type NewLeadDraft } from './src/lib/NewLeadSheet';
 import OutreachSheet, { type OutreachSent, type OutreachSheetRequest } from './src/lib/OutreachSheet';
 import DayReviewSheet from './src/lib/DayReviewSheet';
+import { readSharedNote, useIncomingShare } from './src/lib/share-receiver';
+import { shareKey, SHARE_UNREADABLE_MESSAGE, type SharedNote, type SharedPayload } from './src/lib/share-intake';
 import { loadDayReviewReminder } from './src/lib/day-review-reminder';
 import MatchExplanationSheet from './src/lib/MatchExplanationSheet';
 import FamilyAssessmentSheet from './src/lib/FamilyAssessmentSheet';
 import type { LevelOfCareSeed } from './src/lib/LevelOfCareSheet';
-import { countNewRecordings, fieldySupported, RECORDERS, type RecorderId } from './src/lib/fieldy-api';
-import { aiKeysSupported, getAnthropicKey, onAnthropicKeyChange } from './src/lib/outreach-api';
+import { cardFill, cardReadingLine, type CardDifference, type CardReading } from './src/lib/card-reading';
+import { countNewRecordings, FIELDY, finishWebConnect, recorderOnWeb, recordersHere, RECORDERS, removeBrowserRecorderSignIns, type RecorderId } from './src/lib/fieldy-api';
+import { aiKeysSupported, getAnthropicKey, onAnthropicKeyChange, removeBrowserAnthropicKeys } from './src/lib/outreach-api';
 import {
   caseRecipients,
   caseTarget,
@@ -178,7 +181,12 @@ import ProgramReferralCard from './src/lib/ProgramReferralCard';
 import PartnerImportSheet from './src/lib/PartnerImportSheet';
 import { contactFilesAvailable, deviceContactsAvailable } from './src/lib/partner-import-api';
 import { useCaseAssessments } from './src/lib/level-of-care-api';
-import { levelOfCarePacketLines, reasonNames, type PlacementLevel } from './src/lib/level-of-care';
+import { levelOfCarePacketLines, pathLabel, reasonNames, type PlacementLevel } from './src/lib/level-of-care';
+import { matchFromAssessment } from './src/lib/assessment-match';
+import { assessmentNames, BRIEF_HEADER, caseBriefText, shareBriefProblem } from './src/lib/case-brief';
+import { currentAssessment as currentFamilyAssessment } from './src/lib/family-assessment';
+import { listFamilyAssessments } from './src/lib/family-assessment-api';
+import type { Answers } from './src/lib/assessment-schema';
 import {
   assignMatchReferral,
   completeFollowUpWithNext,
@@ -496,6 +504,10 @@ type CaseBenefitsFormState = {
   // The cost sharing the editor opened with: only amounts changed from it
   // are saved, so a teammate's update meanwhile is never sent back over.
   openedCosts: PlanCosts | null;
+  // Opened from "Read the card into Benefits" (src/lib/card-reading.ts):
+  // which fields the card filled, and where the card reads something other
+  // than what the case already had (kept, and shown beside the reading).
+  fromCard?: { filled: string[]; differences: CardDifference[]; cardCarrier: string; note: string };
 };
 
 type VobRequestFormState = {
@@ -1219,6 +1231,8 @@ export default function App() {
   const [packetTarget, setPacketTarget] = useState<{ partner: Partner; match: ReferralMatch; assignOnSend: boolean; licenseOverride?: LicenseConcern | null } | null>(null);
   const [packetAudience, setPacketAudience] = useState<PacketAudience>('family');
   const [packetText, setPacketText] = useState('');
+  // "Add the case brief" (src/lib/case-brief.ts) is reading the case's family assessment.
+  const [packetBriefBusy, setPacketBriefBusy] = useState(false);
   // The financial-relationship disclosure was missing from the edited packet
   // and was put back on the end before sharing; the composer says so.
   const [packetDisclosureRestored, setPacketDisclosureRestored] = useState(false);
@@ -1387,7 +1401,13 @@ export default function App() {
   // the head start it gives the level-of-care sheet when opened from it.
   const [familyAssessmentCaseId, setFamilyAssessmentCaseId] = useState<string | null>(null);
   const [levelOfCareSeed, setLevelOfCareSeed] = useState<LevelOfCareSeed | null>(null);
+  // What "See matches from these answers" filled in on the Match form, shown above it until another match loads.
+  const [matchFromAnswers, setMatchFromAnswers] = useState<{ caseId: string; used: string[]; toCheck: string[] } | null>(null);
   const assessmentBackRef = useRef<() => void>(() => setAssessmentCaseId(null));
+  // The family assessment sheet's card reading arrives after a wait: it is
+  // handed to the newest render's handler, which checks the case is still
+  // the one open and reads the plan as it is now.
+  const cardReadRef = useRef<(caseId: string, reading: CardReading) => void>(() => undefined);
   // The shortlist the clinician saw when they started an assignment, so the
   // placement record can say what was shown and at what rank the pick sat.
   const [pendingPlacement, setPendingPlacement] = useState<{ matchProfileId: string; rankedIds: string[]; candidates: PlacementCandidate[] } | null>(null);
@@ -1407,7 +1427,7 @@ export default function App() {
   const recordingsWaitingRef = useRef<{ userId: string; counts: Record<RecorderId, number> }>({ userId: '', counts: { fieldy: 0, plaud: 0 } });
   const refreshFieldyWaiting = useCallback(async (force = false) => {
     const userId = activeUserIdRef.current;
-    if (!userId || !fieldySupported || !aiKeysSupported) return;
+    if (!userId || !recordersHere || !aiKeysSupported) return;
     const last = fieldyCountRef.current;
     if (!force && last.userId === userId && Date.now() - last.at < 15 * 60_000) return;
     fieldyCountRef.current = { at: Date.now(), userId };
@@ -1613,6 +1633,7 @@ export default function App() {
   const applyMatchToForm = useCallback((match: ReferralMatch | null) => {
     appliedMatchFormRef.current = matchFormSignature(matchFormValuesFor(match));
     matchFormLoadsRef.current += 1;
+    setMatchFromAnswers(null);
     setPendingCaseMatchId(null);
     setSelectedMatchId(match?.id || null);
     setMatchClientLabel(match?.clientLabel || '');
@@ -2013,6 +2034,10 @@ export default function App() {
     // device signed out, a revoked token, another account signing in, a
     // browser reopened after any of these) takes it out, as Sign out does.
     if (IS_WEB) {
+      // The Anthropic key too: only the account signed in here keeps one in this browser.
+      removeBrowserAnthropicKeys(userId);
+      // And a Fieldy sign-in (revoked at Fieldy in the background).
+      removeBrowserRecorderSignIns(userId);
       void wipeAccountDataWithoutSession(userId)
         .then((unsent) => {
           if (unsent <= 0 || generation !== authGenerationRef.current) return;
@@ -2029,6 +2054,27 @@ export default function App() {
       cancelReferralFitNotifications().catch(() => undefined);
       setLoaded(true);
       return undefined;
+    }
+
+    // In a browser, back from Fieldy's sign-in: finished for this account
+    // only (fieldy-api finishWebConnect checks the tab, the account, the
+    // state and the issuer), then said so.
+    if (IS_WEB) {
+      void finishWebConnect(userId).then((done) => {
+        if (!done || generation !== authGenerationRef.current) return;
+        void refreshFieldyWaiting(true);
+        Alert.alert(
+          `${done.recorder.name} is connected`,
+          `${done.status.email ? `Connected as ${done.status.email}. ` : ''}Open Review notes to read your new ${done.recorder.name} ${done.recorder.noun}s; you approve each item before anything is saved.`,
+          [
+            { text: 'Later', style: 'cancel' },
+            { text: 'Review notes', onPress: () => { setDayReviewRecorder(null); setShowDayReview(true); } },
+          ],
+        );
+      }).catch((error) => {
+        if (generation !== authGenerationRef.current) return;
+        Alert.alert('Fieldy was not connected', error instanceof Error ? error.message : 'Try connecting again from Review notes.');
+      });
     }
 
     setLoaded(false);
@@ -2607,6 +2653,82 @@ export default function App() {
     // subscription itself lives for the whole sign-in).
     return subscribeToNotificationResponses((target, partnerId, caseId, placementRequestId) => notificationTapRef.current(target, partnerId, caseId, placementRequestId));
   }, [session?.user?.id]);
+
+  // Share to ReferralFit (docs/DAY_REVIEW.md): text or a link shared from
+  // another app opens Review notes with it in the notes box, never sent to
+  // the AI on its own. Kept here, in memory only, until the sheet takes it:
+  // through sign-in (nobody signed in when it came: whoever signs in next),
+  // the Face ID lock (the lock's cover hides the sheet until it opens), or an
+  // open sheet (it waits until that one is closed, as a notification tap
+  // does). A share that came for one account never opens in another. Two
+  // shares before the first is taken wait in turn, each going into the box.
+  const [pendingShares, setPendingShares] = useState<(SharedNote & { id: string; userId: string | null; key: string })[]>([]);
+  const pendingShare = pendingShares[0] ?? null;
+  const shareSignInAskedRef = useRef<string | null>(null);
+  const shareAccountRef = useRef<{ resolved: boolean; userId: string | null }>({ resolved: false, userId: null });
+  shareAccountRef.current = { resolved: authResolved, userId: session?.user?.id ?? null };
+  const lastShareRef = useRef<{ key: string; at: number } | null>(null);
+  const shareCountRef = useRef(0);
+  const showDayReviewRef = useRef(false);
+  showDayReviewRef.current = showDayReview;
+  useIncomingShare((payload: SharedPayload) => {
+    const key = shareKey(payload);
+    const now = Date.now();
+    // iOS can hand the same share over twice (as the app opens and as it comes to the front).
+    if (lastShareRef.current && lastShareRef.current.key === key && now - lastShareRef.current.at < 60_000) return;
+    lastShareRef.current = { key, at: now };
+    const account = shareAccountRef.current;
+    void readSharedNote(payload).then((note) => {
+      if (!note) {
+        Alert.alert('Nothing to add', SHARE_UNREADABLE_MESSAGE);
+        return;
+      }
+      shareCountRef.current += 1;
+      const id = `share-${now}-${shareCountRef.current}`;
+      const userId = account.resolved ? account.userId : null;
+      setPendingShares((current) => [...current, { ...note, id, userId, key }]);
+      if (account.resolved && account.userId && anySheetOpenRef.current && !showDayReviewRef.current) {
+        Alert.alert('Shared to ReferralFit', 'It opens in Review notes when you close this screen.');
+      }
+    }).catch(() => Alert.alert('Nothing to add', SHARE_UNREADABLE_MESSAGE));
+  });
+  useEffect(() => {
+    if (!pendingShare) return undefined;
+    const userId = session?.user?.id ?? null;
+    if (!authResolved || !loaded) return undefined;
+    if (!userId) {
+      // One that came for an account that has since signed out waits for it, without a word.
+      if (!pendingShare.userId && shareSignInAskedRef.current !== pendingShare.id) {
+        shareSignInAskedRef.current = pendingShare.id;
+        Alert.alert('Sign in to review it', 'What you shared opens in Review notes once you sign in. It is kept only while ReferralFit stays open.');
+      }
+      return undefined;
+    }
+    if (pendingShare.userId && pendingShare.userId !== userId) {
+      // Shared while another account was signed in here: never shown to this one.
+      setPendingShares((current) => current.filter((share) => !share.userId || share.userId === userId));
+      return undefined;
+    }
+    // The review sheet takes it itself (DayReviewSheet incomingShare).
+    if (passwordRecovery || showDayReview) return undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let clearSince = 0;
+    const check = () => {
+      if (anySheetOpenRef.current || overlayOpen()) {
+        clearSince = 0;
+      } else if (!clearSince) {
+        // The screen just cleared; let any closing sheet finish animating.
+        clearSince = Date.now();
+      } else if (Date.now() - clearSince >= SHEET_SWAP_MS) {
+        setDayReviewRecorder(null);
+        setShowDayReview(true);
+        return;
+      }
+      timer = setTimeout(check, 300);
+    };
+    check();
+    return () => { if (timer) clearTimeout(timer); };
+  }, [pendingShare, session?.user?.id, authResolved, loaded, passwordRecovery, showDayReview]);
 
   useEffect(() => {
     if (!pendingNotificationCaseId) return;
@@ -3382,6 +3504,43 @@ export default function App() {
     setPacketText(buildPacket(packetTarget.match, packetTarget.partner, buildFitReasons(packetTarget.match, packetTarget.partner, fitInput, audience), audience, costLines, rationaleLines));
   }
 
+  // "Add the case brief": the program's copy of the packet gets the brief
+  // built from the case's finished family assessment, appended to the text
+  // the practitioner can still edit before sharing.
+  const packetTargetRef = useRef(packetTarget);
+  packetTargetRef.current = packetTarget;
+  const packetAudienceRef = useRef(packetAudience);
+  packetAudienceRef.current = packetAudience;
+  async function addCaseBriefToPacket() {
+    const target = packetTarget;
+    const caseId = target?.match.caseId;
+    if (!target || !caseId || packetBriefBusy || packetAudience !== 'partner') return;
+    if (packetText.includes(BRIEF_HEADER)) { Alert.alert('Already in the packet', 'The case brief is already in this packet.'); return; }
+    setPacketBriefBusy(true);
+    try {
+      const list = await listFamilyAssessments(caseId);
+      // The program's copy only: never the family's, even if the toggle moved meanwhile.
+      if (packetTargetRef.current !== target || packetAudienceRef.current !== 'partner') return;
+      const newest = currentFamilyAssessment(list);
+      const finished = newest?.status === 'submitted' ? newest : list.find((item) => item.status === 'submitted') ?? null;
+      if (!finished) { Alert.alert('No case brief yet', 'The case brief comes from a finished family assessment. Send the family the assessment from the case file.'); return; }
+      const rating = caseAssessments.currentFor(caseId);
+      const brief = caseBriefText({
+        answers: finished.answers,
+        planCarrier: benefitsByCase[caseId]?.carrier || '',
+        rated: rating ? { chosenLevel: rating.chosenLevel, recommended: pathLabel(rating.recommendation) } : null,
+      });
+      if (!brief) { Alert.alert('Nothing to add', 'The family’s answers do not have enough for a brief.'); return; }
+      const problem = shareBriefProblem(brief, [...handoffCaseNames(caseId), ...assessmentNames(finished.answers)]);
+      if (problem) { Alert.alert('Check the brief', `${problem} Open the family assessment to edit and share the brief from there.`); return; }
+      setPacketText((current) => (current.includes(BRIEF_HEADER) ? current : `${current.replace(/\s+$/, '')}\n\n${brief}`));
+    } catch (error) {
+      if (packetTargetRef.current === target) Alert.alert('Could not add the brief', describeError(error));
+    } finally {
+      setPacketBriefBusy(false);
+    }
+  }
+
   // The placement record for an assignment made from a match: what was
   // shown, what was picked, at what rank, and why when it was not the top.
   function buildPlacementDecision(matchProfile: ReferralMatch, partner: Partner, referralId: string, now: Date): PlacementDecision | null {
@@ -3889,6 +4048,49 @@ export default function App() {
       subscriberRelationship: plan?.subscriberRelationship || '',
       costs: planCostsDraft(plan),
       openedCosts: plan ? { inNetwork: plan.inNetwork, outOfNetwork: plan.outOfNetwork, oonBenefits: plan.oonBenefits } : null,
+    });
+  }
+
+  // "Read the card into Benefits" from the family assessment: the plan
+  // editor opens on what the case holds now, with only the empty fields
+  // filled from the card and every difference shown. Saving is the normal
+  // save. A reading for a case that is no longer open is dropped.
+  function openBenefitsFromCard(caseId: string, reading: CardReading) {
+    const record = cases.find((item) => item.id === caseId);
+    if (!record || activeCaseIdRef.current !== caseId || familyAssessmentCaseId !== caseId || benefitsForm) return;
+    const blocked = benefitsEditorBlock(caseId);
+    if (blocked) {
+      Alert.alert(blocked.title, `${blocked.message}\n\nRead from the card: ${cardReadingLine(reading)}.`);
+      if (benefitsLoadedFor[caseId] === 'unavailable') void loadCaseBenefits(caseId);
+      return;
+    }
+    const plan = benefitsByCase[caseId];
+    const fill = cardFill({ carrier: plan?.carrier || '', planName: plan?.planName || '', memberIdLast4: plan?.memberIdLast4 || '' }, reading);
+    setBenefitsForm({
+      carrier: fill.fields.carrier,
+      planName: fill.fields.planName,
+      memberIdLast4: fill.fields.memberIdLast4,
+      subscriberRelationship: plan?.subscriberRelationship || '',
+      costs: planCostsDraft(plan),
+      openedCosts: plan ? { inNetwork: plan.inNetwork, outOfNetwork: plan.outOfNetwork, oonBenefits: plan.oonBenefits } : null,
+      fromCard: { filled: fill.filled, differences: fill.differences, cardCarrier: reading.cardCarrier, note: reading.note },
+    });
+  }
+  cardReadRef.current = openBenefitsFromCard;
+
+  // The plan editor's "Use the card's" on one difference: that field takes the card's reading.
+  function takeCardReading(difference: CardDifference) {
+    setBenefitsForm((current) => {
+      if (!current?.fromCard) return current;
+      return {
+        ...current,
+        [difference.field]: difference.read,
+        fromCard: {
+          ...current.fromCard,
+          filled: [...current.fromCard.filled, difference.label],
+          differences: current.fromCard.differences.filter((item) => item.field !== difference.field),
+        },
+      };
     });
   }
 
@@ -4443,7 +4645,8 @@ export default function App() {
     if (status === record.paymentStatus) return;
 
     if (status === 'quoted' && record.paidAmount === 0 && record.quotedAmount == null) {
-      if (Platform.OS !== 'ios') {
+      // iOS and the web app's dialog both take a typed amount; Android's Alert cannot.
+      if (Platform.OS === 'android') {
         Alert.alert('Enter the quote first', 'Add the quoted amount. The payment status will change to quoted automatically.');
         return;
       }
@@ -5210,6 +5413,48 @@ export default function App() {
     if (level) setMatchType(level);
     setTab('match');
     closeCase();
+  }
+
+  // "See matches from these answers" (finished family assessment,
+  // src/lib/assessment-match.ts): Find placement as above, then the
+  // family's answers on top. A saved match of the case keeps everything the
+  // answers do not speak to; nothing is saved until the practitioner saves.
+  function startMatchFromAssessment(record: CaseRecord, answers: Answers) {
+    const existing = referralMatches.find((item) => item.id === record.matchProfileId);
+    const fill = () => {
+      const text = `${record.title} ${record.summary}`;
+      const stateHint = stateOptions.find((state) => new RegExp(`\\b${state.code}\\b`).test(text) || text.toLowerCase().includes(state.name.toLowerCase()));
+      const state = existing ? existing.state : stateHint?.code || 'ANY';
+      const result = matchFromAssessment({
+        answers,
+        planCarrier: benefitsByCase[record.id]?.carrier || '',
+        ratedLevel: caseAssessments.currentFor(record.id)?.chosenLevel ?? null,
+        insuranceOptions: insuranceProvidersForState(state),
+        needOptions: therapyOptions,
+      });
+      startMatchForCase(record, (result.levelOfCare as PlacementLevel | null) ?? undefined);
+      if (result.population !== 'Any') setMatchPopulation(result.population);
+      if (result.needs.length) {
+        const base = existing ? existing.therapies : [];
+        const next = Array.from(new Set([...base, ...result.needs]));
+        // Population needs are always required; every other need from the
+        // answers is a preference (it raises a program, never hides one).
+        const required = existing ? (existing.mustHaveTherapies ?? defaultMustHaveNeeds(existing.therapies)) : [];
+        setMatchTherapies(next);
+        setMatchMustHave(required.filter((need) => next.includes(need)));
+      }
+      if (result.insurance !== 'Cash pay') { setMatchInsurance(result.insurance); setMatchBudget(''); }
+      setMatchFromAnswers({ caseId: record.id, used: result.used, toCheck: result.toCheck });
+    };
+    if (!existing) { fill(); return; }
+    Alert.alert(
+      'Update the saved match?',
+      'This case already has a match. Fill it in from the family’s answers? Fields the answers do not cover stay as they are, and nothing is saved until you save the match.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Fill it in', onPress: fill },
+      ],
+    );
   }
 
   // ─── Today Command Center ───────────────────────────────────────────────
@@ -6141,7 +6386,7 @@ export default function App() {
         return;
       }
       launch(primary.phone, primary.name).then((opened) => {
-        if (opened) logCardContact(card, action, primary);
+        if (opened) logCardContactRef.current(card, action, primary);
       });
       return;
     }
@@ -6153,7 +6398,7 @@ export default function App() {
         return;
       }
       launch(partner?.phone ?? digits, partner?.organization || 'this partner').then((opened) => {
-        if (opened) logCardContact(card, action, undefined);
+        if (opened) logCardContactRef.current(card, action, undefined);
       });
       return;
     }
@@ -6162,6 +6407,11 @@ export default function App() {
 
   // The logging half of a card call/text. A case event and partner touch are
   // committed/queued as one owner-fenced operation after the OS handoff succeeds.
+  // Called after the call or text app returns (which can take minutes): the
+  // newest render's copy, so it logs on top of data refreshed meanwhile,
+  // never on the snapshot from the tap.
+  const logCardContactRef = useRef(logCardContact);
+  logCardContactRef.current = logCardContact;
   function logCardContact(card: TodayCard, action: 'call' | 'text', contact?: CaseContact, options: { deferNoteSheet?: boolean } = {}) {
     if (!mutationSlotAvailable('The contact log')) return;
     const now = new Date().toISOString();
@@ -6829,6 +7079,8 @@ export default function App() {
             // so it works when the session has already gone too.
             await flushWriteQueue(userId).catch(() => undefined);
             await wipeAccountDataWithoutSession();
+            removeBrowserAnthropicKeys();
+            removeBrowserRecorderSignIns();
           }
           // Offline, supabase-js cannot sign out (it tries to refresh first and
           // gives up after ~25 s without clearing anything): clear it here.
@@ -7302,7 +7554,11 @@ export default function App() {
               <AppIcon name="reader-outline" size={20} color={COLORS.forest} />
               <View style={styles.globalDirectoryCopy}>
                 <Text style={styles.globalDirectoryTitle}>Review notes</Text>
-                <Text style={styles.globalDirectorySubtitle}>Read your Fieldy or Plaud recordings, or paste your call notes; approve the leads, notes and follow-ups it finds</Text>
+                <Text style={styles.globalDirectorySubtitle}>{IS_WEB
+                  ? (recorderOnWeb(FIELDY) === 'ready'
+                    ? 'Read your Fieldy conversations, or paste your call notes; approve the leads, notes and follow-ups it finds'
+                    : 'Paste your call notes or a recorder’s summary; approve the leads, notes and follow-ups it finds')
+                  : 'Read your Fieldy or Plaud recordings, or paste your call notes; approve the leads, notes and follow-ups it finds'}</Text>
               </View>
               <AppIcon name="chevron-forward" size={18} color={COLORS.gray} />
             </TouchableOpacity>
@@ -7523,6 +7779,33 @@ export default function App() {
           ) : <Text style={styles.noSavedMatches}>No active matches. Create and save a client match now; add partners whenever you are ready.</Text>}
         </View>
 
+        {/* "See matches from these answers": what the family's assessment filled in, and what to check (src/lib/assessment-match.ts). */}
+        {matchFromAnswers && matchCaseId === matchFromAnswers.caseId ? (
+          <View style={styles.infoCard} accessibilityLiveRegion="polite">
+            <View style={styles.caseSectionHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.infoTitle}>Filled in from the family’s assessment</Text>
+                <Text style={styles.caseSectionHint}>Check each field below, then save the match.</Text>
+              </View>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel="Hide this note" onPress={() => setMatchFromAnswers(null)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                <AppIcon name="close" size={18} color={COLORS.gray} />
+              </TouchableOpacity>
+            </View>
+            {matchFromAnswers.used.map((line) => <Text key={`u-${line}`} style={styles.caseSectionHint}>✓ {line}</Text>)}
+            {matchFromAnswers.toCheck.map((line) => <Text key={`c-${line}`} style={styles.caseSectionHint}>To check: {line}</Text>)}
+            {matches.length ? (
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel="Draft the explanation for the family" onPress={() => setShowMatchExplanation(true)} style={styles.askProgramsButton}>
+                <AppIcon name="chatbubbles-outline" size={18} color={COLORS.forest} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.askProgramsTitle}>Draft for the family</Text>
+                  <Text style={styles.askProgramsBody}>Why the top programs fit, in this order, ready to send.</Text>
+                </View>
+                <AppIcon name="chevron-forward" size={16} color={COLORS.gray} />
+              </TouchableOpacity>
+            ) : <Text style={styles.caseSectionHint}>No program fits these answers yet. Loosen a field or add partners.</Text>}
+          </View>
+        ) : null}
+
         <View style={styles.filterCard}>
           <View style={styles.matchEditorHeader}>
             <View>
@@ -7592,7 +7875,7 @@ export default function App() {
           {matchInsurance === 'Cash pay' ? (
             <View style={styles.budgetRow}>
               <View style={styles.budgetIcon}><AppIcon name="wallet-outline" size={18} color={COLORS.forest} /></View>
-              <View style={{ flex: 1 }}><Text style={styles.inputCaption}>Maximum cash budget</Text><TextInput value={matchBudget} onChangeText={setMatchBudget} keyboardType="number-pad" placeholder="Optional" style={styles.inlineInput} /></View>
+              <View style={{ flex: 1 }}><Text style={styles.inputCaption}>Maximum cash budget, per month</Text><TextInput value={matchBudget} onChangeText={setMatchBudget} keyboardType="number-pad" placeholder="Optional" style={styles.inlineInput} /></View>
               <Text style={styles.budgetValue}>{!matchBudget.trim() ? 'Any budget' : parseWholeDollars(matchBudget) === undefined ? 'Check the amount' : formatMoney(parseWholeDollars(matchBudget) || 0)}</Text>
             </View>
           ) : null}
@@ -9710,7 +9993,7 @@ export default function App() {
               <Text style={styles.fieldLabel}>SENDING TO</Text>
               <View style={styles.segmented}>
                 {(['family', 'partner'] as PacketAudience[]).map((audience) => (
-                  <TouchableOpacity key={audience} onPress={() => switchPacketAudience(audience)} style={[styles.segment, packetAudience === audience && styles.segmentActive]}>
+                  <TouchableOpacity key={audience} disabled={packetBriefBusy} onPress={() => switchPacketAudience(audience)} style={[styles.segment, packetAudience === audience && styles.segmentActive]}>
                     <AppIcon name={audience === 'family' ? 'people' : 'business'} size={16} color={packetAudience === audience ? COLORS.white : COLORS.inkSoft} />
                     <Text style={[styles.segmentText, packetAudience === audience && styles.segmentTextActive]}>{audience === 'family' ? 'Sending to family' : 'Sending to partner'}</Text>
                   </TouchableOpacity>
@@ -9727,6 +10010,11 @@ export default function App() {
                 placeholderTextColor="#99A6A1"
                 style={[styles.formInput, styles.packetEditor]}
               />
+              {packetAudience === 'partner' && packetTarget.match.caseId ? (
+                <TouchableOpacity accessibilityRole="button" accessibilityState={{ busy: packetBriefBusy }} disabled={packetBriefBusy} onPress={() => { void addCaseBriefToPacket(); }} style={styles.sheetSecondaryButton}>
+                  {packetBriefBusy ? <ActivityIndicator color={COLORS.forest} accessibilityLabel="Reading the assessment" /> : <Text style={styles.sheetSecondaryButtonText}>Add the case brief</Text>}
+                </TouchableOpacity>
+              ) : null}
               {packetDisclosureRestored ? (
                 <Text accessibilityRole="alert" style={styles.packetReminder}><AppIcon name="information-circle-outline" size={13} color={COLORS.coral} /> The financial-relationship disclosure was missing, so it was added back to the end of the packet. Every packet for this program carries it.</Text>
               ) : null}
@@ -10036,6 +10324,32 @@ export default function App() {
             </View>
             <ScrollView contentContainerStyle={styles.formContent} keyboardShouldPersistTaps="handled">
               <Text style={styles.formIntro}>Just enough to ask a program for a VOB{benefitCostsAvailable ? ', and the plan’s numbers for an estimate of what the family would pay' : ''}. Only the last four of the member id are kept; no date of birth, no SSN. Keep the card photo under Documents.</Text>
+              {benefitsForm.fromCard ? (
+                <View style={styles.cardReadNotice} accessibilityRole="summary">
+                  <Text style={styles.cardReadTitle}>Read from the card: check each field before saving.</Text>
+                  <Text style={styles.cardReadText}>
+                    {benefitsForm.fromCard.filled.length
+                      ? `Filled in: ${benefitsForm.fromCard.filled.join(', ')}.`
+                      : benefitsForm.fromCard.differences.length
+                        ? 'Nothing was filled in: these fields already had something.'
+                        : benefitsForm.fromCard.cardCarrier && benefitsForm.fromCard.cardCarrier !== benefitsForm.carrier
+                          ? 'Nothing was filled in: the card’s insurer is not one of the app’s carrier names. Choose the carrier below.'
+                          : 'The card matches what this case already has.'}
+                  </Text>
+                  {benefitsForm.fromCard.cardCarrier && benefitsForm.fromCard.cardCarrier !== benefitsForm.carrier && !benefitsForm.fromCard.differences.some((item) => item.read === benefitsForm.fromCard?.cardCarrier) ? (
+                    <Text style={styles.cardReadText}>The card says “{benefitsForm.fromCard.cardCarrier}”.</Text>
+                  ) : null}
+                  {benefitsForm.fromCard.differences.map((difference) => (
+                    <View key={difference.field} style={styles.cardReadDifference}>
+                      <Text style={styles.cardReadText}>{difference.label}: you have “{difference.current}”; the card reads “{difference.read}”.</Text>
+                      <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Use the card's ${difference.label.toLowerCase()}`} onPress={() => takeCardReading(difference)} style={styles.cardReadButton}>
+                        <Text style={styles.cardReadButtonText}>Use the card’s</Text>
+                      </TouchableOpacity>
+                    </View>
+                  ))}
+                  {benefitsForm.fromCard.note ? <Text style={styles.cardReadText}>Unclear: {benefitsForm.fromCard.note}</Text> : null}
+                </View>
+              ) : null}
               <DropdownField label="CARRIER" value={benefitsForm.carrier} icon="shield-checkmark-outline" onChange={(carrier) => setBenefitsForm((current) => (current ? { ...current, carrier } : current))} options={carrierOptions} />
               <FormField label="PLAN NAME (OPTIONAL)" value={benefitsForm.planName} onChangeText={(planName) => setBenefitsForm((current) => (current ? { ...current, planName } : current))} placeholder="PPO Choice, HMO, Medicaid plan name" />
               <FormField label="MEMBER ID, LAST FOUR ONLY" value={benefitsForm.memberIdLast4} onChangeText={(value) => setBenefitsForm((current) => (current ? { ...current, memberIdLast4: memberIdLast4(value) } : current))} placeholder="1234" />
@@ -10078,6 +10392,9 @@ export default function App() {
   // comes back here.
   function FamilyAssessmentModal(record: CaseRecord) {
     const primary = primaryContactByCase.get(record.id);
+    // The Benefits form's carrier list for this case, for reading the card.
+    const linked = referralMatches.find((item) => item.id === record.matchProfileId) || referralMatches.find((item) => item.caseId === record.id);
+    const carriers = insuranceProvidersForState(linked?.state || 'ANY').filter((plan) => plan !== 'Cash pay');
     return (
       <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setFamilyAssessmentCaseId(null)}>
         <FamilyAssessmentSheet
@@ -10086,6 +10403,16 @@ export default function App() {
           recipient={{ name: primary?.name || '', email: primary?.email || '' }}
           onClose={() => setFamilyAssessmentCaseId(null)}
           onRateLevel={(seed) => { setLevelOfCareSeed(seed); setAssessmentCaseId(record.id); }}
+          onMatch={(answers) => startMatchFromAssessment(record, answers)}
+          planCarrier={benefitsByCase[record.id]?.carrier || ''}
+          rated={(() => {
+            const rating = caseAssessments.currentFor(record.id);
+            return rating ? { chosenLevel: rating.chosenLevel, recommended: pathLabel(rating.recommendation) } : null;
+          })()}
+          caseNames={handoffCaseNames(record.id)}
+          carriers={carriers}
+          benefitsBlock={benefitsEditorBlock(record.id)}
+          onCardRead={(caseId, reading) => cardReadRef.current(caseId, reading)}
         />
       </Modal>
     );
@@ -10490,7 +10817,7 @@ export default function App() {
                   const pick = contactPick;
                   setContactPick(null);
                   const opened = await openCallOrText(pick.action, contact.phone, contact.name);
-                  if (opened === 'done') logCardContact(pick.card, pick.action, contact, { deferNoteSheet: true });
+                  if (opened === 'done') logCardContactRef.current(pick.card, pick.action, contact, { deferNoteSheet: true });
                   else if (opened === 'failed') Alert.alert('Unable to open', 'This device could not open that action. Nothing was logged.');
                 }}>
                   <View style={{ flex: 1 }}>
@@ -10632,6 +10959,14 @@ export default function App() {
         onClose={() => { setShowDayReview(false); setDayReviewRecorder(null); }}
         onSaved={() => refreshAfterServerChange()}
         startWithRecorder={dayReviewRecorder}
+        incomingShare={pendingShare && pendingShare.userId !== null && pendingShare.userId !== activeUserId ? null : pendingShare}
+        onIncomingShareTaken={(id) => {
+          setPendingShares((current) => current.filter((share) => share.id !== id));
+          // Taken: the same text shared again on purpose opens again; only
+          // iOS's own double delivery, seconds apart, is still dropped.
+          const taken = pendingShares.find((share) => share.id === id);
+          if (taken && lastShareRef.current && lastShareRef.current.key === taken.key) lastShareRef.current = { ...lastShareRef.current, at: Math.min(lastShareRef.current.at, Date.now() - 55_000) };
+        }}
         onRecordersChanged={(reviewed) => {
           if (reviewed) lowerRecordingsWaiting(reviewed.recorder, reviewed.count);
           void refreshFieldyWaiting(true);
@@ -11080,6 +11415,12 @@ const styles = StyleSheet.create({
   offlineBadge: { maxWidth: '58%', flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: COLORS.mintPale, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 5, borderWidth: 1, borderColor: COLORS.line },
   offlineBadgeText: { flexShrink: 1, color: COLORS.gray, fontSize: 9, lineHeight: 12, fontWeight: '700' },
   rejectedNotice: { backgroundColor: '#F7E7E1', borderColor: '#E9C5B8' },
+  cardReadNotice: { backgroundColor: COLORS.mintPale, borderRadius: 12, borderWidth: 1, borderColor: COLORS.sage, padding: 12, gap: 6, marginBottom: 16 },
+  cardReadTitle: { color: COLORS.forest, fontSize: 14, lineHeight: 19, fontWeight: '800' },
+  cardReadText: { color: COLORS.inkSoft, fontSize: 13, lineHeight: 18 },
+  cardReadDifference: { borderTopWidth: 1, borderTopColor: COLORS.line, paddingTop: 6, gap: 4 },
+  cardReadButton: { alignSelf: 'flex-start', minHeight: 40, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: COLORS.forest },
+  cardReadButtonText: { color: COLORS.forest, fontSize: 13, fontWeight: '800' },
   textButtonCenter: { minHeight: 44, alignItems: 'center', justifyContent: 'center', marginTop: 8 },
   refreshNotice: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: COLORS.mintPale, borderRadius: 12, borderWidth: 1, borderColor: COLORS.line, paddingHorizontal: 12, paddingVertical: 9, marginBottom: 12 },
   refreshNoticeText: { flex: 1, color: COLORS.gray, fontSize: 12, lineHeight: 16, fontWeight: '600' },
