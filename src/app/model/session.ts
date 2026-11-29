@@ -30,6 +30,7 @@ import {
 } from '../../lib/auth-link-guard';
 import { DEFAULT_LEAD_SETTINGS, fetchCurrentOrgId, fetchLeadSettings, fetchWorkspaceMembers, type OrgMember } from '../../lib/org';
 import { refreshPushRegistration } from '../../lib/push';
+import { countUse, setUsageAccount } from '../../lib/usage';
 import { fetchEntitlements, NO_ENTITLEMENTS, type EntitlementState } from '../../lib/entitlements';
 import { fetchBusinessData } from '../../lib/business';
 import { clearUnansweredSendKeys } from '../../lib/PlacementRequestSheet';
@@ -858,6 +859,11 @@ export function useAuthSession(
         });
     }
 
+    // Usage counts (docs/USAGE_COUNTS.md), after the reset: whose counts
+    // these are from here on, and nobody's when signed out. Also counts the
+    // day's app_opened. Nothing is counted before this runs.
+    setUsageAccount(userId ?? null);
+
     if (!userId) {
       cancelReferralFitNotifications().catch(() => undefined);
       setLoaded(true);
@@ -870,6 +876,7 @@ export function useAuthSession(
     if (IS_WEB) {
       void finishWebConnect(userId).then((done) => {
         if (!done || generation !== authGenerationRef.current) return;
+        countUse('recorder_connected');
         void refreshFieldyWaiting(true);
         Alert.alert(
           `${done.recorder.name} is connected`,

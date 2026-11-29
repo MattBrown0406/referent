@@ -36,6 +36,7 @@ import { WEB_PAGE } from './web-layout';
 import * as Clipboard from 'expo-clipboard';
 import { claimExpiryDate, claimInviteMessage, issueClaimCode, type ClaimCode } from './claim-requests';
 import { coachingLine, fetchListingCoaching, type ListingCoaching } from './coaching';
+import { countUse } from './usage';
 
 type Props = {
   visible: boolean;
@@ -161,8 +162,11 @@ export default function GlobalDirectoryScreen({ visible, entitled, entitlementKn
   const searchGenerationRef = useRef(0);
 
   // States for the filter pills + the user's favorites, once per open.
+  const countedOpenRef = useRef(false);
   useEffect(() => {
-    if (!visible || !entitled) return;
+    if (!visible || !entitled) { if (!visible) countedOpenRef.current = false; return; }
+    // Once per open of the directory: not again if the account changes under it.
+    if (!countedOpenRef.current) { countedOpenRef.current = true; countUse('directory_viewed'); }
     let active = true;
     fetchGlobalDirectoryStates()
       .then((next) => { if (active) setStates(next); })

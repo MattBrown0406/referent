@@ -19,7 +19,7 @@ Not built here: loading public federal data, and "Bed watch".
 | pgTAP | `supabase/tests/program_invites_test.sql` (145 tests) |
 | Emails | `supabase/functions/email-dispatch/email.ts`, `index.ts`, `email_test.ts` |
 | Portal | `portal/src/App.tsx` (the `/i#<token>` link), `portal/src/ClaimRequest.tsx`, `portal/src/ProgramEmailStop.tsx` (`/s#<token>`), `portal/src/claim-rules.ts` |
-| App (not wired yet, see WIRING) | `src/lib/ProgramInviteCard.tsx`, `src/lib/program-invites.ts`, `src/lib/program-invites-api.ts` |
+| App (on the partner page, see WIRING) | `src/lib/ProgramInviteCard.tsx`, `src/lib/program-invites.ts`, `src/lib/program-invites-api.ts`, mounted in `src/app/sheets/PartnerDetailModal.tsx` |
 | ReferralFit's queue | `src/lib/ClaimRequestQueue.tsx`, `src/lib/claim-requests.ts` (the reason is shown) |
 | Node test | `scripts/program-invite-test.mjs` (in `npm test`) |
 
@@ -341,7 +341,7 @@ to the old request on an older database.
 
    Until it is set the function answers a webhook with 503 and nothing else
    changes.
-5. **App.** The partner card ships with the next build once it is wired
+5. **App.** The partner card is on the partner page from build 1.5.0
    (WIRING below). Programs can claim by email as soon as steps 1 to 3 are
    done, with no app build.
 
@@ -398,48 +398,60 @@ free. A program cannot pay ReferralFit for placement or ranking."
 
 ## WIRING
 
-`App.tsx` was not edited (it was being split into modules). To mount the
-card:
+**As wired, 2026-11-28, on `feat/wire-1.5` (build 1.5.0).** `App.tsx` has
+since been split, so the partner profile sheet is its own file:
+`src/app/sheets/PartnerDetailModal.tsx`, `PartnerDetailModal({ app })` (the
+function that returns null when there is no `selectedPartner`).
 
-1. Import, next to the other `src/lib` cards:
+1. Imports, in that file:
 
    ```ts
-   import ProgramInviteCard from './src/lib/ProgramInviteCard';
-   import { countUse } from './src/lib/usage';
+   import ProgramInviteCard from '../../lib/ProgramInviteCard';
+   import { countUse } from '../../lib/usage';
    ```
 
-2. In **`PartnerDetailModal()`** in `App.tsx` (the partner profile sheet, the
-   function that starts `if (!selectedPartner) return null;`), put the card
-   right after the **"Beds today"** block (the self-calling function that
-   reads `listingBeds[selectedPartner.globalPartnerId]`) and right before
-   `<CredentialsCard key={selectedPartner.id} ... />`:
+2. The card is right after the **"Beds today"** block (the self-calling
+   function that reads `listingBeds[selectedPartner.globalPartnerId]`) and
+   right before `<CredentialsCard key={selectedPartner.id} ... />`:
 
    ```tsx
-   <ProgramInviteCard
-     key={`invite-${selectedPartner.id}`}
-     partner={selectedPartner}
-     onInvited={() => countUse('program_invited')}
-   />
+   {samplePartner ? null : (
+     <ProgramInviteCard
+       key={`invite-${selectedPartner.id}`}
+       partner={selectedPartner}
+       onInvited={() => countUse('program_invited')}
+     />
+   )}
    ```
 
-   It must stay **above** the "Shared directory" section: for a partner that
-   is not listed, the card says "Submit this partner to the shared directory
+   It is **above** the "Shared directory" section: for a partner that is
+   not listed, the card says "Submit this partner to the shared directory
    first (below)".
 
-3. Nothing else. The card takes `selectedPartner` as it is (it reads `id`,
+3. **Never for a sample program** (`docs/SAMPLE_WORKSPACE.md`):
+   `samplePartner` is `partnerIsSample(selectedPartner, sampleIdx)`, and for
+   one the card is not drawn at all. A sample program is never in the
+   directory, and its "Shared directory" section shows the sample notice in
+   place of Submit.
+
+4. Nothing else. The card takes `selectedPartner` as it is (it reads `id`,
    `organization`, `name`, `email`, `type`, `types`, `globalPartnerId`,
    `globalListingStatus`), makes one call when it opens, and loads again by
    itself when the partner is submitted or approved (those two fields
    change). It renders nothing for an interventionist or therapist, on a
    server without the migration, or for a partner saved offline that the
    server does not have yet. It needs no entitlement check: the server
-   answers only for the practice's own partner.
+   answers only for the practice's own partner. The page is drawn by a plain
+   function call and adds no hook of its own: the card is an element with
+   its own state, keyed by the partner.
 
-`onInvited` gets the channel (`'email'` or `'link'`) if a separate count is
-wanted: `onInvited={(channel) => countUse(channel === 'email' ? 'program_invited' : 'program_invite_link')}`.
+`countUse('program_invited')` counts once per invitation made, by email or
+as a link (`docs/USAGE_COUNTS.md`). `onInvited` gets the channel (`'email'`
+or `'link'`) if a separate count is ever wanted; that would need a new key
+in `src/lib/usage-features.ts` first.
 
-If `PartnerDetailModal` has moved to its own module by the time this is
-wired, mount the card in the same place there.
+`scripts/program-invite-test.mjs` pins the mount: where it sits, the key,
+the count, and that a sample program never gets the card.
 
 ## Tests
 

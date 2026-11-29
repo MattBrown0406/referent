@@ -183,9 +183,17 @@ export function attachReasonLine(reason: AttachReason): string {
 /**
  * The cases a match can be attached to: open ones with no saved match of
  * their own, the most recently worked first.
+ *
+ * Sample workspace (docs/SAMPLE_WORKSPACE.md): a sample case is never
+ * offered. A match that needs a case is one of the practice's own (a Quick
+ * match, or an older match saved with no case), and a real match and a
+ * sample case are never joined: "Remove sample data" would take the case
+ * away with a real family's match on it. The one sample match comes already
+ * on its case, so it never needs this list.
  */
-export function casesToAttach<T extends HubCase & { updatedAt: string }>(cases: T[], matches: ReferralMatch[]): T[] {
+export function casesToAttach<T extends HubCase & { updatedAt: string; isSample?: boolean }>(cases: T[], matches: ReferralMatch[]): T[] {
   return cases
+    .filter((record) => record.isSample !== true)
     .filter((record) => !ENDED_CASE_STATUSES.includes(record.status) && !matchForCase(record, matches))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
 }

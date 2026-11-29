@@ -46,6 +46,7 @@ import {
   sendTextMessage,
 } from './outreach-api';
 import { touchWindowStart, type FollowUp, type Touch } from './store';
+import { countUse } from './usage';
 import { WEB_PAGE } from './web-layout';
 
 // The outreach sheet: pick who and how (text, email, or call), start from a
@@ -266,6 +267,7 @@ export default function OutreachSheet({ request, userId, senderName, touches, ca
         instructions,
         now: new Date(),
       }), apiKey);
+      countUse('ai_draft');
       if (openGeneration.current !== generation) return;
       if (aiDraft.channel !== forChannel) throw new DraftUnavailableError('The draft came back for the wrong channel. Try again.', 'unavailable');
       // Written for someone (or some channel) the sheet is no longer set to:

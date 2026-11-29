@@ -3,6 +3,8 @@ import { shortDate } from '../../data';
 import { CaseRecord } from '../../lib/cases';
 import { answersLine, referralStateLine } from '../../lib/case-hub';
 import { requestProgress, requestStatusLine } from '../../lib/placement-requests';
+import SampleBadge from '../../lib/SampleBadge';
+import { matchIsSample, referralIsSample } from '../../lib/sample-data';
 import { localDayOf } from '../helpers/dates';
 import { styles } from '../styles';
 import { COLORS } from '../theme';
@@ -16,7 +18,7 @@ import type { AppModel } from '../useAppModel';
 // each referral with its packet and admit state. Shown only; the ranking
 // never reads any of it.
 export function CasePlacementSection(app: AppModel, record: CaseRecord) {
-  const { partnerById, referrals, casePlacements, placementAvailable, startMatchForCase, openCaseAnswers } = app;
+  const { partnerById, referrals, casePlacements, placementAvailable, startMatchForCase, openCaseAnswers, sampleIdx } = app;
   const placement = casePlacements.get(record.id) ?? null;
   const match = placement?.match ?? null;
   const linkedReferrals = referrals.filter((item) => item.caseId === record.id || (match ? item.matchProfileId === match.id : false));
@@ -47,6 +49,7 @@ export function CasePlacementSection(app: AppModel, record: CaseRecord) {
           <View style={{ flex: 1 }}>
             <Text style={styles.placementRowTitle}>{placement.status}</Text>
             <Text style={styles.placementRowNote}>Saved match: {placement.criteria}</Text>
+            <SampleBadge sample={matchIsSample(placement.match, sampleIdx)} style={styles.sampleBadgeBelow} />
           </View>
         </View>
       ) : (
@@ -74,6 +77,7 @@ export function CasePlacementSection(app: AppModel, record: CaseRecord) {
             <View style={styles.touchLogIcon}><AppIcon name="paper-plane" size={14} color={COLORS.blue} /></View>
             <View style={{ flex: 1 }}>
               <Text style={styles.placementRowTitle}>{referral.direction} referral · {referral.clientLabel}</Text>
+              <SampleBadge sample={referralIsSample(referral, sampleIdx)} style={styles.sampleBadgeBelow} />
               <Text style={styles.placementRowNote}>{partner ? `${partner.organization} · ` : ''}{referral.outcome} · {shortDate(referral.date)}</Text>
               <Text style={styles.placementRowNote}>{referralStateLine(referral, (iso) => shortDate(localDayOf(iso)))}</Text>
             </View>

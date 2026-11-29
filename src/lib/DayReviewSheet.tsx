@@ -100,6 +100,7 @@ import { appendToNotes, REVIEW_TEXT_MAX, sharedNoteMessage, type SharedNote } fr
 import { withoutSamples } from './sample-data';
 import { shareToAppSupported } from './share-receiver';
 import type { FollowUp } from './store';
+import { countUse } from './usage';
 import { useVoiceNote } from './voice-note';
 import { IS_WEB, WEB_PAGE } from './web-layout';
 
@@ -626,6 +627,8 @@ export default function DayReviewSheet({
         if (!narrowed) throw failure;
         answer = narrowed;
       }
+      // Once per Find: the first read came back, or a narrowed retry did.
+      countUse('day_review_run');
       if (opening !== openingRef.current) return;
       // Several recordings that held more than one review can list: the older
       // half is read again on its own (a few extra reads at most, down to
@@ -810,6 +813,7 @@ export default function DayReviewSheet({
     setMessage(null);
     try {
       const status = await connectRecorder(recorder, userId, options);
+      countUse('recorder_connected');
       if (opening !== openingRef.current) return;
       setRecorder(recorder.id, { state: 'on', email: status.email });
       onRecordersChanged?.();
@@ -1096,6 +1100,7 @@ export default function DayReviewSheet({
       savingRef.current = false;
     }
     if (any) onSaved();
+    if (any) countUse('day_review_approved');
     settleRecordings(results, rows);
     if (opening !== openingRef.current) return;
     setSaved(results);

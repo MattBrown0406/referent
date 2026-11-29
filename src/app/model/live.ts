@@ -23,6 +23,7 @@ import { type PartnerPlanStatus, planNetworkStatusForPartner } from '../../lib/i
 import { useCredentialIndex } from '../../lib/CredentialsCard';
 import { usePlacementRequests } from '../../lib/placement-api';
 import { subscribeToNotificationResponses } from '../../lib/notifications';
+import { countUse } from '../../lib/usage';
 import { prunePartnerSnoozes } from '../../lib/today';
 import { SHEET_SWAP_MS, partnerSnoozeKey } from '../constants';
 import { partnerTypeLabel } from '../helpers/partners';
@@ -36,6 +37,7 @@ import type { WorkspaceStateModel } from './workspace';
 import type { TodayStateModel } from './today';
 import type { MatchFormStateModel } from './match';
 import type { RecordingsModel } from './recordings';
+import type { SampleStateModel } from './samples';
 
 // What comes in while the app is open (notification taps, shared text) and
 // the lookups read for the directory and the match form: plan statuses,
@@ -52,6 +54,7 @@ export function useLiveData(
   todayState: TodayStateModel,
   matchFormState: MatchFormStateModel,
   recordings: RecordingsModel,
+  sampleState: SampleStateModel,
   caseFile: CaseFileModel,
   serverRefresh: ServerRefreshModel,
 ) {
@@ -71,6 +74,7 @@ export function useLiveData(
     matchLocationPreference, matchMustHave, bedFilterOn, bedFor, listingBeds, setListingBeds, credentialsNonce, setPlacementCompareId,
   } = matchFormState;
   const { showDayReview, setShowDayReview, setDayReviewRecorder, waitingRecorderRef } = recordings;
+  const { sampleIdx } = sampleState;
   const { openCaseById } = caseFile;
   const { refreshFromServer } = serverRefresh;
   const notificationTapRef = useRef<(...args: Parameters<Parameters<typeof subscribeToNotificationResponses>[0]>) => void>(() => undefined);
@@ -174,6 +178,7 @@ export function useLiveData(
         Alert.alert('Nothing to add', SHARE_UNREADABLE_MESSAGE);
         return;
       }
+      countUse('share_received');
       shareCountRef.current += 1;
       const id = `share-${now}-${shareCountRef.current}`;
       const userId = account.resolved ? account.userId : null;
@@ -359,6 +364,21 @@ export function useLiveData(
     return Array.from(new Set([...plansForState, ...orgProfileForm.insurance.filter((plan) => plan !== 'Cash pay')]));
   }, [orgProfileForm.state, orgProfileForm.insurance]);
 
+  // The case behind the match profile on screen (a saved profile's case, or
+  // the case "Find programs" started from). Its VOB answers label the
+  // results; "Request VOB" lands there.
+  const matchCaseId = useMemo(() => {
+    const saved = selectedMatchId ? referralMatches.find((item) => item.id === selectedMatchId) : undefined;
+    return (saved ? caseIdForMatch(saved, cases) : null) || pendingCaseMatchId || null;
+  }, [selectedMatchId, referralMatches, pendingCaseMatchId, cases]);
+
+  // Sample workspace: the match on the form is a sample one when it is a
+  // saved sample match or it is for a sample case. rankPrograms reads this:
+  // a real family is never shown a sample program, and a sample match sees
+  // only sample programs (src/lib/matching.ts).
+  const matchFormIsSample = Boolean(selectedMatchId && sampleIdx.matches.has(selectedMatchId.toLowerCase()))
+    || Boolean(matchCaseId && sampleIdx.cases.has(matchCaseId.toLowerCase()));
+
   // The criteria as they stand in the form, in the shape the ranker reads. A
   // profile that is not saved yet ranks under a fixed draft id, so its tie
   // rotation is stable while the clinician edits. The client label is left
@@ -379,15 +399,10 @@ export function useLiveData(
     status: 'Matching',
     createdAt: '',
     updatedAt: '',
-  }), [selectedMatchId, matchType, matchState, matchInsurance, matchNetworkPreferences, matchBudget, matchTherapies, matchMustHave, matchPopulation, matchLocationPreference]);
+    // Only a sample match carries the key, as on a saved match.
+    ...(matchFormIsSample ? { isSample: true } : {}),
+  }), [selectedMatchId, matchType, matchState, matchInsurance, matchNetworkPreferences, matchBudget, matchTherapies, matchMustHave, matchPopulation, matchLocationPreference, matchFormIsSample]);
 
-  // The case behind the match profile on screen (a saved profile's case, or
-  // the case "Find programs" started from). Its VOB answers label the
-  // results; "Request VOB" lands there.
-  const matchCaseId = useMemo(() => {
-    const saved = selectedMatchId ? referralMatches.find((item) => item.id === selectedMatchId) : undefined;
-    return (saved ? caseIdForMatch(saved, cases) : null) || pendingCaseMatchId || null;
-  }, [selectedMatchId, referralMatches, pendingCaseMatchId, cases]);
   const matchCaseVobs = matchCaseId ? vobsByCase[matchCaseId] || [] : [];
   useEffect(() => {
     if (tab !== 'match' || !matchCaseId || benefitsLoadedFor[matchCaseId]) return;
@@ -446,7 +461,8 @@ export function useLiveData(
 
   return {
     pendingShares, setPendingShares, pendingShare, lastShareRef, totals, lastReferralByPartner, directoryPlanStatuses, planStatusIndex,
-    directoryPartners, insuranceDropdownOptions, partnerInsuranceOptions, orgProfileInsuranceOptions, draftMatchProfile, matchCaseId, matchCaseVobs,
+    directoryPartners, insuranceDropdownOptions, partnerInsuranceOptions, orgProfileInsuranceOptions, draftMatchProfile, matchFormIsSample, matchCaseId,
+    matchCaseVobs,
     bedOptions, credentialIndex, placement, openPlacementCompare,
   };
 }

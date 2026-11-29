@@ -7,6 +7,8 @@ import { fetchOrgDirectoryProfile, submitPartnerToDirectory, upsertOrgDirectoryP
 import { PRIVATE_PAY_ONLY } from '../../lib/directory-submission';
 import { parseWholeDollars, WHOLE_DOLLARS_HINT } from '../../lib/business';
 import { createPartner, isServerUnreachable, updatePartner } from '../../lib/store';
+import { countUse } from '../../lib/usage';
+import { blockedForSample } from '../../lib/SampleGuardNotice';
 import type { OrgProfileForm, PartnerForm } from '../types';
 import { makeEmptyOrgProfileForm, makeEmptyPartnerForm, orgProfileFormFromListing } from '../helpers/forms';
 import { localDateStamp } from '../helpers/dates';
@@ -16,6 +18,7 @@ import type { SessionStateModel, SnapshotSyncModel } from './session';
 import type { NetworkStateModel } from './network';
 import type { CaseStateModel } from './cases';
 import type { WorkspaceStateModel } from './workspace';
+import type { SampleStateModel } from './samples';
 import type { PacketActionsModel } from './packets';
 import type { OutreachActionsModel } from './outreach';
 
@@ -51,6 +54,7 @@ export function usePartnerActions(
   caseState: CaseStateModel,
   directoryState: DirectoryStateModel,
   workspaceState: WorkspaceStateModel,
+  sampleState: SampleStateModel,
   snapshotSync: SnapshotSyncModel,
   packetActions: PacketActionsModel,
   outreachActions: OutreachActionsModel,
@@ -66,6 +70,7 @@ export function usePartnerActions(
     partnerForm, setPartnerForm, directorySubmitBusy, setDirectorySubmitBusy,
   } = directoryState;
   const { setShowWorkspace, workspaceVisitRef } = workspaceState;
+  const { sampleIdx } = sampleState;
   const { syncDerived, settleOptimisticWrite, mutationSlotAvailable } = snapshotSync;
   const { beginShareSheet } = packetActions;
   const { scheduleFirstPartnerFollowUp } = outreachActions;
@@ -185,6 +190,10 @@ export function usePartnerActions(
       globalListingStatus: existing?.globalListingStatus,
       directoryRejectedAt: existing?.directoryRejectedAt,
       directoryReviewNote: existing?.directoryReviewNote,
+      // Sample workspace: an edited sample program is still a sample one on
+      // screen (the badge, the guards, matching). Server-owned like the
+      // directory link above, and never sent: store.ts writes named columns.
+      ...(existing?.isSample ? { isSample: true as const } : {}),
     };
     const nextPartners = existing
       ? partners.map((item) => item.id === partner.id ? partner : item)
@@ -208,7 +217,10 @@ export function usePartnerActions(
       'The partner',
     ).then((saved) => {
       // Follow-up timeline: a new partner's first follow-up is due a day out.
-      if (saved && !existing) scheduleFirstPartnerFollowUp(partner.id);
+      if (saved && !existing) {
+        countUse('partner_added');
+        scheduleFirstPartnerFollowUp(partner.id);
+      }
     });
   }
 
@@ -217,6 +229,8 @@ export function usePartnerActions(
   // on completeness (suggest_global_listing); the button only shows when the
   // mirrored rule says the partner is ready.
   async function submitPartnerForDirectory(partner: Partner) {
+    // A sample program never goes to the shared Directory.
+    if (blockedForSample('directory', { partner }, sampleIdx)) return;
     if (directorySubmitBusy) return;
     // A save still in flight may be the very partner being submitted, and the
     // server reviews its own copy — so queued edits have to land first.
@@ -238,6 +252,7 @@ export function usePartnerActions(
         Alert.alert('Already in your list', 'Another entry in your list is already linked to this directory listing, so this one stays in your list only.');
         return;
       }
+      countUse('directory_submitted');
       // Only the link fields change, applied to the list as it stands now:
       // anything saved or refreshed during the request is kept.
       const link: Pick<Partner, 'globalPartnerId' | 'globalListingStatus' | 'directoryRejectedAt' | 'directoryReviewNote'> = {
@@ -337,6 +352,7 @@ export function usePartnerActions(
         description: orgProfileForm.description,
       });
       if (activeUserIdRef.current !== userId) return;
+      countUse('directory_submitted');
       closeOrgProfileForm();
       // The alert waits for the form to finish closing, so iOS can show it.
       const say = (title: string, body: string) => afterSheetCloses(() => Alert.alert(title, body), { ifScreenBusy: 'ignore' });

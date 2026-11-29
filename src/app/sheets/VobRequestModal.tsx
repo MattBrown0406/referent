@@ -1,6 +1,8 @@
 import { KeyboardAvoidingView, Modal, Platform, SafeAreaView, ScrollView, Text, TouchableOpacity, View } from 'react-native';
 import { type PartnerPlanStatus, isVobAnswered, planStatusLine, sortPlanStatuses } from '../../lib/insurance';
 import { CaseRecord } from '../../lib/cases';
+import SampleBadge from '../../lib/SampleBadge';
+import { caseIsSample, partnerIsSample, partnersForMatch } from '../../lib/sample-data';
 import { LIST_ROWS_SHOWN } from '../constants';
 import { styles } from '../styles';
 import { COLORS } from '../theme';
@@ -11,10 +13,13 @@ import type { AppModel } from '../useAppModel';
 
 export function VobRequestModal(app: AppModel, record: CaseRecord) {
   const {
-    partners, referralMatches, benefitsByCase, vobsByCase, vobForm, setVobForm, vobRowLimit, setVobRowLimit, planStatuses, partnerById,
-    planStatusFor, submitVobRequest,
+    partners: allPartners, referralMatches, benefitsByCase, vobsByCase, vobForm, setVobForm, vobRowLimit, setVobRowLimit, planStatuses, partnerById,
+    planStatusFor, submitVobRequest, sampleIdx,
   } = app;
   if (!vobForm) return null;
+  // Sample workspace: a real family is never offered a sample program here,
+  // and a sample case sees only sample programs (the server refuses the mix).
+  const partners = partnersForMatch(allPartners, caseIsSample(record, sampleIdx));
   const close = () => setVobForm(null);
   const plan = benefitsByCase[record.id] ?? null;
   const linked = referralMatches.find((item) => item.id === record.matchProfileId) || referralMatches.find((item) => item.caseId === record.id);
@@ -60,6 +65,7 @@ export function VobRequestModal(app: AppModel, record: CaseRecord) {
                     <View style={[styles.followUpIcon, { width: 30, height: 30 }]}><AppIcon name={selected ? 'radio-button-on' : 'radio-button-off'} size={17} color={selected ? COLORS.forest : COLORS.gray} /></View>
                     <View style={{ flex: 1 }}>
                       <Text style={styles.touchLogTitle}>{item.organization}</Text>
+                      <SampleBadge sample={partnerIsSample(partner, sampleIdx)} style={styles.sampleBadgeBelow} />
                       <Text style={styles.touchLogNote}>
                         {[partner ? `${partner.city}, ${partner.state}` : '', line ? line.text : '', open ? 'VOB already open' : ''].filter(Boolean).join(' · ')}
                       </Text>

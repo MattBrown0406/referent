@@ -36,6 +36,7 @@ import {
 } from './match-explanation';
 import type { ProgramScore } from './matching';
 import { aiKeysSupported, getAnthropicKey } from './outreach-api';
+import { countUse } from './usage';
 import { WEB_PAGE } from './web-layout';
 
 const COLORS = {
@@ -82,9 +83,12 @@ export default function MatchExplanationSheet({ visible, userId, profile, ranked
   explanationRef.current = explanation;
 
   // A fresh explanation each time the sheet opens.
+  const countedOpenRef = useRef(false);
   useEffect(() => {
     openingRef.current += 1;
-    if (!visible) return;
+    if (!visible) { countedOpenRef.current = false; return; }
+    // Once per open: not again if the account behind an open sheet changes.
+    if (!countedOpenRef.current) { countedOpenRef.current = true; countUse('explain_opened'); }
     const opening = openingRef.current;
     setCount(EXPLAIN_DEFAULT);
     setRewrite(null);
@@ -168,6 +172,7 @@ export default function MatchExplanationSheet({ visible, userId, profile, ranked
         return;
       }
       const result = await requestExplanationRewrite(facts, key);
+      countUse('ai_draft');
       if (opening !== openingRef.current) return;
       const made = { ...result, madeFrom: JSON.stringify(facts) };
       if (!rewriteMatches(explanationRef.current, made)) {
@@ -197,6 +202,7 @@ export default function MatchExplanationSheet({ visible, userId, profile, ranked
     if (added) setText(body);
     try {
       await Share.share({ message: body });
+      countUse('explain_shared');
       if (added) setMessage({ ok: true, text: 'A disclosure you removed was added back: it must go to the family.' });
     } catch {
       setMessage({ ok: false, text: 'Could not open sharing. Copy the text instead.' });
@@ -209,6 +215,7 @@ export default function MatchExplanationSheet({ visible, userId, profile, ranked
     if (added) setText(body);
     try {
       await Clipboard.setStringAsync(body);
+      countUse('explain_shared');
       setMessage({ ok: true, text: added ? 'Copied. A disclosure you removed was added back: it must go to the family.' : 'Copied.' });
     } catch {
       setMessage({ ok: false, text: 'Could not copy. Select the text and copy it instead.' });

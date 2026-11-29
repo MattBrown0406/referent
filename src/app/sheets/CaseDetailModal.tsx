@@ -8,6 +8,9 @@ import { DEFAULT_STAY_DAYS } from '../../lib/family-cost';
 import FamilyCostPanel from '../../lib/FamilyCostPanel';
 import LevelOfCareCard from '../../lib/LevelOfCareCard';
 import ProgramReferralCard from '../../lib/ProgramReferralCard';
+import SampleBadge from '../../lib/SampleBadge';
+import SampleGuardNotice, { blockedForSample } from '../../lib/SampleGuardNotice';
+import { caseIsSample, partnersForMatch, sampleSendBlock } from '../../lib/sample-data';
 import { CaseEventKind } from '../../lib/cases';
 import { CASE_STATUS_COLORS, CASE_STATUSES, PAYMENT_STATUSES } from '../constants';
 import { makeEmptyCaseContactForm } from '../helpers/forms';
@@ -50,7 +53,7 @@ export function CaseDetailModal({ app }: { app: AppModel }) {
     notePendingCaseField, takePendingCaseField, commitCaseSummary, commitCaseQuoted, commitCasePaid, flushPendingCaseFields, closeCase,
     openBenefitsEditor, openVobRequest, openVobAnswer, changeCaseStatus, selectCasePaymentStatus, removeCaseContact, openOutreachForCase,
     contactAction, addTimelineEntry, pickCaseDocument, viewCaseDocument, removeCaseDocument, startMatchForCase, teamWorkspace, pickCaseAssignee,
-    pickFollowUpAssignee, followUpAssigneeLabel, timelineMetaLine, openCaseNextStep,
+    pickFollowUpAssignee, followUpAssigneeLabel, timelineMetaLine, openCaseNextStep, sampleIdx,
   } = app;
   if (!activeCase) return null;
   // iOS cannot reliably present a second sibling React Native <Modal> while
@@ -69,6 +72,9 @@ export function CaseDetailModal({ app }: { app: AppModel }) {
   if (assessmentCaseId === activeCase.id) return LevelOfCareModal(app, activeCase);
   if (familyAssessmentCaseId === activeCase.id) return FamilyAssessmentModal(app, activeCase);
   const record = activeCase;
+  // Sample workspace: a fictional case. It is marked, and nothing is sent or
+  // kept for it (family assessment, files, contract and payment links).
+  const sampleCase = caseIsSample(record, sampleIdx);
   const colors = CASE_STATUS_COLORS[record.status];
   const linkedFollowUps = followUps
     .filter((item) => item.caseId === record.id && item.status === 'open')
@@ -102,6 +108,7 @@ export function CaseDetailModal({ app }: { app: AppModel }) {
             {/* Header: title, status picker chip, payment row, summary */}
             <View style={styles.profileHero}>
               <Text style={styles.profileOrg}>{record.title}</Text>
+              <SampleBadge sample={sampleCase} style={styles.sampleBadgeCentered} />
               <View style={styles.profileMeta}>
                 <TouchableOpacity
                   accessibilityLabel={`Status: ${record.status}. Tap to change.`}
@@ -295,7 +302,12 @@ export function CaseDetailModal({ app }: { app: AppModel }) {
             <TouchableOpacity
               accessibilityRole="button"
               accessibilityLabel="Family assessment: send the family a private intake link, or read their answers"
-              onPress={() => { flushPendingCaseFields(); setFamilyAssessmentCaseId(record.id); }}
+              onPress={() => {
+                // No assessment link goes out for a sample case.
+                if (blockedForSample('family_assessment', { case: record }, sampleIdx)) return;
+                flushPendingCaseFields();
+                setFamilyAssessmentCaseId(record.id);
+              }}
               style={styles.infoCard}
             >
               <View style={styles.caseSectionHeader}>
@@ -391,7 +403,7 @@ export function CaseDetailModal({ app }: { app: AppModel }) {
                     <FamilyCostPanel
                       plan={plan}
                       requests={requests}
-                      partners={partners}
+                      partners={partnersForMatch(partners, sampleCase)}
                       insurance={linkedMatch?.insurance || plan?.carrier || ''}
                       assignedPartnerId={linkedMatch?.assignedPartnerId}
                       days={costDaysByCase[record.id] ?? DEFAULT_STAY_DAYS}
@@ -404,7 +416,10 @@ export function CaseDetailModal({ app }: { app: AppModel }) {
               );
             })()}
 
-            <CaseIntegrationPanel record={record} integrations={businessData.integrations} onChanged={refreshBusiness} />
+            {/* Contract and payment links: never for a sample case (the reason shows in their place). */}
+            {sampleCase
+              ? <SampleGuardNotice message={sampleSendBlock('contract', { case: record }, sampleIdx)} style={styles.sampleNotice} />
+              : <CaseIntegrationPanel record={record} integrations={businessData.integrations} onChanged={refreshBusiness} />}
 
             <View style={[styles.infoCard, { marginTop: 12 }]}>
               <Text style={styles.infoTitle}>Summary</Text>
@@ -510,6 +525,8 @@ export function CaseDetailModal({ app }: { app: AppModel }) {
             <View style={styles.caseSectionHeader}>
               <Text style={styles.infoTitleStandalone}>Documents</Text>
             </View>
+            {/* No file is kept on a sample case (the add button says why too). */}
+            <SampleGuardNotice message={sampleSendBlock('document', { case: record }, sampleIdx)} style={styles.sampleNotice} />
             <View style={styles.caseDocAddRow}>
               <TextInput
                 value={docLabel}

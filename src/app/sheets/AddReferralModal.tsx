@@ -1,6 +1,8 @@
 import { FlatList, KeyboardAvoidingView, Modal, Platform, SafeAreaView, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { financialRelationshipLabel, placementReasonOptions, ReferralDirection } from '../../data';
 import { hasFinancialRelationship } from '../../lib/matching';
+import SampleBadge from '../../lib/SampleBadge';
+import { matchIsSample, partnerIsSample, partnersForMatch } from '../../lib/sample-data';
 import { ASSIGN_REFERRAL_OUTCOMES, LOG_REFERRAL_OUTCOMES } from '../constants';
 import { styles } from '../styles';
 import { COLORS } from '../theme';
@@ -12,10 +14,15 @@ import type { AppModel } from '../useAppModel';
 
 export function AddReferralModal({ app }: { app: AppModel }) {
   const {
-    partners, referralMatches, showAddReferral, setShowAddReferral, activeReferralMatchId, setActiveReferralMatchId, referralForm, setReferralForm,
-    pendingPlacement, placementReason, setPlacementReason, placementReasonNote, setPlacementReasonNote, placementRankFor, addReferral,
+    partners: allPartners, referralMatches, showAddReferral, setShowAddReferral, activeReferralMatchId, setActiveReferralMatchId, referralForm,
+    setReferralForm, pendingPlacement, placementReason, setPlacementReason, placementReasonNote, setPlacementReasonNote, placementRankFor,
+    addReferral, sampleIdx,
   } = app;
   const matchedReferral = referralMatches.find((item) => item.id === activeReferralMatchId);
+  // Sample workspace: assigning a match offers programs of its own kind only
+  // (a real family is never assigned a sample program). A referral logged by
+  // hand may name any partner.
+  const partners = matchedReferral ? partnersForMatch(allPartners, matchIsSample(matchedReferral, sampleIdx)) : allPartners;
   const closeReferralModal = () => {
     setShowAddReferral(false);
     setActiveReferralMatchId(null);
@@ -50,7 +57,7 @@ export function AddReferralModal({ app }: { app: AppModel }) {
               horizontal
               data={partners.slice().sort((a, b) => Number(b.id === referralForm.partnerId) - Number(a.id === referralForm.partnerId))}
               keyExtractor={(partner) => partner.id}
-              renderItem={({ item: partner }) => <TouchableOpacity onPress={() => setReferralForm({ ...referralForm, partnerId: partner.id })} style={[styles.partnerPick, referralForm.partnerId === partner.id && styles.partnerPickActive]}><Initials name={partner.organization} size={34} /><Text numberOfLines={2} style={[styles.partnerPickText, referralForm.partnerId === partner.id && styles.partnerPickTextActive]}>{partner.organization}</Text></TouchableOpacity>}
+              renderItem={({ item: partner }) => <TouchableOpacity onPress={() => setReferralForm({ ...referralForm, partnerId: partner.id })} style={[styles.partnerPick, referralForm.partnerId === partner.id && styles.partnerPickActive]}><Initials name={partner.organization} size={34} /><Text numberOfLines={2} style={[styles.partnerPickText, referralForm.partnerId === partner.id && styles.partnerPickTextActive]}>{partner.organization}</Text><SampleBadge sample={partnerIsSample(partner, sampleIdx)} style={styles.sampleBadgeInRow} /></TouchableOpacity>}
               initialNumToRender={8}
               maxToRenderPerBatch={8}
               windowSize={5}

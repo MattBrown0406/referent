@@ -129,9 +129,29 @@ does now.
   `Navigation.tsx`.
 - Tests: `scripts/case-hub-test.mjs` (in `npm test`).
 
-For whoever adds usage counts: a match now starts in `startMatchForCase`
-(from a case), `openQuickMatch` (Home) and `startNewReferralMatch` ("Start
-over" on a quick match); it is saved in `saveCurrentReferralMatch` only.
+Usage counts (wired on `feat/wire-1.5`, `docs/USAGE_COUNTS.md`): a match
+start is counted in `startMatchForCase` (from a case), `openQuickMatch`
+(Home) and `startNewReferralMatch` ("Start over" on a quick match); a save
+is counted in `saveCurrentReferralMatch` only.
+
+Sample workspace (wired on `feat/wire-1.5`, `docs/SAMPLE_WORKSPACE.md`):
+
+- `casesToAttach` never lists a sample case, so "Which case is this for?"
+  cannot put one of the practice's own matches on a case that "Remove
+  sample data" takes away. `attachMatchToCase` refuses the same pair however
+  the case was picked.
+- The Match screen shows the Sample badge for a sample case's match, and
+  that match ranks sample programs only. A Quick match (never sample) ranks
+  the practice's own programs only: the rule is in `rankPrograms`
+  (`src/lib/matching.ts`), and nothing in the screens filters a second time.
+- Ask programs, Send packet and Assign & refer stop with the sample notice
+  for a sample match, case or program. Each guard comes after the "needs a
+  case" check, so the order this document describes is unchanged.
+- The Placement card, Placements in progress and Matches without a case
+  show the badge on a sample row.
+- "Changes not saved yet" no longer shows for a saved match that has a
+  budget beside an insurance plan (the sample match does): the form keeps a
+  budget only for cash pay, so that is not an edit (`matchFormEdited`).
 
 ## App Store screenshots to re-shoot
 

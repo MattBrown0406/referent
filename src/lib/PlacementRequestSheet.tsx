@@ -62,6 +62,7 @@ import {
   type ReviewedRequest,
   type SendKey,
 } from './placement-requests';
+import { countUse } from './usage';
 import { WEB_PAGE } from './web-layout';
 
 // "Ask programs": from a saved match's ranked results, send ONE
@@ -356,6 +357,8 @@ export default function PlacementRequestSheet({ request, senderName, onClose, on
       keepSendKey(match.id, NEW_SEND_KEY);
       setSent(view);
       setStage('sent');
+      // The request went out as reviewed (not a replay of a closed one, not a conflict).
+      countUse('placement_request_sent');
     } catch (error) {
       if (generationRef.current !== generation) return;
       setStage('review');

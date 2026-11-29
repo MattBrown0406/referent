@@ -10,6 +10,9 @@ import { matchCriteriaLine, matchStatusLine, placementsInProgress } from '../../
 import { type TodayScope, formatWaiting, minutesWaiting, TodayCard } from '../../lib/today';
 import { pendingLeadLabel } from '../../lib/pending-leads';
 import { isOpenCase } from '../../lib/cases';
+import SampleBadge from '../../lib/SampleBadge';
+import SampleBanner from '../../lib/SampleBanner';
+import { caseIsSample, matchIsSample, partnerIsSample, referralIsSample, todayCardIsSample } from '../../lib/sample-data';
 import type { TodayListSection } from '../types';
 import { TODAY_ROWS_SHOWN, CASE_STATUS_COLORS } from '../constants';
 import { relativeActivity, currentDateLabel } from '../helpers/dates';
@@ -46,7 +49,7 @@ export function renderLeadClock(app: AppModel, lead: NonNullable<TodayCard['lead
 // actions reachable in one tap + one sheet.
 // A case with no open step: open it, call, or set the next step at once.
 export function NoNextStepRow(app: AppModel, { card }: { card: TodayCard }) {
-  const { caseById, teamWorkspace, cardAssigneeLabel, openCaseById, openNextStepForCase, cardContactAction } = app;
+  const { caseById, teamWorkspace, cardAssigneeLabel, openCaseById, openNextStepForCase, cardContactAction, sampleIdx } = app;
   const record = card.caseId ? caseById.get(card.caseId) : undefined;
   return (
     <View style={[styles.todayRow, styles.todayRowOverdue]}>
@@ -56,6 +59,7 @@ export function NoNextStepRow(app: AppModel, { card }: { card: TodayCard }) {
       <View style={styles.todayRowBody}>
         <TouchableOpacity activeOpacity={0.7} onPress={() => { if (card.caseId) openCaseById(card.caseId); }}>
           <Text numberOfLines={2} style={styles.todayRowTitle}>{card.title}</Text>
+          <SampleBadge sample={todayCardIsSample(card, sampleIdx)} style={styles.sampleBadgeBelow} />
           {card.subtitle ? <Text numberOfLines={1} style={styles.todayRowMeta}>{card.subtitle}</Text> : null}
           {teamWorkspace && cardAssigneeLabel(card) ? <Text style={styles.todayRowMeta}>{cardAssigneeLabel(card)}</Text> : null}
         </TouchableOpacity>
@@ -75,7 +79,7 @@ export function NoNextStepRow(app: AppModel, { card }: { card: TodayCard }) {
 export function TodayCardRow(app: AppModel, { card, overdue }: { card: TodayCard; overdue?: boolean }) {
   const {
     partners, setSelectedPartner, setSnoozeCard, openOutreachForCard, teamWorkspace, caseAssignee, cardAssigneeLabel, takeLead, openCaseById,
-    openDoneSheet, cardContactAction,
+    openDoneSheet, cardContactAction, sampleIdx,
   } = app;
   const openLinked = () => {
     if (card.caseId) openCaseById(card.caseId);
@@ -92,6 +96,7 @@ export function TodayCardRow(app: AppModel, { card, overdue }: { card: TodayCard
       <View style={styles.todayRowBody}>
         <TouchableOpacity activeOpacity={card.caseId || card.partnerId ? 0.7 : 1} onPress={openLinked}>
           <Text numberOfLines={2} style={styles.todayRowTitle}>{card.title}</Text>
+          <SampleBadge sample={todayCardIsSample(card, sampleIdx)} style={styles.sampleBadgeBelow} />
           {overdue ? <Text style={styles.todayOverdueBadge}>{card.daysOverdue} {card.daysOverdue === 1 ? 'day' : 'days'} overdue</Text> : null}
           {card.lead ? renderLeadClock(app, card.lead) : null}
           {card.subtitle ? <Text numberOfLines={1} style={styles.todayRowMeta}>{card.subtitle}</Text> : null}
@@ -165,7 +170,7 @@ const PLACEMENT_ROWS_SHOWN = 8;
 // work under way (case title, Matching / Referred to a program, answers N of
 // M); a row opens the case file, where Find programs is.
 export function PlacementsInProgressSection({ app }: { app: AppModel }) {
-  const { cases, casePlacements, activeUserId, teamWorkspace, todayScope, setTab, openCaseById } = app;
+  const { cases, casePlacements, activeUserId, teamWorkspace, todayScope, setTab, openCaseById, sampleIdx } = app;
   const rows = placementsInProgress({ cases, placements: casePlacements, now: new Date(), mine: teamWorkspace && todayScope === 'mine' ? activeUserId : null });
   if (!rows.length) return null;
   const more = rows.length - PLACEMENT_ROWS_SHOWN;
@@ -183,6 +188,7 @@ export function PlacementsInProgressSection({ app }: { app: AppModel }) {
           >
             <View style={{ flex: 1 }}>
               <Text numberOfLines={1} style={styles.credentialWatchName}>{row.title}</Text>
+              <SampleBadge sample={caseIsSample({ id: row.caseId }, sampleIdx)} style={styles.sampleBadgeBelow} />
               <Text numberOfLines={1} style={styles.credentialWatchLine}>{row.status}{row.answers ? ` · ${row.answers}` : ''}</Text>
             </View>
             <AppIcon name="chevron-forward" size={16} color={COLORS.gray} />
@@ -203,7 +209,7 @@ export function PlacementsInProgressSection({ app }: { app: AppModel }) {
 // to a case). Listed here once, each to attach to a case or remove. Nothing
 // removes or changes them on its own.
 export function MatchesWithoutCaseSection({ app }: { app: AppModel }) {
-  const { orphanMatches, partnerById, openAttachCase, removeReferralMatch } = app;
+  const { orphanMatches, partnerById, openAttachCase, removeReferralMatch, sampleIdx } = app;
   if (!orphanMatches.length) return null;
   return (
     <View style={styles.todaySection}>
@@ -213,6 +219,7 @@ export function MatchesWithoutCaseSection({ app }: { app: AppModel }) {
         {orphanMatches.map((item) => (
           <View key={item.id} style={styles.orphanMatchRow}>
             <Text numberOfLines={1} style={styles.credentialWatchName}>{item.clientLabel}</Text>
+            <SampleBadge sample={matchIsSample(item, sampleIdx)} style={styles.sampleBadgeBelow} />
             <Text numberOfLines={1} style={styles.credentialWatchLine}>{matchStatusLine(item, item.assignedPartnerId ? partnerById.get(item.assignedPartnerId)?.organization : undefined)} · {matchCriteriaLine(item)}</Text>
             <View style={styles.orphanMatchActions}>
               <TouchableOpacity accessibilityLabel={`Attach ${item.clientLabel} to a case`} accessibilityRole="button" style={styles.savedMatchAnswersButton} onPress={() => openAttachCase({ kind: 'saved', matchId: item.id }, 'orphan')}>
@@ -238,7 +245,7 @@ export function HomeScreen({ app }: { app: AppModel }) {
     setTab, partners, setSelectedPartner, cases, todayRowLimits, showHomeMore, setShowHomeMore, setShowQuickAdd, setShowNewLead, leadRetries,
     setLeadSheetRetry, setTodayScopeChoice, setShowDayReview, setDayReviewRecorder, fieldyWaiting, waitingRecorder, waitingLine, totals,
     lastReferralByPartner, credentialWatch, partnerById, recentReferrals, openReferral, openCase, teamWorkspace, todayScope, todaySections,
-    openNewLeadSheet, todayCounts, openQuickMatch,
+    openNewLeadSheet, todayCounts, openQuickMatch, activeUserId, sampleIdx, showSampleBanner, afterSamplesRemoved,
   } = app;
   const loadLine = todayCounts.actions === 0
     ? 'Nothing on the list — enjoy the quiet, or add something below.'
@@ -255,6 +262,8 @@ export function HomeScreen({ app }: { app: AppModel }) {
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent} refreshControl={renderRefreshControl({ app })}>
         {renderHeader(app)}
         {renderRefreshNotice({ app })}
+        {/* Sample workspace: while any sample row is left, one line and "Remove sample data" (it asks first). */}
+        <SampleBanner key={activeUserId} visible={showSampleBanner} userId={activeUserId} onRemoved={() => afterSamplesRemoved(activeUserId)} style={styles.sampleBanner} />
         <View style={styles.welcomeRow}>
           <Text style={styles.eyebrow}>{currentDateLabel()}</Text>
           <View style={styles.heroRow}>
@@ -419,6 +428,7 @@ export function HomeScreen({ app }: { app: AppModel }) {
                 >
                   <View style={{ flex: 1 }}>
                     <Text style={styles.credentialWatchName}>{item.name}</Text>
+                    <SampleBadge sample={partnerIsSample({ id: item.partnerId }, sampleIdx)} style={styles.sampleBadgeBelow} />
                     <Text style={item.worst === 'expired' ? styles.credentialWatchLineExpired : styles.credentialWatchLine}>{item.lines.join(' · ')}</Text>
                   </View>
                   <AppIcon name="chevron-forward" size={16} color={COLORS.gray} />
@@ -465,6 +475,7 @@ export function HomeScreen({ app }: { app: AppModel }) {
                         <View style={[styles.followUpIcon, { backgroundColor: colors.bg }]}><AppIcon name="folder" size={16} color={colors.fg} /></View>
                         <View style={{ flex: 1 }}>
                           <Text style={styles.followUpTitle} numberOfLines={1}>{record.title}</Text>
+                          <SampleBadge sample={caseIsSample(record, sampleIdx)} style={styles.sampleBadgeBelow} />
                           <Text style={styles.followUpMeta}>{record.status} · active {relativeActivity(record.updatedAt)}</Text>
                         </View>
                         <AppIcon name="chevron-forward" size={16} color={COLORS.gray} />
@@ -489,6 +500,7 @@ export function HomeScreen({ app }: { app: AppModel }) {
                   <Initials name={partner.organization} size={36} />
                   <View style={{ flex: 1 }}>
                     <Text style={styles.returnPartnerName}>{partner.organization}</Text>
+                    <SampleBadge sample={partnerIsSample(partner, sampleIdx)} style={styles.sampleBadgeBelow} />
                     <Text numberOfLines={1} style={styles.returnPartnerType}>{partnerActivityLine(partner, lastReferralByPartner[partner.id])}</Text>
                   </View>
                   <AppIcon name="chevron-forward" size={16} color={COLORS.gray} />
@@ -508,6 +520,7 @@ export function HomeScreen({ app }: { app: AppModel }) {
                     </View>
                     <View style={{ flex: 1 }}>
                       <Text style={styles.activityTitle}>{referral.direction} · {referral.clientLabel}</Text>
+                      <SampleBadge sample={referralIsSample(referral, sampleIdx)} style={styles.sampleBadgeBelow} />
                       <Text style={styles.activityBody} numberOfLines={1}>{partner.organization}</Text>
                     </View>
                     <View style={{ alignItems: 'flex-end' }}>

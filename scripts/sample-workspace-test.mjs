@@ -7,7 +7,7 @@
 //     transit-safe and its content is fictional.
 // The database side is supabase/tests/sample_workspace_test.sql.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -161,6 +161,15 @@ check('the Directory, files and contracts have their own words', [
   'This is sample data: add a real program to share it with the Directory',
   'This is sample data: add a real case to keep files',
   'This is sample data: add a real case to link a contract or payment',
+]);
+check('a benefits check that pairs a sample row with a real one has its own words', [
+  sample.sampleSendBlock('benefits_check', { case: cases[2], partner: partners[0] }),
+  sample.sampleSendBlock('benefits_check', { case: cases[0], partner: partners[2] }),
+  sample.sampleSendBlock('benefits_check', { case: cases[2], partner: partners[2] }),
+], [
+  'This is sample data: use a real case and a real program for a benefits check',
+  'This is sample data: use a real case and a real program for a benefits check',
+  null,
 ]);
 check('the copy Matt approved', [sample.SAMPLE_BADGE_LABEL, sample.SAMPLE_BANNER_TEXT, sample.SAMPLE_REMOVE_LABEL],
   ['Sample', 'These are sample cases so you can look around.', 'Remove sample data']);
@@ -324,7 +333,132 @@ ok('the Center Portal sign-up (programs) sends no marker', !/sample_workspace/.t
 ok('joining another practice removes the samples first', /org_move_workspace_rows[\s\S]{0,200}BEGIN\s+PERFORM public\.sample_delete_rows\(p_from\);/.test(migration));
 ok('the App Review seed script is untouched by sample rows: it never sets is_sample', !/is_sample/.test(read('supabase/preflight/app_review_demo_account.sql')));
 
-// ─── Wiring: the doc says where each piece goes ─────────────────────────────
+// ─── Wiring: on the screens ─────────────────────────────────────────────────
+// The Create account form already sends the marker, so every screen that
+// lists a case, a program, a follow-up, a referral or a match shows the
+// badge, the banner is on Home, and each send the server refuses for a
+// sample row is stopped in the app first (docs/SAMPLE_WORKSPACE.md, WIRING).
+const MODEL = 'src/app/model';
+// A function's text, from `function name(` to the closing brace at its own indentation.
+function fn(file, name) {
+  const source = read(file);
+  const start = source.indexOf(`function ${name}(`);
+  assert.ok(start >= 0, `${file}: function ${name} is there`);
+  const lineStart = source.lastIndexOf('\n', start) + 1;
+  const indent = source.slice(lineStart, start).match(/^[ \t]*/)[0];
+  const end = source.indexOf(`\n${indent}}\n`, start);
+  return source.slice(start, end + indent.length + 2);
+}
+const count = (source, pattern) => (source.match(pattern) || []).length;
+
+// One index for every screen, worked out from the five lists.
+const samplesModel = read(`${MODEL}/samples.ts`);
+ok('one sample index, from the lists as loaded', /const sampleIdx = useMemo\(\s*\(\) => sampleIndex\(\{ partners, cases, referrals, referralMatches, followUps \}\),\s*\[partners, cases, referrals, referralMatches, followUps\],\s*\);/.test(samplesModel));
+ok('the banner shows while anything is sample', /const showSampleBanner = sampleIdx\.cases\.size \+ sampleIdx\.partners\.size \+ sampleIdx\.followUps\.size\s*\+ sampleIdx\.referrals\.size \+ sampleIdx\.matches\.size > 0;/.test(samplesModel));
+const appModel = read('src/app/useAppModel.ts');
+ok('the app model holds it and every screen gets it', /const sampleState = useSampleState\(networkState, caseState\);/.test(appModel) && /\.\.\.sampleState,/.test(appModel) && /\.\.\.sampleActions,/.test(appModel));
+ok('no sample state is kept apart from the lists (an account switch empties it with them)', !/useState/.test(samplesModel));
+
+// The Home banner and "Remove sample data".
+const home = read('src/app/screens/HomeScreen.tsx');
+ok('the banner is on Home, under the refresh notice, above Today',
+  /\{renderRefreshNotice\(\{ app \}\)\}\s*(\{\/\*[^\n]*\*\/\}\s*)?<SampleBanner key=\{activeUserId\} visible=\{showSampleBanner\} userId=\{activeUserId\} onRemoved=\{\(\) => afterSamplesRemoved\(activeUserId\)\} style=\{styles\.sampleBanner\} \/>\s*<View style=\{styles\.welcomeRow\}>/.test(home));
+check('...and nowhere else', ['App.tsx', ...['screens', 'sheets', 'components'].flatMap((dir) => readdirSync(path.join(repoRoot, 'src/app', dir)).map((name) => `src/app/${dir}/${name}`))]
+  .filter((file) => /<SampleBanner\b/.test(read(file))), ['src/app/screens/HomeScreen.tsx']);
+const banner = read('src/lib/SampleBanner.tsx');
+ok('Remove asks first, and tells the app only after the server has removed them',
+  /Alert\.alert\(SAMPLE_REMOVE_CONFIRM_TITLE, SAMPLE_REMOVE_CONFIRM_BODY, \[\s*\{ text: 'Cancel', style: 'cancel' \},\s*\{ text: 'Remove', style: 'destructive', onPress: \(\) => \{ void remove\(\); \} \},/.test(banner)
+  && /const removed = await removeSampleData\(userId\);\s*await onRemoved\(removed\);/.test(banner));
+const removed = fn(`${MODEL}/samples.ts`, 'afterSamplesRemoved');
+ok('after the removal: only for the account that asked, counted once', /^function afterSamplesRemoved\(initiatingUserId: string\) \{\s*if \(!initiatingUserId \|\| activeUserIdRef\.current !== initiatingUserId\) return;\s*countUse\('sample_removed'\);/.test(removed) && count(removed, /countUse\(/g) === 1);
+for (const [setter, test] of [
+  ['setPartners', 'partnerIsSample'], ['setCases', 'caseIsSample'], ['setReferrals', 'referralIsSample'], ['setReferralMatches', 'matchIsSample'],
+  ['setFollowUps', 'followUpIsSample'], ['setTouches', 'touchIsSample'], ['setAllCaseContacts', 'contactIsSample'],
+]) ok(`the samples leave the screen at once: ${setter}`, removed.includes(`${setter}(drop((item) => ${test}(item, idx)));`));
+ok('a refresh that read before the removal cannot paint them back, and the server copy is read again',
+  removed.indexOf('localChangeSerialRef.current += 1;') > 0 && removed.indexOf('localChangeSerialRef.current += 1;') < removed.indexOf('setPartners(')
+  && /refreshAfterServerChange\(\);\s*\}\s*$/.test(removed));
+ok('a sample case, program or match that is open closes with them',
+  /if \(now\.activeCaseId && idx\.cases\.has\(now\.activeCaseId\.toLowerCase\(\)\)\) \{[\s\S]{0,300}now\.closeCase\(\);/.test(removed)
+  && /if \(now\.selectedPartner && partnerIsSample\(now\.selectedPartner, idx\)\) setSelectedPartner\(null\);/.test(removed)
+  && /if \(formOnSample\) \{[\s\S]{0,300}applyMatchToForm\(null\);/.test(removed));
+ok('clearing the match form there is not a new match started (no count)', !/startNewReferralMatch|clearQuickMatch|openQuickMatch/.test(removed));
+
+// The badge: every list and every header.
+const BADGES = [
+  ['src/app/screens/HomeScreen.tsx', /<SampleBadge sample=\{todayCardIsSample\(card, sampleIdx\)\}/g, 2, 'Today cards (a step, a stay-in-touch card, a case with no next step)'],
+  ['src/app/screens/HomeScreen.tsx', /<SampleBadge sample=\{caseIsSample\(\{ id: row\.caseId \}, sampleIdx\)\}/g, 1, 'Placements in progress'],
+  ['src/app/screens/HomeScreen.tsx', /<SampleBadge sample=\{matchIsSample\(item, sampleIdx\)\}/g, 1, 'Matches without a case'],
+  ['src/app/screens/HomeScreen.tsx', /<SampleBadge sample=\{partnerIsSample\(\{ id: item\.partnerId \}, sampleIdx\)\}/g, 1, 'Credentials to check'],
+  ['src/app/screens/HomeScreen.tsx', /<SampleBadge sample=\{caseIsSample\(record, sampleIdx\)\}/g, 1, 'Home, Active cases'],
+  ['src/app/screens/HomeScreen.tsx', /<SampleBadge sample=\{partnerIsSample\(partner, sampleIdx\)\}/g, 1, 'Home, Partner activity'],
+  ['src/app/screens/HomeScreen.tsx', /<SampleBadge sample=\{referralIsSample\(referral, sampleIdx\)\}/g, 1, 'Home, Recent activity'],
+  ['src/app/screens/CasesScreen.tsx', /<SampleBadge sample=\{caseIsSample\(record, sampleIdx\)\}/g, 2, 'a case row, and a case in the search results'],
+  ['src/app/screens/DirectoryScreen.tsx', /<PartnerCard partner=\{partner\}[^\n]*sample=\{partnerIsSample\(partner, sampleIdx\)\}/g, 1, 'a program card in Directory'],
+  ['src/app/components/PartnerCard.tsx', /<SampleBadge sample=\{sample\}/g, 1, 'the program card draws it'],
+  ['src/app/screens/ReferralsScreen.tsx', /<SampleBadge sample=\{referralIsSample\(referral, sampleIdx\)\}/g, 1, 'a referral row'],
+  ['src/app/screens/ReferralsScreen.tsx', /<SampleBadge sample=\{partnerIsSample\(partner, sampleIdx\)\}/g, 1, 'Referrals, Partner activity'],
+  ['src/app/screens/MatchScreen.tsx', /<SampleBadge sample=\{matchFormIsSample\}/g, 1, 'the open match'],
+  ['src/app/screens/MatchScreen.tsx', /<SampleBadge sample=\{partnerIsSample\(match\.partner, sampleIdx\)\}/g, 1, 'a ranked program'],
+  ['src/app/sheets/CaseDetailModal.tsx', /<Text style=\{styles\.profileOrg\}>\{record\.title\}<\/Text>\s*<SampleBadge sample=\{sampleCase\}/g, 1, 'the case file header'],
+  ['src/app/sheets/CasePlacementSection.tsx', /<SampleBadge sample=\{matchIsSample\(placement\.match, sampleIdx\)\}/g, 1, 'the case\'s saved match'],
+  ['src/app/sheets/CasePlacementSection.tsx', /<SampleBadge sample=\{referralIsSample\(referral, sampleIdx\)\}/g, 1, 'the case\'s referrals'],
+  ['src/app/sheets/PartnerDetailModal.tsx', /<Text style=\{styles\.profileName\}>\{selectedPartner\.name\}<\/Text>\s*<SampleBadge sample=\{samplePartner\}/g, 1, 'the partner page header'],
+  ['src/app/sheets/QuickAddSheet.tsx', /<SampleBadge sample=\{quickAddForm\.targetType === 'case' \? caseIsSample\(option as CaseRecord, sampleIdx\) : partnerIsSample\(option as Partner, sampleIdx\)\}/g, 1, 'a case or program picked for a new step'],
+  ['src/app/sheets/AddReferralModal.tsx', /<SampleBadge sample=\{partnerIsSample\(partner, sampleIdx\)\}/g, 1, 'a program picked for a referral'],
+  ['src/app/sheets/VobRequestModal.tsx', /<SampleBadge sample=\{partnerIsSample\(partner, sampleIdx\)\}/g, 1, 'a program picked for a benefits check'],
+];
+for (const [file, pattern, times, what] of BADGES) check(`the Sample badge: ${what}`, count(read(file), pattern), times);
+ok('the case file and the partner page ask the index, not only the row', /const sampleCase = caseIsSample\(record, sampleIdx\);/.test(read('src/app/sheets/CaseDetailModal.tsx'))
+  && /const samplePartner = partnerIsSample\(selectedPartner, sampleIdx\);/.test(read('src/app/sheets/PartnerDetailModal.tsx')));
+ok('an edited sample program keeps its mark on screen', /\.\.\.\(existing\?\.isSample \? \{ isSample: true as const \} : \{\}\),/.test(fn(`${MODEL}/directory.ts`, 'savePartner')));
+
+// Matching: the match on the form knows its kind, and every direct prior does too.
+const live = read(`${MODEL}/live.ts`);
+ok('the match on the form is a sample one when it is saved as one or is for a sample case',
+  /const matchFormIsSample = Boolean\(selectedMatchId && sampleIdx\.matches\.has\(selectedMatchId\.toLowerCase\(\)\)\)\s*\|\| Boolean\(matchCaseId && sampleIdx\.cases\.has\(matchCaseId\.toLowerCase\(\)\)\);/.test(live)
+  && /\.\.\.\(matchFormIsSample \? \{ isSample: true \} : \{\}\),\s*\}\), \[[^\]]*matchFormIsSample\]\);/.test(live));
+ok('the ranking is still matching.ts alone (it leaves sample programs out of a real match by itself)',
+  /const matches = useMemo\(\s*\(\) => rankPrograms\(draftMatchProfile, partners, scorecards, bedOptions\),/.test(read(`${MODEL}/lookups.ts`))
+  && !/partnersForMatch/.test(read(`${MODEL}/lookups.ts`)) && !/partnersForMatch/.test(read('src/app/screens/MatchScreen.tsx')));
+const appCode = ['App.tsx', ...readdirSync(path.join(repoRoot, MODEL)).map((name) => `${MODEL}/${name}`)].map(read).join('\n');
+check('no direct trackRecordPrior call is left without the match\'s kind', [count(appCode, /trackRecordPrior\(scorecards\)/g), count(appCode, /trackRecordPrior\(scorecards, matchIsSample\((match|matchProfile), sampleIdx\)\)/g)], [0, 3]);
+ok('a real match with only sample programs on file says why the list is empty', /const onlySamplePrograms = !matchFormIsSample && partners\.length > 0 && partners\.every\(\(partner\) => partnerIsSample\(partner, sampleIdx\)\);/.test(read('src/app/screens/MatchScreen.tsx'))
+  && /Sample programs are not shown for a real family\./.test(read('src/app/screens/MatchScreen.tsx')));
+
+// The guards: the reason is shown in place of the sheet, before anything is sent.
+const GUARDS = [
+  [`${MODEL}/match.ts`, 'openPlacementSheet', /const saved = await currentOrSavedMatch\(\);\s*if \(!saved\) return;\s*if \(anySheetOpenRef\.current[^\n]*\) return;\s*(\/\/[^\n]*\n\s*)*if \(blockedForSample\('ask_programs', \{ match: saved, case: saved\.caseId \? caseById\.get\(saved\.caseId\) : null, partners: matches\.map\(\(score\) => score\.partner\) \}, sampleIdx\)\) return;\s*setPlacementSheet\(/, 'Ask programs'],
+  [`${MODEL}/match.ts`, 'openMatchedReferral', /if \(!requireMatchCase\('refer'\)\) return;\s*(\/\/[^\n]*\n\s*)*if \(blockedForSample\('send_packet', \{ \.\.\.formSampleTarget, partner: partnerById\.get\(partnerId\) \}, sampleIdx\)\) return;\s*const openings = screenOpenings\(\);\s*const referralMatch = await saveCurrentReferralMatch\(\);/, 'Assign & refer, before the match is saved'],
+  [`${MODEL}/referrals.ts`, 'addReferral', /const chosenPartner = partners\.find\(\(item\) => item\.id === referralForm\.partnerId\);\s*(\/\/[^\n]*\n\s*)*if \(activeReferralMatchId && chosenPartner && blockedForSample\('send_packet', \{\s*partner: chosenPartner,\s*match: referralMatches\.find\(\(item\) => item\.id === activeReferralMatchId\) \?\? null,\s*\}, sampleIdx\)\) return;/, 'Assign & refer, when the program is changed on the form'],
+  [`${MODEL}/packets.ts`, 'openPacketComposer', /if \(!requireMatchCase\('packet'\)\) return;\s*(\/\/[^\n]*\n\s*)*if \(blockedForSample\('send_packet', \{ \.\.\.formSampleTarget, partner \}, sampleIdx\)\) return;\s*if \(!licenseChecked/, 'Send packet, before the match is saved'],
+  [`${MODEL}/packets.ts`, 'openPacketForAssigned', /if \(!partner\) return;\s*if \(blockedForSample\('send_packet', \{ partner, match: matchProfile, case: matchProfile\.caseId \? caseById\.get\(matchProfile\.caseId\) : null \}, sampleIdx\)\) return;/, 'Send packet for a match already referred'],
+  [`${MODEL}/directory.ts`, 'submitPartnerForDirectory', /^function submitPartnerForDirectory\(partner: Partner\) \{\s*(\/\/[^\n]*\n\s*)*if \(blockedForSample\('directory', \{ partner \}, sampleIdx\)\) return;/, 'Submit to directory'],
+  [`${MODEL}/cases.ts`, 'pickCaseDocument', /^function pickCaseDocument\(\) \{\s*if \(!activeCase \|\| !session\?\.user\?\.id\) return;\s*(\/\/[^\n]*\n\s*)*if \(blockedForSample\('document', \{ case: activeCase \}, sampleIdx\)\) return;\s*let result/, 'Add a document, before the photo picker opens'],
+  [`${MODEL}/benefits.ts`, 'vobBlockedForSample', /if \(!partner \|\| caseIsSample\(record, sampleIdx\) === partnerIsSample\(partner, sampleIdx\)\) return false;\s*return blockedForSample\('benefits_check', \{ case: record, partner \}, sampleIdx\);/, 'a benefits check only when the case and the program are not the same kind'],
+  [`${MODEL}/benefits.ts`, 'submitVobRequest', /const partner = form\.partnerId \? partners\.find\(\(item\) => item\.id === form\.partnerId\) : undefined;\s*if \(vobBlockedForSample\(record, partner\)\) return;/, 'Request VOB from the case file'],
+  [`${MODEL}/benefits.ts`, 'quickRequestVob', /if \(!record\) return;\s*if \(vobBlockedForSample\(record, partner\)\) return;[\s\S]*?const candidates = cases\.filter\(isOpenCase\)\.filter\(\(record\) => caseIsSample\(record, sampleIdx\) === samplePartner\)/, 'Request VOB from a program, and the families offered are its own kind'],
+  [`${MODEL}/match.ts`, 'attachMatchToCase', /if \(caseIsSample\(record, sampleIdx\) !== Boolean\(match && matchIsSample\(match, sampleIdx\)\)\) \{\s*Alert\.alert\('Sample data',[^\n]*\);\s*return;\s*\}\s*if \(target\.kind === 'form'\) \{/, 'a match is never joined to a case of the other kind'],
+];
+for (const [file, name, shape, what] of GUARDS) ok(`guard: ${what}`, shape.test(fn(file, name)));
+const caseFile = read('src/app/sheets/CaseDetailModal.tsx');
+ok('guard: the Family assessment row, before the sheet opens', /onPress=\{\(\) => \{\s*(\/\/[^\n]*\n\s*)*if \(blockedForSample\('family_assessment', \{ case: record \}, sampleIdx\)\) return;\s*flushPendingCaseFields\(\);\s*setFamilyAssessmentCaseId\(record\.id\);\s*\}\}/.test(caseFile));
+check('...and it is the only way that sheet opens', count(['App.tsx', ...['screens', 'sheets'].flatMap((dir) => readdirSync(path.join(repoRoot, 'src/app', dir)).map((name) => `src/app/${dir}/${name}`))].map(read).join('\n'), /setFamilyAssessmentCaseId\(record\.id\)/g), 1);
+ok('guard: contract and payment links, the reason in place of the panel', /\{sampleCase\s*\? <SampleGuardNotice message=\{sampleSendBlock\('contract', \{ case: record \}, sampleIdx\)\} style=\{styles\.sampleNotice\} \/>\s*: <CaseIntegrationPanel record=\{record\} integrations=\{businessData\.integrations\} onChanged=\{refreshBusiness\} \/>\}/.test(caseFile));
+ok('guard: documents say why before the add button', /<SampleGuardNotice message=\{sampleSendBlock\('document', \{ case: record \}, sampleIdx\)\} style=\{styles\.sampleNotice\} \/>\s*<View style=\{styles\.caseDocAddRow\}>/.test(caseFile));
+ok('a real family\'s cost panel never lists a sample program', /partners=\{partnersForMatch\(partners, sampleCase\)\}/.test(caseFile));
+const partnerPage = read('src/app/sheets/PartnerDetailModal.tsx');
+ok('guard: the Shared directory section shows the reason in place of Submit', /if \(samplePartner\) return <SampleGuardNotice message=\{sampleSendBlock\('directory', \{ partner: selectedPartner \}, sampleIdx\)\} style=\{styles\.sampleNotice\} \/>;/.test(partnerPage));
+ok('guard: handoffs are offered real referrals only', /const real = referrals\.filter\(\(item\) => !referralIsSample\(item, sampleIdx\)\);\s*return real\.length === referrals\.length \? referrals : real;/.test(samplesModel)
+  && /<HandoffsSheet\s*visible=\{showHandoffs\}\s*referrals=\{handoffReferrals\}/.test(read('App.tsx')));
+ok('the benefits-check picker offers programs of the case\'s own kind', /const partners = partnersForMatch\(allPartners, caseIsSample\(record, sampleIdx\)\);/.test(read('src/app/sheets/VobRequestModal.tsx')));
+ok('assigning a match offers programs of the match\'s own kind; a referral logged by hand may name any', /const partners = matchedReferral \? partnersForMatch\(allPartners, matchIsSample\(matchedReferral, sampleIdx\)\) : allPartners;/.test(read('src/app/sheets/AddReferralModal.tsx')));
+// No guard reads anything but the sample index: a real row is never stopped (the rule itself is tested above).
+for (const file of [`${MODEL}/match.ts`, `${MODEL}/packets.ts`, `${MODEL}/referrals.ts`, `${MODEL}/directory.ts`, `${MODEL}/cases.ts`, `${MODEL}/benefits.ts`, 'src/app/sheets/CaseDetailModal.tsx']) {
+  for (const call of read(file).match(/blockedForSample\([^\n]*/g) || []) ok(`${file}: every guard passes the index`, /, sampleIdx\)\)? ?(return|;)|, sampleIdx\);/.test(call) || /^blockedForSample\('send_packet', \{$/.test(call) || /import/.test(call));
+}
+
+// ─── Wiring: the doc says where each piece is ───────────────────────────────
 ok('docs/SAMPLE_WORKSPACE.md exists', existsSync(path.join(repoRoot, 'docs/SAMPLE_WORKSPACE.md')));
 const doc = read('docs/SAMPLE_WORKSPACE.md');
 ok('the doc has the WIRING section and the usage count', /## WIRING/.test(doc) && doc.includes("countUse('sample_removed')"));

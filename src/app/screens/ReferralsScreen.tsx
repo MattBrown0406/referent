@@ -1,5 +1,7 @@
 import { ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { shortDate } from '../../data';
+import SampleBadge from '../../lib/SampleBadge';
+import { partnerIsSample, referralIsSample } from '../../lib/sample-data';
 import { LIST_ROWS_SHOWN } from '../constants';
 import { partnerActivityLine } from '../helpers/partners';
 import { styles } from '../styles';
@@ -14,7 +16,7 @@ export function ReferralsScreen({ app }: { app: AppModel }) {
   const {
     partners, referrals, setSelectedPartner, setShowHandoffs, referralSearch, setReferralSearch, referralDirectionFilter,
     setReferralDirectionFilter, referralRowLimit, setReferralRowLimit, totals, lastReferralByPartner, partnerById, recentPartnerActivity,
-    filteredReferrals, openReferral,
+    filteredReferrals, openReferral, sampleIdx,
   } = app;
   return (
     <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent} refreshControl={renderRefreshControl({ app })}>
@@ -97,6 +99,7 @@ export function ReferralsScreen({ app }: { app: AppModel }) {
               <View style={{ flex: 1 }}>
                 <View style={styles.referralTop}><Text style={styles.referralClient}>{referral.clientLabel}</Text><Text style={styles.referralDate}>{shortDate(referral.date)}</Text></View>
                 <Text style={styles.referralPartner}>{referral.direction === 'Inbound' ? 'From' : 'To'} {partner.organization}</Text>
+                <SampleBadge sample={referralIsSample(referral, sampleIdx)} style={styles.sampleBadgeBelow} />
                 <View style={styles.referralOutcome}><Text style={styles.referralOutcomeText}>{referral.outcome}</Text></View>
               </View>
             </TouchableOpacity>
@@ -108,7 +111,7 @@ export function ReferralsScreen({ app }: { app: AppModel }) {
       <SectionTitle title="Partner activity" />
       {partners.length ? recentPartnerActivity.map((partner) => (
         <TouchableOpacity key={partner.id} onPress={() => setSelectedPartner(partner)} style={styles.balanceRow}>
-          <View style={styles.balanceNameRow}><Text style={styles.balanceName} numberOfLines={1}>{partner.organization}</Text></View>
+          <View style={styles.balanceNameRow}><Text style={styles.balanceName} numberOfLines={1}>{partner.organization}</Text><SampleBadge sample={partnerIsSample(partner, sampleIdx)} style={styles.sampleBadgeInRow} /></View>
           <Text style={styles.balanceNumbers}>{partnerActivityLine(partner, lastReferralByPartner[partner.id])}</Text>
         </TouchableOpacity>
       )) : <EmptyState icon="people-outline" title="No partners yet" body="Referral activity will appear here after you add referral partners." />}

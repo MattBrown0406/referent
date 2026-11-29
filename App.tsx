@@ -14,6 +14,7 @@ import PlacementCompare from './src/lib/PlacementCompare';
 import HandoffsSheet from './src/lib/HandoffsSheet';
 import PartnerImportSheet from './src/lib/PartnerImportSheet';
 import { refreshSnapshot } from './src/lib/store';
+import { countUse } from './src/lib/usage';
 import { cancelReferralFitNotifications } from './src/lib/notifications';
 import { styles } from './src/app/styles';
 import { useAppModel } from './src/app/useAppModel';
@@ -56,7 +57,7 @@ export default function App() {
     resetAccountState, refreshAfterServerChange, refreshFromServer, pendingShares, setPendingShares, pendingShare, lastShareRef, draftMatchProfile,
     placement, integrityByPartner, matches, partnerById, handoffCaseNames, placementLabelFor, placementCostLine, placementMatchSaved,
     choosePlacementProgram, afterSheetCloses, openCase, senderName, scheduleFirstPartnerFollowUp, reloadLeadSettings, saveNewLead, closeNewLeadSheet,
-    confirmSignOut, openOrgProfileForm, closePlacementCompare,
+    confirmSignOut, openOrgProfileForm, closePlacementCompare, handoffReferrals,
   } = app;
 
   if (!loaded) {
@@ -173,6 +174,8 @@ export default function App() {
         directoryEntitled={entitlements.entitlements.directory}
         onClose={() => setShowPartnerImport(false)}
         onImported={(result) => {
+          // Once per import, not per partner.
+          if (result.added || result.linked) countUse('partners_imported');
           // The new partners come in with the next read of the network.
           if (result.added || result.linked) refreshAfterServerChange();
         }}
@@ -186,6 +189,8 @@ export default function App() {
         onClose={() => setShowGlobalDirectory(false)}
         onImported={(importedPartner, _globalId, initiatingUserId) => {
           if (activeUserIdRef.current !== initiatingUserId) return;
+          // A directory listing was added to the network.
+          countUse('partner_added');
           const serialBeforeRead = localChangeSerialRef.current;
           void refreshSnapshot(initiatingUserId)
             .then((snapshot) => {
@@ -235,7 +240,7 @@ export default function App() {
       />
       <HandoffsSheet
         visible={showHandoffs}
-        referrals={referrals}
+        referrals={handoffReferrals}
         partnersById={partnerById}
         caseNamesFor={handoffCaseNames}
         onClose={() => setShowHandoffs(false)}

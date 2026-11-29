@@ -184,7 +184,8 @@ export type SampleBlockedAction =
   | 'handoff' // a referral handoff link to a program
   | 'directory' // submit a program to the shared Directory
   | 'document' // keep a file or voice recording on a case
-  | 'contract'; // link a contract or payment to a case
+  | 'contract' // link a contract or payment to a case
+  | 'benefits_check'; // a benefits check that pairs a sample row with a real one
 
 export const SAMPLE_SEND_BLOCKED = 'This is sample data: add a real case to send this';
 
@@ -196,6 +197,7 @@ const BLOCKED_MESSAGE: Record<SampleBlockedAction, string> = {
   directory: 'This is sample data: add a real program to share it with the Directory',
   document: 'This is sample data: add a real case to keep files',
   contract: 'This is sample data: add a real case to link a contract or payment',
+  benefits_check: 'This is sample data: use a real case and a real program for a benefits check',
 };
 
 export type SampleBlockTarget = {

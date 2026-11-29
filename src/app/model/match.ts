@@ -29,6 +29,9 @@ import { type PlacementLevel } from '../../lib/level-of-care';
 import { matchFromAssessment } from '../../lib/assessment-match';
 import type { Answers } from '../../lib/assessment-schema';
 import { deleteMatchProfile, saveMatchWithCase } from '../../lib/store';
+import { caseIsSample, matchIsSample } from '../../lib/sample-data';
+import { blockedForSample } from '../../lib/SampleGuardNotice';
+import { countUse } from '../../lib/usage';
 import { CaseRecord } from '../../lib/cases';
 import { emptyReferral } from '../constants';
 import { makeId } from '../helpers/async';
@@ -41,6 +44,7 @@ import type { CaseStateModel, CaseFileModel } from './cases';
 import type { BenefitsStateModel } from './benefits';
 import type { PacketStateModel } from './packets';
 import type { ReferralStateModel } from './referrals';
+import type { SampleStateModel } from './samples';
 import type { LookupsModel } from './lookups';
 
 // The match form, the bed filter, and the placement and assessment sheets.
@@ -139,6 +143,7 @@ export function useMatchActions(
   packetState: PacketStateModel,
   referralState: ReferralStateModel,
   matchFormState: MatchFormStateModel,
+  sampleState: SampleStateModel,
   snapshotSync: SnapshotSyncModel,
   caseFile: CaseFileModel,
   lookups: LookupsModel,
@@ -159,9 +164,10 @@ export function useMatchActions(
     matchPopulation, setMatchPopulation, matchLocationPreference, matchMustHave, setMatchMustHave, setPlacementSheet, setPlacementCompareId,
     setPendingPlacementChoice, setMatchFromAnswers, matchClientLabelRef, attachCase, setAttachCase, attachMatchRef, compareReturnCaseRef,
   } = matchFormState;
+  const { sampleIdx } = sampleState;
   const { settleOptimisticWrite, mutationSlotAvailable, applyMatchToForm } = snapshotSync;
   const { closeCase, openCase } = caseFile;
-  const { caseAssessments, integrityByPartner, matches, caseById } = lookups;
+  const { caseAssessments, integrityByPartner, matches, partnerById, caseById } = lookups;
   const activeReferralMatches = referralMatches.filter((item) => item.status === 'Matching' || item.status === 'Referred');
 
   // ─── Case hub ────────────────────────────────────────────────────────────
@@ -174,6 +180,10 @@ export function useMatchActions(
   const selectedSavedMatch = selectedMatchId ? referralMatches.find((item) => item.id === selectedMatchId) : undefined;
   const formCaseId = (selectedSavedMatch ? caseIdForMatch(selectedSavedMatch, cases) : null) || pendingCaseMatchId || null;
   const matchCase = formCaseId ? caseById.get(formCaseId) ?? null : null;
+  // Sample workspace (docs/SAMPLE_WORKSPACE.md): what the form's match is
+  // about, for the guards. Nothing is sent, asked or assigned for a sample
+  // match, a sample case or a sample program (the server refuses it too).
+  const formSampleTarget = { match: selectedSavedMatch ?? null, case: matchCase };
   // Criteria changed since the match was saved. They stay on the form when
   // the practitioner goes Back and comes in again from the same case.
   const matchFormEdited = Boolean(selectedSavedMatch) && matchFieldsDiffer(
@@ -195,7 +205,9 @@ export function useMatchActions(
       state: selectedSavedMatch?.state || 'ANY',
       insurance: selectedSavedMatch?.insurance || 'Cash pay',
       networkPreferences: selectedSavedMatch?.networkPreferences?.length ? selectedSavedMatch.networkPreferences : ['In-network'],
-      maxBudget: selectedSavedMatch?.maxBudget || undefined,
+      // The form holds a budget only for cash pay, so a budget saved beside
+      // an insurance plan (the sample match has one) is not an unsaved change.
+      maxBudget: (selectedSavedMatch?.insurance || 'Cash pay') === 'Cash pay' ? selectedSavedMatch?.maxBudget || undefined : undefined,
       therapies: selectedSavedMatch?.therapies || [],
       mustHaveTherapies: selectedSavedMatch ? (selectedSavedMatch.mustHaveTherapies ?? defaultMustHaveNeeds(selectedSavedMatch.therapies)) : [],
       population: selectedSavedMatch?.population || 'Any',
@@ -233,6 +245,7 @@ export function useMatchActions(
   // match still being worked on stays as it was; anything else on the form
   // (a case's match) is cleared first.
   function openQuickMatch() {
+    countUse('match_started');
     if (selectedMatchId || pendingCaseMatchId) applyMatchToForm(null);
     setTab('match');
   }
@@ -279,6 +292,13 @@ export function useMatchActions(
     const caseMatch = matchForCase(record, referralMatches);
     if (caseMatch && caseMatch.id !== match?.id) {
       Alert.alert('This case already has a match', `Open ${record.title} and tap Find programs to work on its match.`);
+      return;
+    }
+    // A sample case and a real match are never linked (nor the reverse). The
+    // sheet does not list such a case; this is the same rule for a case
+    // picked any other way.
+    if (caseIsSample(record, sampleIdx) !== Boolean(match && matchIsSample(match, sampleIdx))) {
+      Alert.alert('Sample data', 'A sample case and one of your own matches cannot be joined. Pick one of your own cases, or start a new case.');
       return;
     }
     if (target.kind === 'form') {
@@ -389,6 +409,7 @@ export function useMatchActions(
   }
 
   function startNewReferralMatch() {
+    countUse('match_started');
     applyMatchToForm(null);
     requestAnimationFrame(() => matchClientLabelRef.current?.focus());
   }
@@ -510,11 +531,14 @@ export function useMatchActions(
       },
       'The match',
     );
+    if (saved) countUse('match_saved');
     return saved ? referralMatch : null;
   }
 
   async function openMatchedReferral(partnerId: string) {
     if (!requireMatchCase('refer')) return;
+    // Assign & refer to or from a sample row: nothing is assigned.
+    if (blockedForSample('send_packet', { ...formSampleTarget, partner: partnerById.get(partnerId) }, sampleIdx)) return;
     const openings = screenOpenings();
     const referralMatch = await saveCurrentReferralMatch();
     if (!referralMatch) return;
@@ -552,6 +576,9 @@ export function useMatchActions(
     const saved = await currentOrSavedMatch();
     if (!saved) return;
     if (anySheetOpenRef.current || overlayOpen() || screenOpenings() !== openings) return;
+    // Ask programs: never for a sample match or case, and never a sample
+    // program. The reason is shown in place of the sheet.
+    if (blockedForSample('ask_programs', { match: saved, case: saved.caseId ? caseById.get(saved.caseId) : null, partners: matches.map((score) => score.partner) }, sampleIdx)) return;
     setPlacementSheet({
       match: saved,
       caseTitle: saved.caseId ? caseById.get(saved.caseId)?.title : undefined,
@@ -584,7 +611,7 @@ export function useMatchActions(
   function placementCostLine(view: PlacementRequestView, partner: Partner): string | null {
     const match = view.request.matchProfileId ? referralMatches.find((item) => item.id === view.request.matchProfileId) : undefined;
     if (!match) return null;
-    const score = scoreProgram(match, partner, scorecards[partner.id], trackRecordPrior(scorecards));
+    const score = scoreProgram(match, partner, scorecards[partner.id], trackRecordPrior(scorecards, matchIsSample(match, sampleIdx)));
     const cost = familyCostFor(match.caseId, match.insurance, partner, score.networkStatus);
     return cost ? `${familyCostCardLine(cost)}${cost.known && cost.balanceBilling ? ' · balance billing possible' : ''}` : null;
   }
@@ -668,6 +695,7 @@ export function useMatchActions(
   // the chosen level goes on the match form as its level of care, exactly as
   // if picked by hand. Nothing else changes; the practitioner saves as usual.
   function startMatchForCase(record: CaseRecord, level?: PlacementLevel) {
+    countUse('match_started');
     const existing = matchForCase(record, referralMatches);
     const unsavedForCase = !existing && !selectedMatchId && pendingCaseMatchId === record.id;
     if (existing || unsavedForCase) {
@@ -704,6 +732,7 @@ export function useMatchActions(
   function startMatchFromAssessment(record: CaseRecord, answers: Answers) {
     const existing = matchForCase(record, referralMatches);
     const fill = () => {
+      countUse('match_from_assessment');
       const text = `${record.title} ${record.summary}`;
       const stateHint = stateOptions.find((state) => new RegExp(`\\b${state.code}\\b`).test(text) || text.toLowerCase().includes(state.name.toLowerCase()));
       const state = existing ? existing.state : stateHint?.code || 'ANY';
@@ -744,7 +773,7 @@ export function useMatchActions(
     removeReferralMatch, saveCurrentReferralMatch, openMatchedReferral, openPlacementSheet, caseContactNames, placementLabelFor, placementCostLine,
     placementMatchSaved, choosePlacementProgram, openReferral, currentOrSavedMatch, startMatchForCase, startMatchFromAssessment, matchCase,
     matchFormEdited, closeMatchScreen, openQuickMatch, clearQuickMatch, undoMatchEdits, openAttachCase, requireMatchCase, confirmAttachCase,
-    openCaseAnswers, closePlacementCompare,
+    openCaseAnswers, closePlacementCompare, formSampleTarget,
   };
 }
 

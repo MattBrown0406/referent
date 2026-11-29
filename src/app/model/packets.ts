@@ -29,6 +29,9 @@ import {
   Touch,
   updateReferralPacketStamp,
 } from '../../lib/store';
+import { countUse } from '../../lib/usage';
+import { matchIsSample } from '../../lib/sample-data';
+import { blockedForSample } from '../../lib/SampleGuardNotice';
 import { buildFitReasons, buildPacket, PacketAudience, PacketFitInput, packetFitInput, withDisclosure } from '../../lib/packet';
 import { CaseEvent, logCaseEvent } from '../../lib/cases';
 import { localDateStamp, addDaysStamp } from '../helpers/dates';
@@ -39,6 +42,7 @@ import type { NetworkStateModel } from './network';
 import type { CaseStateModel, CaseFileModel } from './cases';
 import type { BenefitsStateModel } from './benefits';
 import type { MatchFormStateModel, MatchActionsModel } from './match';
+import type { SampleStateModel } from './samples';
 import type { LookupsModel } from './lookups';
 
 // The packet composer and the placement decision waiting on it.
@@ -87,6 +91,7 @@ export function usePacketActions(
   benefitsState: BenefitsStateModel,
   packetState: PacketStateModel,
   matchFormState: MatchFormStateModel,
+  sampleState: SampleStateModel,
   snapshotSync: SnapshotSyncModel,
   caseFile: CaseFileModel,
   lookups: LookupsModel,
@@ -110,10 +115,11 @@ export function usePacketActions(
     matchPopulation, setMatchPopulation, matchLocationPreference, setMatchLocationPreference, matchMustHave, setMatchMustHave,
     pendingPlacementChoice, setPendingPlacementChoice,
   } = matchFormState;
+  const { sampleIdx } = sampleState;
   const { settleOptimisticWrite, mutationSlotAvailable } = snapshotSync;
   const { applyCaseEvent } = caseFile;
-  const { caseAssessments, integrityByPartner, matches, partnerById, handoffCaseNames } = lookups;
-  const { openMatchedReferral, currentOrSavedMatch, requireMatchCase } = matchActions;
+  const { caseAssessments, integrityByPartner, matches, partnerById, caseById, handoffCaseNames } = lookups;
+  const { openMatchedReferral, currentOrSavedMatch, requireMatchCase, formSampleTarget } = matchActions;
   // "Choose this program" on the answers screen: the request's saved match
   // is on the form by now (choosePlacementProgram loaded it), so the usual
   // Assign & refer / Send packet flow runs exactly as from a match card,
@@ -132,7 +138,7 @@ export function usePacketActions(
       const shown = matches.find((item) => item.partner.id === partner.id);
       const match = referralMatches.find((item) => item.id === pending.matchId);
       if (!match) return;
-      void openPacketComposer(partner, shown ?? scoreProgram(match, partner, scorecards[partner.id], trackRecordPrior(scorecards)));
+      void openPacketComposer(partner, shown ?? scoreProgram(match, partner, scorecards[partner.id], trackRecordPrior(scorecards, matchIsSample(match, sampleIdx))));
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingPlacementChoice, selectedMatchId]);
@@ -140,7 +146,7 @@ export function usePacketActions(
   // The packet's "why this fits" comes from the same scoring the ranker ran
   // (src/lib/matching.ts scoreProgram), so the two can never disagree.
   function fitInputForMatch(matchProfile: ReferralMatch, partner: Partner): PacketFitInput {
-    const score = scoreProgram(matchProfile, partner, scorecards[partner.id], trackRecordPrior(scorecards));
+    const score = scoreProgram(matchProfile, partner, scorecards[partner.id], trackRecordPrior(scorecards, matchIsSample(matchProfile, sampleIdx)));
     return packetFitInput(score, matchProfile);
   }
 
@@ -205,6 +211,9 @@ export function usePacketActions(
   async function openPacketComposer(partner: Partner, score: ProgramScore, licenseChecked = false, licenseOverride: LicenseConcern | null = null) {
     // A packet goes out for a case: a Quick match picks its case first.
     if (!requireMatchCase('packet')) return;
+    // Send packet to or from a sample row: nothing goes out (said before the
+    // match is saved or the composer opens).
+    if (blockedForSample('send_packet', { ...formSampleTarget, partner }, sampleIdx)) return;
     if (!licenseChecked && licenseConcernFor(partner)) {
       // The composer presents once the Alert has finished going away.
       confirmLicenseConcern(partner, 'packet', (concern) => afterSheetCloses(() => { void openPacketComposer(partner, score, true, concern); }));
@@ -237,6 +246,7 @@ export function usePacketActions(
   function openPacketForAssigned(matchProfile: ReferralMatch, licenseChecked = false, licenseOverride: LicenseConcern | null = null) {
     const partner = partners.find((item) => item.id === matchProfile.assignedPartnerId);
     if (!partner) return;
+    if (blockedForSample('send_packet', { partner, match: matchProfile, case: matchProfile.caseId ? caseById.get(matchProfile.caseId) : null }, sampleIdx)) return;
     if (!licenseChecked && licenseConcernFor(partner)) {
       confirmLicenseConcern(partner, 'packet', (concern) => afterSheetCloses(() => openPacketForAssigned(matchProfile, true, concern)));
       return;
@@ -293,6 +303,7 @@ export function usePacketActions(
       const problem = shareBriefProblem(brief, [...handoffCaseNames(caseId), ...assessmentNames(finished.answers)]);
       if (problem) { Alert.alert('Check the brief', `${problem} Open the family assessment to edit and share the brief from there.`); return; }
       setPacketText((current) => (current.includes(BRIEF_HEADER) ? current : `${current.replace(/\s+$/, '')}\n\n${brief}`));
+      countUse('case_brief_shared');
     } catch (error) {
       if (packetTargetRef.current === target) Alert.alert('Could not add the brief', describeError(error));
     } finally {
@@ -585,6 +596,10 @@ export function usePacketActions(
       'The packet log',
     ).then((saved) => {
       if (!saved) return;
+      countUse('packet_shared');
+      // A packet sent with "assign" made a new referral; a packet sent again
+      // for a referral already logged only stamped it.
+      if (assignOnSend) countUse('referral_logged');
       Alert.alert('Packet logged', followUp
         ? `Referral logged, touch recorded, and a follow-up was set for ${shortDate(followUp.dueOn)}.`
         : 'Packet stamped on the existing referral and the touch recorded. Its admit check is already on Today, or its answer is already recorded.');

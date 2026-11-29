@@ -451,6 +451,30 @@ function topLevelStatements(sql) {
   check(() => assert.match(migration, /NEW\.data := NEW\.data - 'link_token' - 'stop_token' - 'code' - 'to';/, 'the outbox forgets them once the email is sent or failed'));
 }
 
+// ─── The app: the card is on the partner page ───────────────────────────────
+{
+  const page = read('src/app/sheets/PartnerDetailModal.tsx');
+  check(() => assert.match(page, /import ProgramInviteCard from '..\/..\/lib\/ProgramInviteCard';/));
+  const mount = /\{samplePartner \? null : \(\s*<ProgramInviteCard\s*key=\{`invite-\$\{selectedPartner\.id\}`\}\s*partner=\{selectedPartner\}\s*onInvited=\{\(\) => countUse\('program_invited'\)\}\s*\/>\s*\)\}/;
+  check(() => assert.match(page, mount), 'mounted with the partner on the page, keyed by it, and counted once an invitation is made');
+  check(() => assert.equal((page.match(/<ProgramInviteCard\b/g) || []).length, 1), 'once');
+  check(() => assert.match(page, /const samplePartner = partnerIsSample\(selectedPartner, sampleIdx\);/), 'never for a sample program: nothing shows');
+  const at = page.search(mount);
+  const beds = page.indexOf('<Text style={styles.infoTitle}>Beds today</Text>');
+  const credentials = page.indexOf('<CredentialsCard');
+  const directory = page.indexOf('<Text style={styles.infoTitleStandalone}>Shared directory</Text>');
+  check(() => assert.ok(beds > 0 && beds < at), 'after the Beds today block');
+  check(() => assert.ok(at < credentials), 'before the credentials card');
+  check(() => assert.ok(at < directory), 'above the Shared directory section (the card points down to it)');
+  check(() => assert.match(page.slice(at, credentials + 80), /\)\}\s*<CredentialsCard\s*key=\{selectedPartner\.id\}/), 'right before the credentials card, nothing between');
+  // The page is drawn by a plain function call, so the card is an element of its own (it has state) and the page adds no hook.
+  check(() => assert.doesNotMatch(page, /\buse(State|Effect|Ref|Memo|Callback)\(/), 'the page itself holds no hook');
+  // The card is on no other screen.
+  for (const file of ['App.tsx', 'src/app/screens/DirectoryScreen.tsx', 'src/app/screens/HomeScreen.tsx', 'src/app/sheets/CaseDetailModal.tsx', 'src/lib/GlobalDirectoryScreen.tsx']) {
+    check(() => assert.doesNotMatch(read(file), /ProgramInviteCard/), `${file}: no invite card`);
+  }
+}
+
 // ─── Docs and the test chain ────────────────────────────────────────────────
 const docs = read('docs/PROGRAM_INVITES.md');
 check(() => assert.match(docs, /## WIRING/));
