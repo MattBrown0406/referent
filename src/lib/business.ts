@@ -195,7 +195,7 @@ type StageRow = {
   exited_at: string | null;
 };
 
-type VobTimingRow = { id: string; requested_at: string; answered_at: string | null };
+type VobTimingRow = { id: string; case_id?: string | null; requested_at: string; answered_at: string | null };
 
 type IntegrationRow = {
   id: string;
@@ -271,7 +271,7 @@ export async function fetchBusinessData(): Promise<BusinessData> {
     [stageRows, integrationRows, vobRows] = await Promise.all([
       fetchAllPages<StageRow>((from, to) => supabase.from('case_stage_history').select('*').eq('org_id', orgId).order('entered_at', { ascending: true }).order('id').range(from, to)),
       fetchAllPages<IntegrationRow>((from, to) => supabase.from('case_integrations').select('*').eq('org_id', orgId).order('created_at', { ascending: false }).order('id').range(from, to)),
-      fetchAllPages<VobTimingRow>((from, to) => supabase.from('vob_requests').select('id, requested_at, answered_at').eq('org_id', orgId).order('requested_at', { ascending: false }).order('id').range(from, to)),
+      fetchAllPages<VobTimingRow>((from, to) => supabase.from('vob_requests').select('id, case_id, requested_at, answered_at').eq('org_id', orgId).order('requested_at', { ascending: false }).order('id').range(from, to)),
     ]);
   } catch (error) {
     if (error instanceof StoreError) throw error;
@@ -280,7 +280,7 @@ export async function fetchBusinessData(): Promise<BusinessData> {
   return {
     stages: stageRows.map(mapStage),
     integrations: integrationRows.sort((a, b) => b.updated_at.localeCompare(a.updated_at)).map(mapIntegration),
-    vobs: vobRows.map((row) => ({ requestedAt: row.requested_at, answeredAt: row.answered_at || undefined })),
+    vobs: vobRows.map((row) => ({ requestedAt: row.requested_at, answeredAt: row.answered_at || undefined, caseId: row.case_id || undefined })),
   };
 }
 
@@ -500,14 +500,20 @@ function localDateStamp(date: Date): string {
   return `${year}-${month}-${day}`;
 }
 
+// Sample rows (docs/SAMPLE_WORKSPACE.md) count in none of it: sample cases
+// and referrals are dropped here, and with them their stage history, linked
+// records and benefits checks.
 export function computeBusinessDashboard(
-  cases: CaseRecord[],
-  referrals: Referral[],
+  allCases: CaseRecord[],
+  allReferrals: Referral[],
   data: BusinessData,
   period: BusinessPeriod,
   now = new Date(),
   leadResponseTargetMinutes = DEFAULT_LEAD_RESPONSE_TARGET_MINUTES,
 ): BusinessDashboardMetrics {
+  const sampleCaseIds = new Set(allCases.filter((record) => record.isSample === true).map((record) => record.id));
+  const cases = allCases.filter((record) => record.isSample !== true);
+  const referrals = allReferrals.filter((referral) => referral.isSample !== true && !(referral.caseId && sampleCaseIds.has(referral.caseId)));
   const start = periodStart(period, now);
   const scopedCases = cases.filter((record) => new Date(record.createdAt).getTime() >= start);
   const scopedIds = new Set(scopedCases.map((record) => record.id));
@@ -599,6 +605,6 @@ export function computeBusinessDashboard(
     openInvoices: openInvoices.length,
     overdueInvoices: openInvoices.filter((item) => Boolean(item.dueOn && item.dueOn < today)).length,
     outcomes: summarizeOutcomes(outboundReferrals),
-    vob: summarizeVobTurnaround(data.vobs || [], start),
+    vob: summarizeVobTurnaround((data.vobs || []).filter((item) => !(item.caseId && sampleCaseIds.has(item.caseId))), start),
   };
 }

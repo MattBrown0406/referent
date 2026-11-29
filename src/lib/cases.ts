@@ -80,6 +80,8 @@ export type CaseRecord = {
   assignedTo?: string;
   createdAt: string; // ISO timestamptz
   updatedAt: string; // ISO timestamptz
+  /** A fictional sample record seeded for a new workspace (docs/SAMPLE_WORKSPACE.md). Set by the server only; never written by the app. */
+  isSample?: boolean;
 };
 
 export type LeadUrgency = 'none' | 'immediate_danger';
@@ -150,6 +152,8 @@ type CaseRow = {
   assigned_to?: string | null;
   created_at: string;
   updated_at: string;
+  // Sample workspace (20261128140000). Read only: caseToRow never sends it.
+  is_sample?: boolean | null;
 };
 
 type CaseContactRow = {
@@ -205,6 +209,8 @@ function mapCaseRow(row: CaseRow): CaseRecord {
     assignedTo: row.assigned_to ? String(row.assigned_to).toLowerCase() : undefined,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    // Only a sample case carries the key, so real cases map exactly as before.
+    ...(row.is_sample === true ? { isSample: true } : {}),
   };
 }
 

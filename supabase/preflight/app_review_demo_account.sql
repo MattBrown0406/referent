@@ -15,6 +15,9 @@
 --                  App Review Information; never commit it)
 --        Tick "Auto Confirm User".
 --      The on_auth_user_created trigger gives the user a personal workspace.
+--      A user made here is not given the sample workspace (only the app's
+--      Create account form is, docs/SAMPLE_WORKSPACE.md). If the account was
+--      made in the app instead, step 2 wipes its sample rows with the rest.
 --
 --   2. SQL Editor -> paste this whole file -> Run.
 --      Re-runnable: it wipes and re-seeds ONLY the reviewer's own workspace.

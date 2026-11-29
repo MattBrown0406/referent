@@ -97,6 +97,7 @@ import { licenseConcernAlert, licenseOverrideNote, type LicenseConcern } from '.
 import { aiKeysSupported, getAnthropicKey } from './outreach-api';
 import { directoryIndex, IMPORT_TYPES, type DirectoryIndex, type ImportType } from './partner-import';
 import { appendToNotes, REVIEW_TEXT_MAX, sharedNoteMessage, type SharedNote } from './share-intake';
+import { withoutSamples } from './sample-data';
 import { shareToAppSupported } from './share-receiver';
 import type { FollowUp } from './store';
 import { useVoiceNote } from './voice-note';
@@ -183,9 +184,17 @@ const SWITCH_LABEL: Partial<Record<ReviewRow['kind'], string>> = {
 };
 
 export default function DayReviewSheet({
-  visible, userId, cases, contacts, partners, followUps, referrals, directoryEntitled, leadResponseMinutes, licenseConcernFor, onClose, onSaved,
+  visible, userId, cases: allCases, contacts: allContacts, partners: allPartners, followUps: allFollowUps, referrals: allReferrals,
+  directoryEntitled, leadResponseMinutes, licenseConcernFor, onClose, onSaved,
   startWithRecorder = null, onRecordersChanged, incomingShare = null, onIncomingShareTaken,
 }: Props) {
+  // Sample rows (docs/SAMPLE_WORKSPACE.md) are never offered here: what was
+  // said about a real family must not be saved on a sample case or program,
+  // where "Remove sample data" would delete it.
+  const { cases = [], contacts = [], partners = [], followUps = [], referrals = [] } = useMemo(
+    () => withoutSamples({ cases: allCases, contacts: allContacts, partners: allPartners, followUps: allFollowUps, referrals: allReferrals }),
+    [allCases, allContacts, allPartners, allFollowUps, allReferrals],
+  );
   const [phase, setPhase] = useState<Phase>('paste');
   const [notes, setNotes] = useState('');
   const [rows, setRows] = useState<ReviewRow[]>([]);
