@@ -1,7 +1,8 @@
 # Automatic deploys
 
-**Status: built 2026-11-28 (Matt). It does nothing until the two secrets
-below are added.** Before this, every database change was pasted by hand in
+**Status: built 2026-11-28 (Matt). The two secrets exist and the two old
+changes are recorded (both done 2026-11-28), so it is live from the moment
+this file's workflow is on `main`.** Before this, every database change was pasted by hand in
 the Supabase SQL editor and every Edge Function was deployed from a laptop.
 
 ## What happens now
@@ -15,12 +16,23 @@ the Supabase SQL editor and every Edge Function was deployed from a laptop.
    tested:
    - it reads the live database's history and stops if a person must look
      first (see "When it stops");
-   - it deploys the Edge Functions, when the merge changed any;
+   - it deploys every Edge Function, every time (so a deploy that stopped
+     half-way, or a merge that did not itself touch a function, never
+     leaves an old function live beside a new database);
    - it applies the database changes that are waiting, oldest first;
    - it checks that nothing is left waiting.
 
 You control when things go live by controlling the merge. Nothing is
-deployed for a pull request, a branch, or a failed Quality run.
+deployed for a pull request, a branch, a failed Quality run, or a commit
+that is no longer the tip of `main` (re-running an old Quality run deploys
+nothing; the run for the newest commit deploys). A manual run (Actions,
+Deploy, Run workflow) deploys `main`'s tip, and only if Quality passed on
+it.
+
+The repository is public, so the logs of these runs are public. They never
+print a secret. A migration that fails prints the database's error, which
+can quote a value from the row that failed: keep that in mind when a
+migration rewrites real data.
 
 Functions go before the database on purpose: every function here is written
 to run on the database as it was before its migration, and says so in its
