@@ -26,6 +26,10 @@
 --      test (so the network statistics), speed to lead, the morning summary
 --      and the overdue push.
 --
+--   7. Sample rows are given only to a client that says it can show them
+--      (the request header x-referralfit-samples: 1). To every other client
+--      they are not there: not read, not changed, not deleted.
+--
 -- Who is seeded: a sign-up that asks for it. The Create account form of a
 -- build that has the sample workspace UI sends sample_workspace: 1 with the
 -- practice name, and only a sign-up with both is seeded. Not seeded: a
@@ -33,6 +37,11 @@
 -- button to show), a user made in the Supabase dashboard (the App Review
 -- demo account), a Center Portal sign-up and every existing workspace. So
 -- this migration can go live before the new build reaches anyone.
+--
+-- Who sees them: a seeded workspace opened in a build that has the sample
+-- workspace UI. That build sends the header with every request (section 8).
+-- The same workspace opened in an older build, by its owner or by a
+-- teammate, is empty of sample rows, as if they had been removed.
 --
 -- Re-creates eight existing functions with one change each (see section 7).
 -- Additive and re-runnable. Transit-safe: ASCII only, no backslashes, every
@@ -176,8 +185,12 @@ DROP TRIGGER IF EXISTS follow_ups_sample_marker ON public.follow_ups;
 CREATE TRIGGER follow_ups_sample_marker BEFORE INSERT OR UPDATE OF is_sample, org_id, case_id, partner_id, referral_id ON public.follow_ups
   FOR EACH ROW EXECUTE FUNCTION public.sample_marker_guard('case_id:cases', 'partner_id:partners', 'referral_id:referrals');
 
--- Rule 3 for a child table with two parents: a benefits check ties a case to
--- a program, and the two must be the same kind. Arguments as above.
+-- Rule 3 for a child table with more than one parent: its parents must be
+-- the same kind. A benefits check ties a case to a program. A placement
+-- decision ties a match to the program chosen and to the programs that were
+-- on the list. Arguments name the links as column:table, or as
+-- column.key:table for a column that holds a JSON list of rows with the id
+-- under that key.
 CREATE OR REPLACE FUNCTION public.sample_same_kind_guard()
 RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER
@@ -186,16 +199,32 @@ AS $$
 DECLARE
   v_new jsonb := to_jsonb(NEW);
   v_col text;
+  v_key text;
+  v_table text;
+  v_id text;
   v_is boolean;
   v_sample_link boolean := false;
   v_real_link boolean := false;
   i integer;
+  v_uuid constant text := '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$';
 BEGIN
   FOR i IN 0 .. TG_NARGS - 1 LOOP
-    v_col := split_part(TG_ARGV[i], ':', 1);
-    IF v_new ->> v_col IS NULL THEN CONTINUE; END IF;
-    v_is := public.sample_row_is(split_part(TG_ARGV[i], ':', 2), (v_new ->> v_col)::uuid);
-    IF v_is THEN v_sample_link := true; ELSIF v_is IS FALSE THEN v_real_link := true; END IF;
+    v_col := split_part(split_part(TG_ARGV[i], ':', 1), '.', 1);
+    v_key := split_part(split_part(TG_ARGV[i], ':', 1), '.', 2);
+    v_table := split_part(TG_ARGV[i], ':', 2);
+    IF v_key = '' THEN
+      IF v_new ->> v_col IS NULL THEN CONTINUE; END IF;
+      v_is := public.sample_row_is(v_table, (v_new ->> v_col)::uuid);
+      IF v_is THEN v_sample_link := true; ELSIF v_is IS FALSE THEN v_real_link := true; END IF;
+    ELSIF jsonb_typeof(v_new -> v_col) = 'array' THEN
+      FOR v_id IN SELECT DISTINCT e.item ->> v_key FROM jsonb_array_elements(v_new -> v_col) AS e(item) LOOP
+        -- Nested, so a value that is not an id is never cast to one.
+        IF v_id ~ v_uuid THEN
+          v_is := public.sample_row_is(v_table, v_id::uuid);
+          IF v_is THEN v_sample_link := true; ELSIF v_is IS FALSE THEN v_real_link := true; END IF;
+        END IF;
+      END LOOP;
+    END IF;
   END LOOP;
   IF v_sample_link AND v_real_link THEN
     RAISE EXCEPTION 'Sample records and real records cannot be linked. Add a real case or program to use here.'
@@ -209,6 +238,14 @@ REVOKE ALL ON FUNCTION public.sample_same_kind_guard() FROM PUBLIC, anon, authen
 DROP TRIGGER IF EXISTS vob_requests_sample_kind ON public.vob_requests;
 CREATE TRIGGER vob_requests_sample_kind BEFORE INSERT OR UPDATE OF case_id, partner_id ON public.vob_requests
   FOR EACH ROW EXECUTE FUNCTION public.sample_same_kind_guard('case_id:cases', 'partner_id:partners');
+-- The app keeps each listed program's id as partnerId (placementToRow in
+-- src/lib/store.ts).
+DROP TRIGGER IF EXISTS placement_decisions_sample_kind ON public.placement_decisions;
+CREATE TRIGGER placement_decisions_sample_kind
+  BEFORE INSERT OR UPDATE OF match_profile_id, case_id, referral_id, chosen_partner_id, candidates ON public.placement_decisions
+  FOR EACH ROW EXECUTE FUNCTION public.sample_same_kind_guard(
+    'match_profile_id:match_profiles', 'case_id:cases', 'referral_id:referrals', 'chosen_partner_id:partners',
+    'candidates.partnerId:partners');
 
 -- ===========================================================================
 -- 2. Nothing is sent for a sample row
@@ -736,6 +773,14 @@ $$;
 -- personal workspace's rows into the practice being joined, and sample rows
 -- must not arrive there. A later migration that re-creates this function
 -- has to keep that line (sample_workspace_test.sql fails without it).
+--
+-- Plus the tables added since 20261108170000, which cascade from orgs and
+-- would vanish with the personal workspace: the invitations it sent to
+-- programs (20261128130000: its limits are counted from these rows, so they
+-- move with them), its usage counts (20261128120000: added to the joined
+-- practice's counts for the same day and feature, up to the same ceiling)
+-- and the record that a lead's first-call push was sent (20261126120000:
+-- without it the push could be sent a second time).
 CREATE OR REPLACE FUNCTION public.org_move_workspace_rows(p_from uuid, p_to uuid)
 RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER
@@ -770,6 +815,13 @@ BEGIN
   UPDATE public.user_favorites        SET org_id = p_to WHERE org_id = p_from;
   UPDATE public.outreach_drafts       SET org_id = p_to WHERE org_id = p_from;
   UPDATE public.org_revenuecat_grants SET org_id = p_to WHERE org_id = p_from;
+  UPDATE public.program_invites       SET org_id = p_to WHERE org_id = p_from;
+  UPDATE public.lead_first_call_nudges SET org_id = p_to WHERE org_id = p_from;
+  INSERT INTO public.usage_counts AS u (org_id, day, feature, count)
+  SELECT p_to, s.day, s.feature, s.count FROM public.usage_counts s WHERE s.org_id = p_from
+  ON CONFLICT (org_id, day, feature) DO UPDATE
+    SET count = least(u.count + EXCLUDED.count, 5000), updated_at = now();
+  DELETE FROM public.usage_counts WHERE org_id = p_from;
 END
 $$;
 
@@ -980,5 +1032,114 @@ BEGIN
   RETURN v_count;
 END
 $$;
+
+-- ===========================================================================
+-- 8. Only a client that can show sample rows is given them
+-- ===========================================================================
+-- Seeding is decided at sign-up, and the same account can be opened later
+-- in another client: the builds already in the App Store (1.2, 1.4.0) load
+-- every row, have no Sample badge, no Remove button, count every case in the
+-- Business dashboard and set a phone reminder for every follow-up. So a
+-- client has to say that it can show sample rows before it is given any:
+-- it sends the request header x-referralfit-samples: 1 with every request
+-- (src/lib/supabase.ts). To a request without the header a sample row is
+-- not there.
+--
+-- This is a row-level rule (RESTRICTIVE: it can only take rows away from
+-- what the workspace rules already allow, so the header can never show
+-- anyone a row of another workspace). It binds the clients, which are the
+-- roles row-level security applies to. It does not bind the database's own
+-- functions: remove_sample_data, account deletion, joining a practice, the
+-- senders and the statistics see sample rows as before, header or not.
+
+-- Did this request say it can show sample rows? PostgREST hands the
+-- request's headers to the database as one JSON object, names in lower
+-- case. False when there is no request (no header to read), no such header,
+-- another value, or a setting that is not JSON (the handler: it must never
+-- be an error, every read of these tables goes through here).
+CREATE OR REPLACE FUNCTION public.sample_rows_visible()
+RETURNS boolean
+LANGUAGE plpgsql STABLE
+SET search_path = pg_catalog
+AS $$
+BEGIN
+  RETURN coalesce((nullif(current_setting('request.headers', true), '')::jsonb ->> 'x-referralfit-samples') = '1', false);
+EXCEPTION WHEN OTHERS THEN
+  RETURN false;
+END
+$$;
+REVOKE ALL ON FUNCTION public.sample_rows_visible() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.sample_rows_visible() TO anon, authenticated, service_role;
+
+-- The caller's own sample cases or sample programs, by id: what a child
+-- table has to hide with them. A handful of ids, read through the small
+-- index on sample rows.
+CREATE OR REPLACE FUNCTION public.sample_parent_ids(p_table text)
+RETURNS uuid[]
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT CASE p_table
+    WHEN 'cases' THEN ARRAY(SELECT c.id FROM public.cases c WHERE c.org_id = public.current_org_id() AND c.is_sample)
+    WHEN 'partners' THEN ARRAY(SELECT p.id FROM public.partners p WHERE p.org_id = public.current_org_id() AND p.is_sample)
+  END
+$$;
+REVOKE ALL ON FUNCTION public.sample_parent_ids(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.sample_parent_ids(text) TO anon, authenticated, service_role;
+
+-- The five root tables. Each rule is one comparison a row. The header is
+-- read once a statement (the sub-select), not once a row. FOR ALL: a hidden
+-- row cannot be read, changed or deleted, and a row that would be hidden
+-- (a follow-up on a sample case) cannot be added.
+DROP POLICY IF EXISTS "partners: sample rows on request" ON public.partners;
+CREATE POLICY "partners: sample rows on request" ON public.partners AS RESTRICTIVE FOR ALL
+  USING (NOT is_sample OR (SELECT public.sample_rows_visible()))
+  WITH CHECK (NOT is_sample OR (SELECT public.sample_rows_visible()));
+DROP POLICY IF EXISTS "cases: sample rows on request" ON public.cases;
+CREATE POLICY "cases: sample rows on request" ON public.cases AS RESTRICTIVE FOR ALL
+  USING (NOT is_sample OR (SELECT public.sample_rows_visible()))
+  WITH CHECK (NOT is_sample OR (SELECT public.sample_rows_visible()));
+DROP POLICY IF EXISTS "referrals: sample rows on request" ON public.referrals;
+CREATE POLICY "referrals: sample rows on request" ON public.referrals AS RESTRICTIVE FOR ALL
+  USING (NOT is_sample OR (SELECT public.sample_rows_visible()))
+  WITH CHECK (NOT is_sample OR (SELECT public.sample_rows_visible()));
+DROP POLICY IF EXISTS "match_profiles: sample rows on request" ON public.match_profiles;
+CREATE POLICY "match_profiles: sample rows on request" ON public.match_profiles AS RESTRICTIVE FOR ALL
+  USING (NOT is_sample OR (SELECT public.sample_rows_visible()))
+  WITH CHECK (NOT is_sample OR (SELECT public.sample_rows_visible()));
+DROP POLICY IF EXISTS "follow_ups: sample rows on request" ON public.follow_ups;
+CREATE POLICY "follow_ups: sample rows on request" ON public.follow_ups AS RESTRICTIVE FOR ALL
+  USING (NOT is_sample OR (SELECT public.sample_rows_visible()))
+  WITH CHECK (NOT is_sample OR (SELECT public.sample_rows_visible()));
+
+-- The child tables a client loads whole, not one case or program at a time
+-- (the builds in the App Store: contacts and stage history and benefits
+-- checks for the Business dashboard and search, contact history, the
+-- practice's own credential checks, favorites). A child of a hidden parent
+-- is hidden. With the header the second half is never worked out. Without
+-- it the workspace's sample ids are read once a statement and each row is
+-- compared with that short list. The other child tables (timeline, plan,
+-- assessments, placement decisions) are only ever read for one case or
+-- match the client already holds, and it cannot hold a hidden one.
+DROP POLICY IF EXISTS "case_contacts: sample rows on request" ON public.case_contacts;
+CREATE POLICY "case_contacts: sample rows on request" ON public.case_contacts AS RESTRICTIVE FOR ALL
+  USING ((SELECT public.sample_rows_visible()) OR case_id <> ALL ((SELECT public.sample_parent_ids('cases'))::uuid[]));
+DROP POLICY IF EXISTS "case_stage_history: sample rows on request" ON public.case_stage_history;
+CREATE POLICY "case_stage_history: sample rows on request" ON public.case_stage_history AS RESTRICTIVE FOR ALL
+  USING ((SELECT public.sample_rows_visible()) OR case_id <> ALL ((SELECT public.sample_parent_ids('cases'))::uuid[]));
+DROP POLICY IF EXISTS "vob_requests: sample rows on request" ON public.vob_requests;
+CREATE POLICY "vob_requests: sample rows on request" ON public.vob_requests AS RESTRICTIVE FOR ALL
+  USING ((SELECT public.sample_rows_visible()) OR case_id <> ALL ((SELECT public.sample_parent_ids('cases'))::uuid[]));
+DROP POLICY IF EXISTS "touches: sample rows on request" ON public.touches;
+CREATE POLICY "touches: sample rows on request" ON public.touches AS RESTRICTIVE FOR ALL
+  USING ((SELECT public.sample_rows_visible()) OR partner_id <> ALL ((SELECT public.sample_parent_ids('partners'))::uuid[]));
+DROP POLICY IF EXISTS "program_credentials: sample rows on request" ON public.program_credentials;
+CREATE POLICY "program_credentials: sample rows on request" ON public.program_credentials AS RESTRICTIVE FOR ALL
+  USING ((SELECT public.sample_rows_visible()) OR partner_id IS NULL
+         OR partner_id <> ALL ((SELECT public.sample_parent_ids('partners'))::uuid[]));
+DROP POLICY IF EXISTS "user_favorites: sample rows on request" ON public.user_favorites;
+CREATE POLICY "user_favorites: sample rows on request" ON public.user_favorites AS RESTRICTIVE FOR ALL
+  USING ((SELECT public.sample_rows_visible()) OR target_type <> 'partner'
+         OR target_id <> ALL ((SELECT public.sample_parent_ids('partners'))::uuid[]));
 
 COMMIT;
