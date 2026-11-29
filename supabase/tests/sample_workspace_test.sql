@@ -4,7 +4,7 @@
 -- This file is never pasted into production.
 
 BEGIN;
-SELECT plan(87);
+SELECT plan(128);
 
 -- Actors. "The new build" sends sample_workspace: 1 with the practice name
 -- (signUpMetadata in src/lib/auth-flows.ts).
@@ -40,6 +40,13 @@ SELECT set_config('test.org_k', org_id::text, true) FROM public.org_members WHER
 SELECT set_config('test.org_z', org_id::text, true) FROM public.org_members WHERE user_id = '59000000-0000-0000-0000-0000000000d5';
 SELECT set_config('test.today', ((now() AT TIME ZONE 'America/Denver')::date)::text, true);
 
+-- The build under test can show sample rows and says so with every request
+-- (x-referralfit-samples: 1, src/lib/supabase.ts). PostgREST hands the
+-- request's headers to the database as this setting, names in lower case.
+-- Section J is the same account in a build that does not send it, and from
+-- section H on nothing sends it.
+SELECT set_config('request.headers', '{"accept":"application/json","x-referralfit-samples":"1"}', true);
+
 -- ===========================================================================
 -- A. Schema and access
 -- ===========================================================================
@@ -63,6 +70,22 @@ SELECT is(
   has_column_privilege('authenticated', 'public.orgs', 'sample_seeded_at', 'UPDATE')
     OR has_column_privilege('authenticated', 'public.orgs', 'sample_removed_at', 'UPDATE'),
   false, 'a client cannot write the workspace''s sample dates');
+SELECT is(
+  (SELECT string_agg(tablename, ',' ORDER BY tablename) FROM pg_policies
+    WHERE schemaname = 'public' AND policyname = tablename || ': sample rows on request'
+      AND permissive = 'RESTRICTIVE' AND cmd = 'ALL' AND roles = '{public}'),
+  'case_contacts,case_stage_history,cases,follow_ups,match_profiles,partners,program_credentials,referrals,touches,user_favorites,vob_requests',
+  'the five root tables and the six child tables a client loads whole each have the rule that hides sample rows, for every command and every role');
+SELECT is(
+  (SELECT count(*)::int FROM pg_policies WHERE schemaname = 'public' AND policyname LIKE '%: sample rows on request'
+      AND (qual NOT LIKE '%( SELECT sample_rows_visible() AS sample_rows_visible)%' OR qual LIKE '%sample_row_is%')),
+  0, 'each rule reads the header through a sub-select (once a statement) and calls nothing once a row');
+SELECT is(
+  has_function_privilege('authenticated', 'public.sample_rows_visible()', 'EXECUTE')
+    AND has_function_privilege('anon', 'public.sample_rows_visible()', 'EXECUTE')
+    AND has_function_privilege('authenticated', 'public.sample_parent_ids(text)', 'EXECUTE')
+    AND has_function_privilege('anon', 'public.sample_parent_ids(text)', 'EXECUTE'),
+  true, 'the roles the rules apply to can run what the rules call');
 
 -- ===========================================================================
 -- B. Who is seeded, and with what
@@ -268,6 +291,50 @@ SELECT is(
   (SELECT is_sample FROM public.follow_ups WHERE id = 'ab000000-0000-0000-0000-0000000000d5'),
   true, '...and the reminder it sets is sample');
 
+-- Why a program was chosen from a match (placement_decisions): the match,
+-- the program chosen and every program on the list are the same kind.
+SELECT throws_ok(
+  $$ INSERT INTO public.placement_decisions (owner_id, match_profile_id, chosen_partner_id, chosen_rank, candidates)
+     SELECT '51000000-0000-0000-0000-0000000000d5', 'a5000000-0000-0000-0000-0000000000d5', id, 1, '[]'::jsonb
+       FROM public.partners WHERE is_sample AND state = 'OR' $$,
+  '22023', 'Sample records and real records cannot be linked. Add a real case or program to use here.',
+  'a real match''s placement decision cannot name a sample program as the one chosen');
+SELECT throws_ok(
+  $$ INSERT INTO public.placement_decisions (owner_id, match_profile_id, chosen_partner_id, chosen_rank, candidates)
+     SELECT '51000000-0000-0000-0000-0000000000d5', 'a5000000-0000-0000-0000-0000000000d5', 'a1000000-0000-0000-0000-0000000000d5', 1,
+            jsonb_build_array(jsonb_build_object('partnerId', 'a1000000-0000-0000-0000-0000000000d5', 'score', 90),
+                              jsonb_build_object('partnerId', id, 'score', 80))
+       FROM public.partners WHERE is_sample AND state = 'OR' $$,
+  '22023', 'Sample records and real records cannot be linked. Add a real case or program to use here.',
+  '...nor list one among the programs it was chosen from');
+SELECT throws_ok(
+  $$ INSERT INTO public.placement_decisions (owner_id, match_profile_id, chosen_partner_id, chosen_rank, candidates)
+     SELECT '51000000-0000-0000-0000-0000000000d5', id, 'a1000000-0000-0000-0000-0000000000d5', 1, '[]'::jsonb
+       FROM public.match_profiles WHERE is_sample $$,
+  '22023', 'Sample records and real records cannot be linked. Add a real case or program to use here.',
+  'a sample match''s placement decision cannot name a real program');
+SELECT throws_ok(
+  $$ INSERT INTO public.placement_decisions (owner_id, match_profile_id, case_id, chosen_partner_id, chosen_rank, candidates)
+     SELECT '51000000-0000-0000-0000-0000000000d5', 'a5000000-0000-0000-0000-0000000000d5', id, 'a1000000-0000-0000-0000-0000000000d5', 1, '[]'::jsonb
+       FROM public.cases WHERE is_sample AND status = 'inquiry' $$,
+  '22023', 'Sample records and real records cannot be linked. Add a real case or program to use here.',
+  '...and a real match''s decision cannot be filed on a sample case');
+-- The list is kept as the app sent it, and an entry that is not a row with
+-- an id (or names a program since deleted) is nobody's link.
+SELECT lives_ok(
+  $$ INSERT INTO public.placement_decisions (id, owner_id, match_profile_id, case_id, referral_id, chosen_partner_id, chosen_rank, candidates)
+     VALUES ('ac000000-0000-0000-0000-0000000000d5', '51000000-0000-0000-0000-0000000000d5', 'a5000000-0000-0000-0000-0000000000d5',
+             'a2000000-0000-0000-0000-0000000000d5', 'a3000000-0000-0000-0000-0000000000d5', 'a1000000-0000-0000-0000-0000000000d5', 1,
+             '[{"partnerId": "a1000000-0000-0000-0000-0000000000d5", "score": 90}, {"partnerId": "not-an-id"}, {"score": 1}, "text", 7, null,
+               {"partnerId": "ad000000-0000-0000-0000-0000000000d5"}]'::jsonb) $$,
+  'a real match''s decision that names real programs is kept, whatever else its list holds');
+SELECT lives_ok(
+  $$ INSERT INTO public.placement_decisions (id, owner_id, match_profile_id, case_id, chosen_partner_id, chosen_rank, candidates)
+     SELECT 'ae000000-0000-0000-0000-0000000000d5', '51000000-0000-0000-0000-0000000000d5', m.id, m.case_id, p.id, 1,
+            jsonb_build_array(jsonb_build_object('partnerId', p.id, 'score', 88))
+       FROM public.match_profiles m, public.partners p WHERE m.is_sample AND p.is_sample AND p.state = 'OR' $$,
+  'a sample match''s decision can name the sample programs it ranked');
+
 RESET ROLE;
 SELECT set_config('request.jwt.claim.sub', '', true);
 
@@ -447,8 +514,182 @@ RESET ROLE;
 SELECT set_config('request.jwt.claim.sub', '', true);
 
 -- ===========================================================================
+-- J. A build that cannot show sample rows is not given any
+-- ===========================================================================
+-- (Before H, which removes the samples this section needs.) The same
+-- account, workspace S, read by a build that sends the header and by one
+-- that does not: 1.2 and 1.4.0 load every row and have no badge, no banner
+-- and no Remove button.
+
+-- One real row beside the sample ones in each child table the rule covers.
+INSERT INTO public.case_contacts (id, owner_id, org_id, case_id, name, is_primary)
+VALUES ('e1000000-0000-0000-0000-0000000000d5', '51000000-0000-0000-0000-0000000000d5', current_setting('test.org_s')::uuid, 'a2000000-0000-0000-0000-0000000000d5', 'Real caller', true);
+INSERT INTO public.touches (id, owner_id, org_id, partner_id, kind, note, occurred_at)
+VALUES ('e2000000-0000-0000-0000-0000000000d5', '51000000-0000-0000-0000-0000000000d5', current_setting('test.org_s')::uuid, 'a1000000-0000-0000-0000-0000000000d5', 'call', 'Real call.', now());
+INSERT INTO public.vob_requests (id, owner_id, org_id, case_id, partner_id, program_name, status)
+VALUES ('e3000000-0000-0000-0000-0000000000d5', '51000000-0000-0000-0000-0000000000d5', current_setting('test.org_s')::uuid, 'a2000000-0000-0000-0000-0000000000d5',
+        'a1000000-0000-0000-0000-0000000000d5', 'Real Program S', 'requested');
+INSERT INTO public.program_credentials (id, org_id, partner_id, kind, identifier, note, verification_note, status)
+SELECT x.id, current_setting('test.org_s')::uuid, x.partner_id, 'legitscript', 'LS-1', '', '', 'pending'
+  FROM (VALUES ('e4000000-0000-0000-0000-0000000000d5'::uuid, 'a1000000-0000-0000-0000-0000000000d5'::uuid),
+               ('e5000000-0000-0000-0000-0000000000d5'::uuid, (SELECT id FROM public.partners WHERE is_sample AND state = 'OR' AND org_id = current_setting('test.org_s')::uuid))
+       ) AS x(id, partner_id);
+INSERT INTO public.user_favorites (user_id, org_id, target_type, target_id)
+SELECT '51000000-0000-0000-0000-0000000000d5', current_setting('test.org_s')::uuid, x.kind, x.id
+  FROM (VALUES ('partner', 'a1000000-0000-0000-0000-0000000000d5'::uuid), ('global_partner', 'b1000000-0000-0000-0000-0000000000d5'::uuid),
+               ('partner', (SELECT id FROM public.partners WHERE is_sample AND state = 'OR' AND org_id = current_setting('test.org_s')::uuid))) AS x(kind, id);
+SELECT set_config('test.j_case', id::text, true) FROM public.cases
+ WHERE is_sample AND status = 'inquiry' AND org_id = current_setting('test.org_s')::uuid;
+SELECT set_config('test.j_partner', id::text, true) FROM public.partners
+ WHERE is_sample AND state = 'OR' AND org_id = current_setting('test.org_s')::uuid;
+
+SELECT set_config('request.jwt.claim.sub', '51000000-0000-0000-0000-0000000000d5', true);
+SET LOCAL ROLE authenticated;
+
+-- The order: partners, cases, referrals, matches, follow-ups, contacts,
+-- stage history, benefits checks, contact history, the practice's own
+-- credential checks, favorites.
+SELECT is(
+  concat_ws('|',
+     (SELECT count(*) FROM public.partners), (SELECT count(*) FROM public.cases), (SELECT count(*) FROM public.referrals),
+     (SELECT count(*) FROM public.match_profiles), (SELECT count(*) FROM public.follow_ups), (SELECT count(*) FROM public.case_contacts),
+     (SELECT count(*) FROM public.case_stage_history), (SELECT count(*) FROM public.vob_requests), (SELECT count(*) FROM public.touches),
+     (SELECT count(*) FROM public.program_credentials WHERE partner_id IS NOT NULL), (SELECT count(*) FROM public.user_favorites)),
+  '9|6|6|2|10|7|6|4|11|2|3', 'with the header: every row of the workspace, sample and real');
+SELECT is(
+  (SELECT count(*)::int FROM public.partner_scorecard) || '|' || (SELECT count(*)::int FROM public.partner_balances)
+    || '|' || (SELECT count(*)::int FROM public.today_actions WHERE id <> 'a4000000-0000-0000-0000-0000000000d5')
+    || '|' || (SELECT count(*)::int FROM public.partners_going_cold WHERE organization LIKE '%(sample)'),
+  '9|9|9|2', '...and the views built on them (scorecards, balances, Today, programs going cold)');
+SELECT is(
+  (SELECT count(*)::int FROM public.partners WHERE org_id <> current_setting('test.org_s')::uuid)
+  + (SELECT count(*)::int FROM public.cases WHERE org_id <> current_setting('test.org_s')::uuid)
+  + (SELECT count(*)::int FROM public.case_contacts WHERE org_id <> current_setting('test.org_s')::uuid),
+  0, 'the header shows nobody another workspace''s rows, sample or real');
+SELECT is(
+  cardinality(public.sample_parent_ids('partners')) || '|' || cardinality(public.sample_parent_ids('cases'))
+    || '|' || (public.sample_parent_ids('follow_ups') IS NULL)::text,
+  '8|5|true', 'the list of sample parents is the caller''s own workspace''s and nothing else');
+
+-- The same account in a build that sends no such header.
+SELECT set_config('request.headers', '{"accept":"application/json","x-client-info":"supabase-js-react-native/2.110.8"}', true);
+SELECT is(public.sample_rows_visible(), false, 'no header: sample rows are not shown');
+SELECT is(
+  concat_ws('|',
+     (SELECT count(*) FROM public.partners), (SELECT count(*) FROM public.cases), (SELECT count(*) FROM public.referrals),
+     (SELECT count(*) FROM public.match_profiles), (SELECT count(*) FROM public.follow_ups), (SELECT count(*) FROM public.case_contacts),
+     (SELECT count(*) FROM public.case_stage_history), (SELECT count(*) FROM public.vob_requests), (SELECT count(*) FROM public.touches),
+     (SELECT count(*) FROM public.program_credentials WHERE partner_id IS NOT NULL), (SELECT count(*) FROM public.user_favorites)),
+  '1|1|1|1|1|1|1|1|1|1|2', 'without the header: only the real rows, in all eleven tables');
+SELECT is(
+  (SELECT count(*)::int FROM public.partners WHERE is_sample) + (SELECT count(*)::int FROM public.cases WHERE is_sample)
+  + (SELECT count(*)::int FROM public.referrals WHERE is_sample) + (SELECT count(*)::int FROM public.match_profiles WHERE is_sample)
+  + (SELECT count(*)::int FROM public.follow_ups WHERE is_sample)
+  + (SELECT count(*)::int FROM public.case_contacts WHERE case_id = current_setting('test.j_case')::uuid)
+  + (SELECT count(*)::int FROM public.case_stage_history WHERE case_id = current_setting('test.j_case')::uuid)
+  + (SELECT count(*)::int FROM public.touches WHERE partner_id = current_setting('test.j_partner')::uuid)
+  + (SELECT count(*)::int FROM public.program_credentials WHERE partner_id = current_setting('test.j_partner')::uuid)
+  + (SELECT count(*)::int FROM public.user_favorites WHERE target_id = current_setting('test.j_partner')::uuid)
+  + (SELECT count(*)::int FROM public.vob_requests WHERE id = 'aa000000-0000-0000-0000-0000000000d5'),
+  0, '...and asking for a sample row by name finds nothing');
+SELECT is(
+  (SELECT count(*)::int FROM public.partner_scorecard) || '|' || (SELECT count(*)::int FROM public.partner_balances)
+    || '|' || (SELECT count(*)::int FROM public.today_actions WHERE id <> 'a4000000-0000-0000-0000-0000000000d5')
+    || '|' || (SELECT count(*)::int FROM public.partners_going_cold WHERE organization LIKE '%(sample)'),
+  '1|1|0|0', '...the views show the real program and the real step and nothing sample');
+SELECT is(
+  (SELECT count(*)::int FROM public.partners_for_plan('Aetna')),
+  1, '...and the list of programs for a plan (benefits) has the real program only');
+
+-- It cannot change or delete what it cannot see.
+UPDATE public.partners SET note = 'An older build wrote this.';
+UPDATE public.cases SET summary = 'An older build wrote this.' WHERE id = current_setting('test.j_case')::uuid;
+DELETE FROM public.follow_ups WHERE id = 'a6000000-0000-0000-0000-0000000000d5';
+DELETE FROM public.referrals WHERE id = 'a7000000-0000-0000-0000-0000000000d5';
+DELETE FROM public.touches WHERE id = 'a8000000-0000-0000-0000-0000000000d5';
+DELETE FROM public.case_contacts WHERE case_id = current_setting('test.j_case')::uuid;
+DELETE FROM public.user_favorites WHERE target_id = current_setting('test.j_partner')::uuid;
+DELETE FROM public.match_profiles WHERE is_sample;
+SELECT throws_ok(
+  $$ INSERT INTO public.follow_ups (owner_id, case_id, title, due_on)
+     VALUES ('51000000-0000-0000-0000-0000000000d5', current_setting('test.j_case')::uuid, 'From an older build', CURRENT_DATE) $$,
+  '42501', 'new row violates row-level security policy "follow_ups: sample rows on request" for table "follow_ups"',
+  'without the header a step cannot be added to a sample case');
+SELECT throws_ok(
+  $$ INSERT INTO public.touches (owner_id, partner_id, kind, note)
+     VALUES ('51000000-0000-0000-0000-0000000000d5', current_setting('test.j_partner')::uuid, 'call', 'From an older build') $$,
+  '42501', 'new row violates row-level security policy "touches: sample rows on request" for table "touches"',
+  '...nor contact logged with a sample program');
+SELECT throws_ok(
+  $$ INSERT INTO public.case_contacts (owner_id, case_id, name) VALUES ('51000000-0000-0000-0000-0000000000d5', current_setting('test.j_case')::uuid, 'From an older build') $$,
+  '42501', 'new row violates row-level security policy "case_contacts: sample rows on request" for table "case_contacts"',
+  '...nor a contact added to a sample case');
+SELECT throws_ok(
+  $$ INSERT INTO public.referrals (owner_id, partner_id, case_id, direction, referred_on, client_label, outcome)
+     VALUES ('51000000-0000-0000-0000-0000000000d5', current_setting('test.j_partner')::uuid, current_setting('test.j_case')::uuid, 'outbound', CURRENT_DATE, 'x', 'Pending') $$,
+  '42501', 'new row violates row-level security policy "referrals: sample rows on request" for table "referrals"',
+  '...nor a sample case referred to a sample program');
+SELECT throws_ok(
+  $$ SELECT public.complete_follow_up_with_next(
+       jsonb_build_object('id', 'a6000000-0000-0000-0000-0000000000d5', 'status', 'done', 'completed_at', now()),
+       jsonb_build_object('id', gen_random_uuid(), 'title', 'Next', 'due_on', CURRENT_DATE + 1), NULL) $$,
+  'P0002', 'Follow-up not found for the authenticated owner',
+  '...and a function that runs as the caller finds no sample step to complete');
+-- Real work in that build goes on as before.
+SELECT lives_ok(
+  $$ INSERT INTO public.follow_ups (id, owner_id, case_id, title, due_on)
+     VALUES ('e6000000-0000-0000-0000-0000000000d5', '51000000-0000-0000-0000-0000000000d5', 'a2000000-0000-0000-0000-0000000000d5', 'A real step from an older build', CURRENT_DATE + 9) $$,
+  'without the header real rows are added as before');
+SELECT lives_ok(
+  $$ DELETE FROM public.follow_ups WHERE id = 'e6000000-0000-0000-0000-0000000000d5' $$,
+  '...and deleted as before');
+
+-- A setting that is not what PostgREST sends never shows them, and never
+-- breaks the read.
+SELECT set_config('request.headers', 'not json', true);
+SELECT is((SELECT count(*)::int FROM public.partners), 1, 'a headers setting that is not JSON: sample rows hidden, the read still works');
+SELECT set_config('request.headers', '', true);
+SELECT is((SELECT count(*)::int FROM public.partners) || '|' || (SELECT count(*)::int FROM public.case_contacts), '1|1', 'an empty setting: hidden');
+SELECT set_config('request.headers', '["x-referralfit-samples"]', true);
+SELECT is((SELECT count(*)::int FROM public.partners), 1, 'a setting that is not an object: hidden');
+SELECT set_config('request.headers', '{"x-referralfit-samples":"0"}', true);
+SELECT is((SELECT count(*)::int FROM public.partners), 1, 'the header with another value: hidden');
+SELECT set_config('request.headers', '{"x-referralfit-samples":"1"}', true);
+SELECT is((SELECT count(*)::int FROM public.partners), 9, 'the header alone, as the app sends it: shown');
+SELECT set_config('request.headers', '', true);
+
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub', '', true);
+
+SELECT is(
+  (SELECT count(*)::int FROM public.partners WHERE org_id = current_setting('test.org_s')::uuid AND is_sample AND note = 'An older build wrote this.')
+  + (SELECT count(*)::int FROM public.cases WHERE id = current_setting('test.j_case')::uuid AND summary = 'An older build wrote this.'),
+  0, 'the edits made without the header changed no sample row');
+SELECT is(
+  (SELECT note FROM public.partners WHERE id = 'a1000000-0000-0000-0000-0000000000d5'),
+  'An older build wrote this.', '...and did change the real one');
+SELECT is(
+  (SELECT count(*)::int FROM public.follow_ups WHERE id = 'a6000000-0000-0000-0000-0000000000d5')
+  + (SELECT count(*)::int FROM public.referrals WHERE id = 'a7000000-0000-0000-0000-0000000000d5')
+  + (SELECT count(*)::int FROM public.touches WHERE id = 'a8000000-0000-0000-0000-0000000000d5')
+  + (SELECT count(*)::int FROM public.case_contacts WHERE case_id = current_setting('test.j_case')::uuid)
+  + (SELECT count(*)::int FROM public.user_favorites WHERE target_id = current_setting('test.j_partner')::uuid)
+  + (SELECT count(*)::int FROM public.match_profiles WHERE is_sample AND org_id = current_setting('test.org_s')::uuid),
+  6, 'the deletes made without the header removed no sample row');
+-- The database's own work is not a request and reads no header: the senders
+-- and the statistics give the answers they gave in F and G (the real case,
+-- and so its overdue step, has been the teammate's since F).
+SELECT is(
+  (SELECT count(*)::int FROM public.partners WHERE org_id = current_setting('test.org_s')::uuid AND is_sample)
+    || '|' || (public.email_daily_summary_counts('52000000-0000-0000-0000-0000000000d5', CURRENT_DATE) ->> 'overdue')
+    || '|' || (public.benchmark_workspace_values(current_setting('test.org_s')::uuid) ->> 'cases_total'),
+  '8|1|1', 'with no header the database''s own functions still see the sample rows, and still count only the real ones');
+
+-- ===========================================================================
 -- H. Remove sample data
 -- ===========================================================================
+-- From here on no request carries the header: removing the samples, joining
+-- a practice and deleting the account do not depend on it.
 
 SELECT throws_ok(
   $$ UPDATE public.partners SET org_id = current_setting('test.org_d')::uuid
@@ -459,13 +700,13 @@ SET LOCAL ROLE anon;
 SELECT throws_ok($$ SELECT public.remove_sample_data() $$, '42501', NULL, 'an anonymous caller cannot remove anything');
 RESET ROLE;
 
--- By a member who is not the owner.
+-- By a member who is not the owner, in a request with no header.
 SELECT set_config('request.jwt.claim.sub', '52000000-0000-0000-0000-0000000000d5', true);
 SET LOCAL ROLE authenticated;
 SELECT is(
   public.remove_sample_data(),
   '{"cases": 5, "partners": 8, "follow_ups": 9, "referrals": 5, "matches": 1}'::jsonb,
-  'one call removes every sample row, with those the practice made on them');
+  'one call removes every sample row, with those the practice made on them (and needs no header to do it)');
 SELECT is(
   public.remove_sample_data(),
   '{"cases": 0, "partners": 0, "follow_ups": 0, "referrals": 0, "matches": 0}'::jsonb,
@@ -486,7 +727,12 @@ SELECT is(
   + (SELECT count(*)::int FROM public.touches WHERE org_id = current_setting('test.org_s')::uuid)
   + (SELECT count(*)::int FROM public.case_benefits WHERE org_id = current_setting('test.org_s')::uuid)
   + (SELECT count(*)::int FROM public.vob_requests WHERE org_id = current_setting('test.org_s')::uuid),
-  0, '...and none of their contacts, timeline, contact history, plan or benefits answers');
+  3, '...and none of their contacts, timeline, contact history, plan or benefits answers: the real contact, call and benefits check are what is left');
+SELECT is(
+  (SELECT string_agg(id::text, ',' ORDER BY id) FROM public.program_credentials WHERE org_id = current_setting('test.org_s')::uuid)
+    || '|' || (SELECT count(*)::int FROM public.user_favorites WHERE org_id = current_setting('test.org_s')::uuid)
+    || '|' || (SELECT count(*)::int FROM public.placement_decisions WHERE org_id = current_setting('test.org_s')::uuid),
+  'e4000000-0000-0000-0000-0000000000d5|2|1', '...the sample program''s credential check, its favorite and the sample match''s decision went with them, the real ones stayed');
 SELECT is(
   (SELECT count(*)::int FROM public.case_stage_history WHERE org_id = current_setting('test.org_s')::uuid),
   1, '...and only the real case''s stage history');
@@ -515,7 +761,23 @@ SELECT set_config('request.jwt.claim.sub', '55000000-0000-0000-0000-0000000000d5
 SET LOCAL ROLE authenticated;
 INSERT INTO public.partners (id, owner_id, name, organization)
 VALUES ('c1000000-0000-0000-0000-0000000000d5', '55000000-0000-0000-0000-0000000000d5', 'Real Contact', 'Real Program J');
+INSERT INTO public.cases (id, owner_id, title, status)
+VALUES ('c2000000-0000-0000-0000-0000000000d5', '55000000-0000-0000-0000-0000000000d5', 'Real family J', 'inquiry');
 RESET ROLE;
+-- What the joiner's own workspace holds besides its cases and programs: an
+-- invitation it sent to a program, its usage counts, and the record that a
+-- lead's first-call push went out. The practice being joined has counted
+-- one of the same days already.
+INSERT INTO public.program_invites (id, org_id, invited_by, partner_id, global_partner_id, channel, token_hash)
+VALUES ('c3000000-0000-0000-0000-0000000000d5', current_setting('test.org_j')::uuid, '55000000-0000-0000-0000-0000000000d5',
+        'c1000000-0000-0000-0000-0000000000d5', 'b1000000-0000-0000-0000-0000000000d5', 'link', extensions.digest('sw-join-token', 'sha256'));
+INSERT INTO public.usage_counts (org_id, day, feature, count) VALUES
+  (current_setting('test.org_j')::uuid, DATE '2026-11-01', 'app_opened', 4990),
+  (current_setting('test.org_j')::uuid, DATE '2026-11-02', 'case_created', 2),
+  (current_setting('test.org_d')::uuid, DATE '2026-11-01', 'app_opened', 20),
+  (current_setting('test.org_d')::uuid, DATE '2026-11-03', 'app_opened', 7);
+INSERT INTO public.lead_first_call_nudges (case_id, org_id)
+VALUES ('c2000000-0000-0000-0000-0000000000d5', current_setting('test.org_j')::uuid);
 SELECT set_config('request.jwt.claim.sub', '54000000-0000-0000-0000-0000000000d5', true);
 SET LOCAL ROLE authenticated;
 SELECT lives_ok(
@@ -540,6 +802,41 @@ SELECT is(
 SELECT is(
   (SELECT count(*)::int FROM public.orgs WHERE id = current_setting('test.org_j')::uuid),
   0, '...and the personal workspace is gone');
+SELECT is(
+  (SELECT org_id FROM public.program_invites WHERE id = 'c3000000-0000-0000-0000-0000000000d5'),
+  current_setting('test.org_d')::uuid, 'the invitation they sent to a program comes with them (and counts toward the practice''s limits)');
+SELECT is(
+  (SELECT string_agg(day || ' ' || feature || ' ' || count, ', ' ORDER BY day, feature) FROM public.usage_counts
+    WHERE org_id = current_setting('test.org_d')::uuid AND day BETWEEN DATE '2026-11-01' AND DATE '2026-11-03'),
+  '2026-11-01 app_opened 5000, 2026-11-02 case_created 2, 2026-11-03 app_opened 7',
+  'their usage counts are added to the practice''s: summed for a day both counted (up to the ceiling), kept for a day only they counted');
+SELECT is(
+  (SELECT count(*)::int FROM public.usage_counts WHERE org_id = current_setting('test.org_j')::uuid),
+  0, '...and none is left behind');
+SELECT is(
+  (SELECT org_id FROM public.lead_first_call_nudges WHERE case_id = 'c2000000-0000-0000-0000-0000000000d5'),
+  current_setting('test.org_d')::uuid, 'the record that a lead''s first-call push was sent comes too, so it is not sent twice');
+SELECT ok(
+  (SELECT prosrc LIKE '%public.program_invites%' AND prosrc LIKE '%public.usage_counts%' AND prosrc LIKE '%public.lead_first_call_nudges%'
+     AND prosrc LIKE '%PERFORM public.sample_delete_rows(p_from)%'
+     FROM pg_proc WHERE oid = 'public.org_move_workspace_rows(uuid, uuid)'::regprocedure),
+  'org_move_workspace_rows still leaves the samples behind and moves the tables added since it was last written');
+-- The next table a migration hangs on a workspace fails here until it is
+-- moved by org_move_workspace_rows or named below with where it is handled:
+-- org_members and push_tokens (accept_org_invite), org_invites (the old
+-- workspace's own invite codes go with it), org_entitlements,
+-- center_claim_requests and global_partners (org_move_directory_state),
+-- directory_review_requests (kept for ReferralFit, the link is cleared) and
+-- program_credentials (follows its program: ON UPDATE CASCADE).
+SELECT is(
+  (SELECT string_agg(DISTINCT t.relname, ', ' ORDER BY t.relname)
+     FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid
+    WHERE c.contype = 'f' AND c.confrelid = 'public.orgs'::regclass
+      AND t.relname NOT IN ('org_members', 'push_tokens', 'org_invites', 'org_entitlements', 'center_claim_requests', 'global_partners',
+                            'directory_review_requests', 'program_credentials')
+      AND (SELECT prosrc FROM pg_proc WHERE oid = 'public.org_move_workspace_rows(uuid, uuid)'::regprocedure)
+          !~ ('public[.]' || t.relname || '[[:space:]]')),
+  NULL, 'no table that hangs on a workspace is forgotten when a practice is joined');
 
 SELECT set_config('request.jwt.claim.sub', '56000000-0000-0000-0000-0000000000d5', true);
 SET LOCAL ROLE authenticated;

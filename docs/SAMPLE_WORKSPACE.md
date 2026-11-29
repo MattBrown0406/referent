@@ -2,7 +2,7 @@
 
 Approved by Matt Brown, 2026-11-28. Migration
 `supabase/migrations/20261128140000_sample_workspace.sql`; pgTAP
-`supabase/tests/sample_workspace_test.sql` (87 tests); node
+`supabase/tests/sample_workspace_test.sql` (128 tests); node
 `scripts/sample-workspace-test.mjs` (in `npm test`).
 
 A practice that signs up in a build with this feature opens to a few fictional cases, partner
@@ -14,9 +14,13 @@ workspace, an email or a push, and cannot be sent to a real program or
 family.
 
 The database half goes live when this merges to main, which is before the
-new iPhone build reaches anyone. That is safe: **seeding is opt-in by the
-client** (see Who is seeded), so builds already out (1.2, 1.4.0) keep
-getting an empty workspace.
+new iPhone build reaches anyone. That is safe twice over:
+
+- **seeding is opt-in by the client** (see Who is seeded), so a sign-up in a
+  build already out (1.2, 1.4.0) keeps getting an empty workspace;
+- **sample rows are given only to a client that says it can show them** (see
+  Who sees the samples), so a seeded account opened in one of those builds,
+  by its owner or by a teammate, has no sample rows there at all.
 
 The badge, the banner and the guards are on the screens as of
 `feat/wire-1.5` (build 1.5.0): see the WIRING section below. **The WIRING
@@ -79,6 +83,12 @@ Rules the database keeps, whatever the app sends (triggers
 
 Because of rule 4, deleting a sample row can never take a real row with it.
 
+Rule 4 also covers the record of why a program was chosen from a match
+(`placement_decisions`, trigger `placement_decisions_sample_kind`): the
+match, its case and referral, the program chosen and every program on the
+list it was chosen from (`candidates[].partnerId`) are the same kind. A real
+match's decision cannot name a sample program, and the other way round.
+
 ## Who is seeded
 
 Seeding is **opt-in by the client**. `handle_new_user()` (the sign-up
@@ -137,6 +147,76 @@ seeded. If it were ever made through the app instead, the demo script
 it writes its own rows, sample rows included. Checked both ways: 9 programs
 and no sample row afterwards.
 
+## Who sees the samples
+
+Two things have to be true: the workspace was seeded (above), **and the
+client says it can show sample rows**. Seeding happens once, at sign-up. The
+second is asked on every request, because the same account can be opened
+later in another client.
+
+The client says so with a request header, `x-referralfit-samples: 1`
+(`SAMPLE_ROWS_HEADER` in `src/lib/supabase.ts`, set once in the Supabase
+client's `global.headers`, so phone and web send it with every database
+request). To a request without the header a sample row is not there: it is
+not read, not changed and not deleted, and a row that would be sample (a
+follow-up on a sample case) cannot be added.
+
+| Who opens a seeded workspace | Sends the header | Sees |
+| --- | --- | --- |
+| A build with this feature, phone or web | Yes | Sample rows, each with the badge, and the Home banner |
+| An older build (1.2 live, 1.4.0 in review), the owner or a teammate | No | **No sample row.** An empty workspace until they add their own. Nothing fictional in the lists, the Business dashboard, reminders or search. |
+| The web app before it is redeployed | No | No sample row |
+| The Center Portal, the website | No | No sample row |
+| An Edge Function | No (see below) | None of them reads cases, programs or follow-ups |
+| The database's own work: senders, statistics, `remove_sample_data()`, account deletion, joining a practice | Not a request | Everything, as before. The exclusions below are what keep sample rows out of emails, pushes and numbers. |
+
+How the database does it (migration section 8):
+
+- `sample_rows_visible()` reads the header from `request.headers`, the
+  setting PostgREST fills for each request. No setting, an empty one, one
+  that is not JSON, or any value but `1` all mean no, and none of them is
+  an error.
+- A RESTRICTIVE row-level rule named `<table>: sample rows on request`, for
+  every command, on the five root tables: `NOT is_sample OR (SELECT
+  sample_rows_visible())`. The sub-select makes it one read of the header a
+  statement, not one a row.
+- The same on the six child tables a client loads whole (not one case or
+  program at a time): `case_contacts`, `case_stage_history`, `vob_requests`
+  (children of a case), `touches`, `program_credentials`, `user_favorites`
+  (children of a program). A child of a hidden parent is hidden. With the
+  header nothing more is worked out. Without it, the workspace's sample case
+  or program ids are read once a statement (`sample_parent_ids`, a handful of
+  ids through the small index on sample rows) and each row is compared with
+  that short list.
+- The other child tables (`case_events`, `case_benefits`, `case_assessments`,
+  `placement_decisions`) carry no rule. A client reads them for one case or
+  match it already holds, and it cannot hold a hidden one.
+- The four views the app reads (`partner_scorecard`, `partner_balances`,
+  `today_actions`, `partners_going_cold`) run with the reader's own rules, so
+  they follow without a change.
+
+RESTRICTIVE means the rule can only take rows away from what the workspace
+rules already allow. Sending the header shows nobody a row of another
+workspace: it un-hides the sender's own samples and nothing else. It is not
+a secret and not a permission. Anyone can type it. All that gets them is
+their own sample rows.
+
+Functions that run with the database's own rights are not bound by the rule.
+`remove_sample_data()` works with or without the header, and so do account
+deletion and joining a practice. A function of that kind that is handed one
+row's id (assign a case, save a family's benefits) does not ask about the
+header either. That is safe because a build without the header is never
+given a hidden row's id, so it has none to hand over.
+
+**The header is sent to the database only.** supabase-js adds its global
+headers to sign-in, storage and Edge Function requests too. A browser asks
+a server which headers it may send before it sends any, and our Edge
+Functions answer with a fixed list that this header is not on, so on the web
+app every function call would be refused. `sampleHeaderOnDatabaseOnly` in
+`src/lib/supabase.ts` keeps the header on `/rest/v1/` requests and takes it
+off the rest. No Edge Function needs it: none of them reads a case, a
+program or a follow-up.
+
 ## Remove sample data
 
 `remove_sample_data()` removes every sample row in the caller's workspace in
@@ -177,6 +257,8 @@ safe.
 | Network statistics on Directory listings (`global_partner_stats`) | Two ways: a sample program is never linked to a listing (rule 5), and `org_is_established()` ignores sample rows | D, G |
 | Shared Directory: submit, publish, link, import count | Rule 5 on `partners`. `suggest_global_listing` on a sample program fails and leaves no listing behind. | D |
 | Other workspaces | Rule 6, and `org_move_workspace_rows()` deletes the samples before it moves a personal workspace into a practice (accepting an invite) | H, I |
+| A build without the sample UI (1.2, 1.4.0), for the owner or a teammate | The row-level rules `<table>: sample rows on request` on eleven tables (see Who sees the samples). Reads, edits, deletes and adds. | A, J |
+| A real match's record of why a program was chosen | Trigger `placement_decisions_sample_kind` (rule 4) | C |
 | Placement requests ("Ask programs") and answer links | Triggers `placement_requests_no_sample` (sample match or case) and `placement_request_recipients_no_sample` (sample program). No request, so no answer link. | E |
 | Handoff links | Trigger `referral_handoffs_no_sample` | E |
 | Family assessment invites | Trigger `family_assessments_no_sample`. No invite row, so no email and no card photo. | E |
@@ -224,7 +306,14 @@ in ReferralFit yet.
 - Edge Functions (`intake`, `push-dispatch`, `email-dispatch`,
   `draft-follow-up`, `day-review`, `ai-assist`, `family-assessment-upload`,
   the three webhooks): none reads cases, programs or follow-ups by itself.
-  No change. Nothing to deploy.
+  No change. Nothing to deploy. The sample header is never sent to them.
+- `import_partners` checks new contacts against every program in the
+  workspace, hidden samples included. A contact would be skipped as a
+  duplicate only if it carried a sample program's 555-01xx number,
+  example.com address or "(sample)" name.
+- `vob_turnaround_stats()` counts sample benefits checks for a caller with
+  the header. No client calls it (the Business dashboard works the figure
+  out itself and leaves samples out).
 - The first-call pass (`notify_missed_first_calls`) still walks a sample case
   if one were ever a lead. The outbox refuses the push, so its count is of
   attempts.
@@ -238,7 +327,7 @@ lost.
 | Function | Last defined in | The change |
 | --- | --- | --- |
 | `handle_new_user()` | 20260929174333 | calls `seed_sample_workspace` for a named practice |
-| `org_move_workspace_rows(uuid, uuid)` | 20261108170000 | first line: `PERFORM public.sample_delete_rows(p_from)` |
+| `org_move_workspace_rows(uuid, uuid)` | 20261108170000 | first line: `PERFORM public.sample_delete_rows(p_from)`. Last lines: the three tables added since, see below. |
 | `org_is_established(uuid)` | 20261024120000 | sample cases, referrals and contact history not counted |
 | `benchmark_workspace_values(uuid)` | 20261024120000 | `AND NOT is_sample` |
 | `fetch_benchmarks()` | 20261024120000 | `NOT r.is_sample`, `NOT c.is_sample` in the cohort |
@@ -251,7 +340,25 @@ adds a table adds a line to it). If its first line is lost, accepting an
 invite fails for someone who still has samples ("Sample records stay in the
 workspace they were made for") instead of moving them: loud, not silent.
 
+Three tables were added after its last version and were not in it, so their
+rows were deleted with the personal workspace when its owner joined a
+practice. They are moved now:
+
+| Table | From | What happens on joining |
+| --- | --- | --- |
+| `program_invites` | 20261128130000 | Moved. The limits (30 invitations a day, 10 emails a day, one email to a listing every so many days) are counted from these rows by workspace, so the joiner's recent invitations count toward the practice's limits. That migration has no other table kept by workspace. |
+| `usage_counts` | 20261128120000 | Added to the practice's counts for the same day and feature, up to the same ceiling of 5,000 that `usage_add` keeps. |
+| `lead_first_call_nudges` | 20261126120000 | Moved, so a lead whose first-call push was already sent does not get it a second time. |
+
+The pgTAP test (section I) now fails for any table that hangs on a workspace
+and is neither moved by this function nor on its short list of tables
+handled elsewhere, so the next new table cannot be forgotten quietly.
+
 ## The app
+
+`src/lib/supabase.ts` sends `x-referralfit-samples: 1` with every database
+request (see Who sees the samples). The node test pins the header name and
+value against the migration, and that it is on `/rest/v1/` requests only.
 
 `isSample` is read on `Partner`, `Referral`, `ReferralMatch` (`src/data.ts`),
 `FollowUp` and `PartnerScorecard` (`src/lib/store.ts`) and `CaseRecord`
@@ -428,30 +535,31 @@ the scorecards: those read `isSample` inside `src/lib`.
 
 ## Deploy
 
-1. **Database.** The migration is applied when the branch merges to main.
-   It is one `BEGIN ... COMMIT`, ASCII only, no backslashes, every statement
-   under 3,700 characters, safe to run twice. It adds five columns, two
-   workspace dates and the functions and triggers above. It changes no
-   existing row and seeds no workspace. It is safe to go live before the new
-   build: until a client sends the marker, every sign-up opens empty exactly
-   as before.
-2. If it is ever pasted into the SQL editor by hand instead, record it:
+Migrations apply by themselves when a branch merges to main, so the order
+is: database first, clients after. Each step is safe with the steps after
+it not yet done.
+
+1. **Merge to main: the database.** The migration is one `BEGIN ... COMMIT`,
+   ASCII only, no backslashes, every statement under 3,700 characters, safe
+   to run twice. It adds five columns, two workspace dates, the functions and
+   triggers above and eleven row-level rules. It changes no existing row and
+   seeds no workspace. After it:
+   - every sign-up still opens empty, because no client out there sends the
+     marker;
+   - the builds in the App Store read and write exactly what they did. The
+     new rules hide sample rows only, and there are none yet.
+2. Verify:
 
    ```sql
-   INSERT INTO supabase_migrations.schema_migrations (version, name)
-   VALUES ('20261128140000', 'sample_workspace');
-   ```
-
-3. Verify:
-
-   ```sql
-   -- Five marker columns, and nothing marked yet.
+   -- Five marker columns, eleven rules, and nothing marked yet.
    SELECT (SELECT count(*) FROM information_schema.columns
             WHERE table_schema = 'public' AND column_name = 'is_sample') AS marker_columns,
+          (SELECT count(*) FROM pg_policies
+            WHERE schemaname = 'public' AND policyname LIKE '%: sample rows on request') AS rules,
           (SELECT count(*) FROM public.partners WHERE is_sample)
           + (SELECT count(*) FROM public.cases WHERE is_sample) AS sample_rows,
           (SELECT count(*) FROM public.orgs WHERE sample_seeded_at IS NOT NULL) AS seeded_workspaces;
-   -- expected: 5, 0, 0
+   -- expected: 5, 11, 0, 0
 
    -- Only signed-in members can remove, and nobody can seed.
    SELECT has_function_privilege('authenticated', 'public.remove_sample_data()', 'EXECUTE') AS member_can_remove,
@@ -460,18 +568,50 @@ the scorecards: those read `isSample` inside `src/lib`.
    -- expected: true, false, false
    ```
 
-4. **No Edge Function changes.** Nothing to deploy there.
-5. **The app.** Order does not matter for the database: older builds send
-   no marker and are not seeded. What matters is inside the app: the marker
-   and the WIRING go out together, and from build 1.5.0 (`feat/wire-1.5`)
-   they do. If a build ever has to go out without the WIRING, take
-   `sample_workspace` out of `signUpMetadata` for that build (one line).
-6. After the migration is live, with a build already in the store: create a
-   throwaway account. Expect an **empty** workspace (no marker). Delete it.
-7. With the new build: create a throwaway account. Expect 5 cases, 8
+   If the migration is ever pasted into the SQL editor by hand instead,
+   record it:
+
+   ```sql
+   INSERT INTO supabase_migrations.schema_migrations (version, name)
+   VALUES ('20261128140000', 'sample_workspace');
+   ```
+
+3. **No Edge Function changes.** The merge deploys the functions as they
+   are.
+4. With a build already in the store: create a throwaway account. Expect an
+   **empty** workspace (no marker). Delete it.
+5. **Before the web app is redeployed, ask the live gateway whether a
+   browser may send the new header.** A browser asks this itself before
+   every kind of request it has not made before, and if the answer is no,
+   the web app could not read anything. It answered yes on the local stack.
+   This reads no data and needs no key:
+
+   ```sh
+   curl -s -o /dev/null -D - -X OPTIONS 'https://ovfafffvcpaahktvlsdm.supabase.co/rest/v1/partners' \
+     -H 'Origin: https://app.referralfit.com' -H 'Access-Control-Request-Method: GET' \
+     -H 'Access-Control-Request-Headers: apikey,authorization,x-client-info,x-referralfit-samples' \
+     | grep -i '^access-control-allow-headers'
+   ```
+
+   Expect `x-referralfit-samples` (or `*`) in the answer. If it is not
+   there, do not redeploy the web app from this code: say so first. The
+   phone is not a browser and does not ask.
+6. **The clients**: redeploy the web app, cut the iPhone build. Either
+   order. The marker, the header and the WIRING go out together, and from
+   build 1.5.0 (`feat/wire-1.5`) they do. If a client ever has to go out
+   without the WIRING, take `sample_workspace` out of `signUpMetadata`
+   **and** the header out of `global.headers` for that build (one line
+   each) and put both back with the UI. The node test fails while the
+   marker is sent and no screen under `src/app` mounts `SampleBanner`.
+7. With the new client: create a throwaway account. Expect 5 cases, 8
    programs and Today with two due and one overdue, each with the Sample
-   badge. Tap Remove sample data. Expect an empty workspace. Then delete
-   the account.
+   badge.
+8. Sign in to that same account in a build from the store (1.2 or 1.4.0).
+   Expect an **empty** workspace: no case, no program, nothing on Today, no
+   reminder set. Add one real program there. Back in the new client it is
+   listed beside the samples, without a badge.
+9. In the new client tap Remove sample data. Expect only the real program
+   left. Then delete the account.
 
 ## Decisions for Matt
 
@@ -502,6 +642,17 @@ the scorecards: those read `isSample` inside `src/lib`.
     allowed between sample rows so it can be tried.
 11. **A sample case is never offered on "Which case is this for?"**, so a
     Quick match cannot be saved to one.
+12. **An older build shows no sample rows at all**, for the owner and for
+    teammates. Someone who signs up on the new web app and then opens the
+    1.2 or 1.4.0 iPhone app sees an empty workspace there, and the samples
+    again once the phone has the new build. The other choice was to show
+    them unlabeled, which is what the audit found.
+13. **A teammate's usage counts are added to the practice's when they
+    join**, so the practice's days of use include the joiner's from before.
+    The other choice was to drop them.
+14. **A joiner's recent program invitations count toward the practice's
+    daily limits** (they move with the joiner). The other choice was to
+    leave them behind, which let the same program be emailed again at once.
 
 ## Not covered
 
@@ -526,6 +677,10 @@ the scorecards: those read `isSample` inside `src/lib`.
   and outbound totals on Referrals, and total paid revenue on Cases. The
   Business dashboard, benchmarks and every server statistic leave them out.
   They go with "Remove sample data".
+- Whether the live gateway lets a browser send the new header was checked on
+  the local stack only, in a real browser (Deploy, step 5).
+- A workspace seeded in the new client has no "these are hidden" notice in an
+  older build. It is simply empty there.
 - The Center Portal and the website do not show sample rows at all.
 - A saved copy of a removed sample case's timeline stays in the device's
   storage until the account's caches are next cleared. Nothing shows it.

@@ -279,6 +279,11 @@ export function isRecoveryRedirect(redirect: AuthRedirect | null): boolean {
  * workspace as it always did: it has no "Sample" badge and no "Remove sample
  * data" to show. The marker lives here, in the same bundle as that UI, on
  * the phone and on the web. Do not send it from a build that lacks the UI.
+ *
+ * The marker decides who is seeded. Who is shown the sample rows afterwards
+ * is decided on every request: a client is given them only while it sends
+ * the header in supabase.ts (SAMPLE_ROWS_HEADER). So an account seeded here
+ * and later opened in an older build has no sample rows there.
  */
 export const SAMPLE_WORKSPACE_MARKER = 1;
 

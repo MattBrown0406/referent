@@ -316,6 +316,92 @@ ok('only a sign-up that sends the marker and names its practice is seeded',
   && /IF v_practice IS NOT NULL AND v_wants_samples THEN\s+BEGIN\s+PERFORM public\.seed_sample_workspace\(v_org, NEW\.id\);\s+EXCEPTION WHEN OTHERS THEN/.test(migration));
 check('seed_sample_workspace is called from the sign-up trigger and nowhere else', (migration.match(/PERFORM public\.seed_sample_workspace\(/g) || []).length, 1);
 
+// ─── Only a client that can show sample rows is given them ──────────────────
+// The builds already in the App Store load every row and have no badge and
+// no Remove button, so the database hides sample rows from a request that
+// does not carry the header, and this client sends it on every database
+// request (finding A of the 2026-11-28 audit).
+const ROOT_TABLES = ['partners', 'cases', 'referrals', 'match_profiles', 'follow_ups'];
+const CHILD_TABLES = { case_contacts: ['case_id', 'cases'], case_stage_history: ['case_id', 'cases'], vob_requests: ['case_id', 'cases'],
+  touches: ['partner_id', 'partners'], program_credentials: ['partner_id', 'partners'], user_favorites: ['target_id', 'partners'] };
+const policyOf = (table) => (statements.find((statement) => statement.includes(`CREATE POLICY "${table}: sample rows on request" ON public.${table} AS RESTRICTIVE FOR ALL`)) || '').replace(/\s+/g, ' ').trim();
+for (const table of ROOT_TABLES) {
+  ok(`${table}: a sample row is hidden unless the request says it can show them, for reads and writes`,
+    policyOf(table).includes('USING (NOT is_sample OR (SELECT public.sample_rows_visible())) WITH CHECK (NOT is_sample OR (SELECT public.sample_rows_visible()));'));
+}
+for (const [table, [column, parent]] of Object.entries(CHILD_TABLES)) {
+  ok(`${table}: a child of a hidden ${parent === 'cases' ? 'case' : 'program'} is hidden`,
+    policyOf(table).includes('USING ((SELECT public.sample_rows_visible()) OR ')
+    && policyOf(table).endsWith(`${column} <> ALL ((SELECT public.sample_parent_ids('${parent}'))::uuid[]));`));
+}
+check('eleven tables carry the rule, and each can be made again (a second run)', [
+  (migration.match(/^CREATE POLICY "[a-z_]+: sample rows on request"/gm) || []).length,
+  (migration.match(/^DROP POLICY IF EXISTS "[a-z_]+: sample rows on request"/gm) || []).length,
+], [11, 11]);
+ok('every rule reads the header through a sub-select, so it is worked out once a statement and not once a row',
+  (migration.match(/public\.sample_rows_visible\(\)/g) || []).length >= 16
+  && (migration.match(/CREATE POLICY[\s\S]*?;/g) || []).every((policy) => !/[^(]\s*public\.sample_rows_visible\(\)/.test(policy.replace(/\(SELECT public\.sample_rows_visible\(\)\)/g, ''))));
+ok('a missing or broken headers setting means "not shown", never an error',
+  /RETURN coalesce\(\(nullif\(current_setting\('request\.headers', true\), ''\)::jsonb ->> 'x-referralfit-samples'\) = '1', false\);\s+EXCEPTION WHEN OTHERS THEN\s+RETURN false;/.test(migration));
+ok('remove_sample_data never asks whether the header came', !/sample_rows_visible/.test(statements.find((statement) => statement.includes('FUNCTION public.remove_sample_data()')))
+  && !/sample_rows_visible/.test(statements.find((statement) => statement.includes('FUNCTION public.sample_delete_rows(p_org uuid)'))));
+
+// The real src/lib/supabase.ts, with supabase-js and the two native modules
+// stubbed: what createClient is given, and what its fetch lets through.
+transpile('src/lib/supabase.ts', 'real/supabase.js');
+stub('node_modules/expo-secure-store/index.js', 'module.exports = {};');
+stub('node_modules/@supabase/supabase-js/index.js', 'exports.createClient = (url, key, options) => { globalThis.__sampleFake.client = { url, key, options }; return {}; };');
+const realSupabase = require(path.join(tmpDir, 'real', 'supabase.js'));
+check('the header and its value, as the database reads them', [realSupabase.SAMPLE_ROWS_HEADER, realSupabase.SAMPLE_ROWS_HEADER_VALUE], ['x-referralfit-samples', '1']);
+ok('the migration compares the same header with the same value',
+  migration.includes(`::jsonb ->> '${realSupabase.SAMPLE_ROWS_HEADER}') = '${realSupabase.SAMPLE_ROWS_HEADER_VALUE}'`));
+ok('lower case, as PostgREST names a header when it hands it to the database', realSupabase.SAMPLE_ROWS_HEADER === realSupabase.SAMPLE_ROWS_HEADER.toLowerCase());
+check('the one Supabase client sends it with every request (global.headers), phone and web', fake.client.options.global.headers, { 'x-referralfit-samples': '1' });
+const supabaseSource = read('src/lib/supabase.ts');
+check('one client, and nothing else in the app makes another', [(supabaseSource.match(/createClient\(/g) || []).length,
+  ['App.tsx', 'index.ts'].filter((file) => /createClient\(/.test(read(file))).length], [1, 0]);
+ok('the header is set where the client is made, by name', /global: \{ fetch: supabaseFetch, headers: \{ \[SAMPLE_ROWS_HEADER\]: SAMPLE_ROWS_HEADER_VALUE \} \},/.test(supabaseSource));
+// supabase-js adds its global headers to sign-in, storage and Edge Function
+// requests too. Our Edge Functions answer a browser's "may I send this
+// header" with a fixed list, so the header must not ride on those.
+const sent = [];
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (input, init) => { sent.push({ url: String(input), header: new Headers(init?.headers).get('x-referralfit-samples'), auth: new Headers(init?.headers).get('authorization') }); return 'response'; };
+try {
+  const clientFetch = fake.client.options.global.fetch;
+  const withHeader = () => new Headers({ apikey: 'k', authorization: 'Bearer t', 'x-client-info': 'supabase-js', 'x-referralfit-samples': '1' });
+  for (const url of ['https://x.supabase.co/rest/v1/partners?select=*', 'https://x.supabase.co/rest/v1/rpc/remove_sample_data',
+    'https://x.supabase.co/functions/v1/ai-assist', 'https://x.supabase.co/functions/v1/draft-follow-up', 'https://x.supabase.co/functions/v1/day-review',
+    'https://x.supabase.co/auth/v1/token?grant_type=refresh_token', 'https://x.supabase.co/storage/v1/object/case-documents/u/c/d.pdf']) {
+    await clientFetch(url, { method: 'POST', headers: withHeader() });
+  }
+  await clientFetch('https://x.supabase.co/auth/v1/user', { headers: { apikey: 'k', 'x-referralfit-samples': '1' } }); // a plain object, as auth-js sends
+  await clientFetch('https://x.supabase.co/functions/v1/ai-assist'); // no init at all
+  check('database requests carry the header, and nothing else does', sent.map((request) => `${request.url.replace('https://x.supabase.co', '').split('?')[0]} ${request.header ?? '-'}`), [
+    '/rest/v1/partners 1', '/rest/v1/rpc/remove_sample_data 1', '/functions/v1/ai-assist -', '/functions/v1/draft-follow-up -', '/functions/v1/day-review -',
+    '/auth/v1/token -', '/storage/v1/object/case-documents/u/c/d.pdf -', '/auth/v1/user -', '/functions/v1/ai-assist -',
+  ]);
+  ok('taking it off a request leaves the rest of that request\'s headers alone', sent.slice(0, 7).every((request) => request.auth === 'Bearer t'));
+} finally {
+  globalThis.fetch = realFetch;
+}
+for (const name of ['ai-assist', 'day-review', 'draft-follow-up']) {
+  ok(`${name} tells a browser which headers it takes, and this one is not among them (so it must never be sent there)`,
+    /'access-control-allow-headers': 'authorization, x-client-info, apikey, content-type'/.test(read(`supabase/functions/${name}/index.ts`)));
+}
+
+// ─── Joining a practice, and placement decisions ────────────────────────────
+// Findings B and C of the same audit.
+const moveRows = statements.find((statement) => statement.includes('FUNCTION public.org_move_workspace_rows(p_from uuid, p_to uuid)')) || '';
+ok('joining a practice moves the invitations sent to programs and the first-call record',
+  /UPDATE public\.program_invites\s+SET org_id = p_to WHERE org_id = p_from;/.test(moveRows) && /UPDATE public\.lead_first_call_nudges SET org_id = p_to WHERE org_id = p_from;/.test(moveRows));
+ok('...and adds the usage counts to the practice\'s, to the same ceiling usage_add keeps',
+  /INSERT INTO public\.usage_counts AS u \(org_id, day, feature, count\)\s+SELECT p_to, s\.day, s\.feature, s\.count FROM public\.usage_counts s WHERE s\.org_id = p_from\s+ON CONFLICT \(org_id, day, feature\) DO UPDATE\s+SET count = least\(u\.count \+ EXCLUDED\.count, 5000\), updated_at = now\(\);/.test(moveRows)
+  && /least\(u\.count \+ EXCLUDED\.count, 5000\)/.test(read('supabase/migrations/20261128120000_usage_counts.sql')));
+ok('a placement decision is checked: its match, case, referral, chosen program and listed programs are one kind',
+  /CREATE TRIGGER placement_decisions_sample_kind\s+BEFORE INSERT OR UPDATE OF match_profile_id, case_id, referral_id, chosen_partner_id, candidates ON public\.placement_decisions\s+FOR EACH ROW EXECUTE FUNCTION public\.sample_same_kind_guard\(\s*'match_profile_id:match_profiles', 'case_id:cases', 'referral_id:referrals', 'chosen_partner_id:partners',\s*'candidates\.partnerId:partners'\);/.test(migration));
+ok('...and the list is read under the key the app writes it with', /candidates: decision\.candidates\.map\(\(candidate\) => \(\{ \.\.\.candidate, partnerId: safeId\(candidate\.partnerId\) \}\)\),/.test(store));
+
 // ─── The sign-up asks for it ────────────────────────────────────────────────
 // Sign-ups from a build without the Sample badge and "Remove sample data"
 // must open empty, so the server seeds only a sign-up that carries the
@@ -466,5 +552,17 @@ ok('the doc has the schema_migrations line', doc.includes("VALUES ('202611281400
 const chain = JSON.parse(read('package.json')).scripts.test;
 ok('npm test runs this file before the offline sync test',
   chain.indexOf('node scripts/sample-workspace-test.mjs') > 0 && chain.indexOf('node scripts/sample-workspace-test.mjs') < chain.indexOf('node scripts/offline-sync-test.mjs'));
+
+// ─── The marker and the banner travel together ──────────────────────────────
+// Kept last, so everything above is checked first. While Create account
+// sends the sample marker, some screen under src/app must mount the Home
+// banner (the only place "Remove sample data" lives). A build that seeds new
+// practices and has no banner must not go out.
+{
+  const { appSourceParts } = await import('./lib/app-source.mjs');
+  const sendsMarker = 'sample_workspace' in flows.signUpMetadata('Practice', 'Name');
+  const mounts = appSourceParts().filter((part) => part.file.startsWith('src/app/') && /<SampleBanner\b|\bSampleBanner\(/.test(part.text)).map((part) => part.file);
+  ok(`the sign-up sends the sample marker, so a screen under src/app mounts SampleBanner (found in: ${mounts.join(', ') || 'none'})`, !sendsMarker || mounts.length > 0);
+}
 
 console.log(`sample-workspace-test: ${checks} checks passed`);

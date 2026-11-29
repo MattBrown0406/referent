@@ -19,6 +19,10 @@ import { supabase } from './supabase';
 //     no real family's ranking;
 //   - nothing is sent for a sample row;
 //   - "Remove sample data" removes them all, with what was added to them.
+//
+// The server gives sample rows only to a client that sends the header set in
+// supabase.ts (SAMPLE_ROWS_HEADER): this one. A build without the badge and
+// the Remove button never receives them.
 
 export const SAMPLE_BADGE_LABEL = 'Sample';
 export const SAMPLE_BANNER_TEXT = 'These are sample cases so you can look around.';

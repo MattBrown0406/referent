@@ -189,11 +189,42 @@ export function withRequestTimeout(baseFetch: FetchFn, options: RequestTimeoutOp
   };
 }
 
+// ─── Sample rows ────────────────────────────────────────────────────────────
+// A new practice opens to sample cases and programs (docs/SAMPLE_WORKSPACE.md).
+// The database gives them only to a client that says it can show them: one
+// with the Sample badge, the Home banner and "Remove sample data". This
+// client says so with a header on every database request. A build from
+// before this feature sends no such header, so the same account opened there
+// has no sample rows at all (migration 20261128140000, section 8).
+//
+// Never send this header from code that cannot show the badge and the Remove
+// button, and never take it out while this bundle has them: the two travel
+// together, as the sign-up marker does (signUpMetadata in auth-flows.ts).
+export const SAMPLE_ROWS_HEADER = 'x-referralfit-samples';
+export const SAMPLE_ROWS_HEADER_VALUE = '1';
+
+// supabase-js puts its global headers on every request it makes: database,
+// sign-in, storage and Edge Functions. Only the database reads this one, and
+// a browser must be told a header is allowed before it will send it at all:
+// our Edge Functions answer that question with a fixed list this header is
+// not on, so on the web app every function call would be refused before it
+// left the page. So the header rides on database requests (/rest/v1/) and is
+// taken off everything else.
+export function sampleHeaderOnDatabaseOnly(baseFetch: FetchFn): FetchFn {
+  return (input, init) => {
+    if (!init?.headers || requestPath(input).includes('/rest/v1/')) return baseFetch(input, init);
+    const headers = new Headers(init.headers);
+    if (!headers.has(SAMPLE_ROWS_HEADER)) return baseFetch(input, init);
+    headers.delete(SAMPLE_ROWS_HEADER);
+    return baseFetch(input, { ...init, headers });
+  };
+}
+
 // Resolved at call time: React Native installs its fetch polyfill at startup.
-const supabaseFetch = withRequestTimeout((input, init) => fetch(input, init));
+const supabaseFetch = withRequestTimeout(sampleHeaderOnDatabaseOnly((input, init) => fetch(input, init)));
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
-  global: { fetch: supabaseFetch },
+  global: { fetch: supabaseFetch, headers: { [SAMPLE_ROWS_HEADER]: SAMPLE_ROWS_HEADER_VALUE } },
   auth: {
     storage: ChunkedSecureStoreAdapter,
     autoRefreshToken: true,
