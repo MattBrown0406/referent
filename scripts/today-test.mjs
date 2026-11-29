@@ -315,7 +315,7 @@ console.log('\n── Closed and lost cases ──');
   check('App no longer filters Today by case status',
     /buildTodaySections\(followUps, partnersDueToday\(partners, now, partnerSnoozes\), now, followUpContext, leads, needsNextStep\);/.test(appSource)
     && !/inactiveCaseIds/.test(appSource));
-  const statusBody = appSource.slice(appSource.indexOf('function changeCaseStatus('), appSource.indexOf('function saveCasePayment('));
+  const statusBody = appSource.slice(appSource.indexOf('function changeCaseStatus('), appSource.indexOf('function selectCasePaymentStatus('));
   check('a status change to closed or lost skips the case’s steps on this device (and rolls back with it)',
     /const nextFollowUps = skipFollowUpsOnCaseClose\(followUps, record\.id, record\.status, status, changedAt\);/.test(statusBody)
     && /followUps: nextFollowUps, scorecards \},\s*\{ partners, referrals, referralMatches, touches, followUps, scorecards \}/.test(statusBody)
