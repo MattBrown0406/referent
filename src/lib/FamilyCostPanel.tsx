@@ -123,7 +123,7 @@ export default function FamilyCostPanel({ plan, requests, partners, insurance, a
         );
       })}
       {!programs.length ? (
-        <Text style={styles.note}>{cashPay ? 'Refer the family to a program from Find placement to see its cost here.' : 'Request a VOB from a program to see what it would cost this family.'}</Text>
+        <Text style={styles.note}>{cashPay ? 'Refer the family to a program from Find programs to see its cost here.' : 'Request a VOB from a program to see what it would cost this family.'}</Text>
       ) : null}
       <Text style={styles.footnote}>{ESTIMATE_LABEL}. {ESTIMATE_FOOTNOTE}</Text>
     </View>

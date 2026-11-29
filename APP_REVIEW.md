@@ -408,6 +408,32 @@ Terms of Use (EULA): https://referralfit.com/terms
 Support: https://referralfit.com/support
 ```
 
+### 3d. Next build: Match is no longer a tab (case hub, 2026-11-28)
+
+The text above and in 3c is what was submitted and is left as it was. In the
+build after 1.4.0 the tabs are **Home, Cases, Directory, Referrals**; Match
+opens from a case ("Find programs" on the case file) or from "Quick match" on
+Home (`docs/CASE_HUB.md`). When that build is submitted, change these:
+
+- **Section 1, step 2:** "Today → Placement requests, or Match → Program
+  answers" becomes "Today → Placement requests, or Cases → the Nguyen case →
+  Placement → Programs asked".
+- **Section 1, step 3:** tap through the tabs "(Home, Cases, Directory,
+  Referrals)", then open a case and tap **Find programs**.
+- **Notes, EXPLAIN TO THE FAMILY** (3a and the 1.4.0 list in 3c): replace
+  "on the Match tab, after running a match" / "(Match tab, after a match)"
+  with:
+
+> EXPLAIN TO THE FAMILY: open a case, tap "Find programs", and under the
+> ranked programs tap "Explain to the family". It writes why the programs
+> fit, in the app's own order, to send by text or email. It works without
+> any setup. ("Quick match" on Home opens the same screen with no case.)
+
+- **Screenshots:** every shot that shows the tab bar needs re-taking (four
+  tabs). The list is in `docs/CASE_HUB.md`.
+- Nothing new is collected and nothing is sold: no App Privacy answer and no
+  business-model answer changes.
+
 ## 4. What changed in the app for the resubmission
 
 - The app is free: a database switch (`free_launch_period()`) opens every

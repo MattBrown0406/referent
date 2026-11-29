@@ -78,6 +78,7 @@ to other intervention practices on recurring plans:
 - State-aware insurance menus that list relevant regional plans before major national providers
 - State Medicaid program names and major Medicaid managed-care plans for every state and DC, informed by the CMS 2024 Managed Care Enrollment by Program and Plan dataset
 - Three-step ranking (`docs/MATCHING.md`): hard requirements hide a program, a 0-100 fit score orders the rest, and ties go to lower family cost then a rotation seeded by the match. Referral counts and financial relationships never enter
+- Four tabs: Home, Cases, Directory, Referrals. Matching starts from the case ("Find programs" on the case file) or from Quick match on Home, and a match is always saved to a case (`docs/CASE_HUB.md`)
 - Reusable client-match profiles with payment-aware budget fields
 - Referent assignment from a recommended match that automatically creates an outbound referral record
 - Inbound and outbound referral ledger with neutral per-partner activity (last referral date, received, sent)

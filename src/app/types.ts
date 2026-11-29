@@ -4,8 +4,19 @@ import { type PlanCosts, type SubscriberRelationship, type VobCosts, type VobSta
 import { type PlanCostsDraft, type VobCostsDraft } from '../lib/family-cost-form';
 import { type PendingLead } from '../lib/pending-leads';
 import { CaseStatus } from '../lib/cases';
+import { type AttachReason } from '../lib/case-hub';
 
-export type Tab = 'home' | 'match' | 'cases' | 'directory' | 'referrals';
+// The four tabs in the bar (and the wide-web sidebar).
+export type Tab = 'home' | 'cases' | 'directory' | 'referrals';
+// Every screen the shell shows: the tabs, plus Match. Match is never in the
+// bar: it opens from a case file ("Find programs") or from Quick match on
+// Home (src/lib/case-hub.ts).
+export type Route = Tab | 'match';
+// "Which case is this for?": the match being given a case (the one on the
+// Match form, or a saved match that has none), why it is asked, and the case
+// picked so far.
+export type AttachCaseTarget = { kind: 'form' } | { kind: 'saved'; matchId: string };
+export type AttachCaseRequest = { target: AttachCaseTarget; reason: AttachReason; caseId: string | null };
 // The ids a failed New lead / New case keeps for its retry, and what to say.
 export type CreateRetry = {
   ids: { caseId: string; contactId: string; followUpId: string };
@@ -15,7 +26,9 @@ export type CreateRetry = {
 // A lead's retry is also kept on this device (src/lib/pending-leads.ts), so
 // it survives the app being ended before it saves.
 export type LeadRetry = PendingLead;
-export type CaseRetry = CreateRetry & { form: CaseFormState };
+// attachTarget: the case was being made for a match ("New case" on "Which
+// case is this for?"); the retry attaches it too.
+export type CaseRetry = CreateRetry & { form: CaseFormState; attachTarget?: AttachCaseTarget | null };
 export type TodayListSection = 'overdue' | 'needsNextStep' | 'today' | 'partnersDue';
 
 // Where the case list / open case file on screen came from. 'cache' is the

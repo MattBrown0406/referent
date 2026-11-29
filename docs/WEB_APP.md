@@ -10,7 +10,7 @@ iPhone build.
 | On the phone | In a browser |
 | --- | --- |
 | Native alerts | An in-page dialog (`src/lib/web-alert.tsx`); Escape is Cancel, Enter the main button (none in a list of three or more choices; a button reached with Tab presses itself) |
-| Bottom tabs | A sidebar from 960px wide (`src/lib/web-layout.ts`); sheets are a centered column |
+| Bottom tabs (Home, Cases, Directory, Referrals) | A sidebar with the same four from 960px wide (`src/lib/web-layout.ts`); sheets are a centered column. Match is not in either: it opens from a case or from Quick match on Home, with Back at the top left, and Escape goes back too (`CASE_HUB.md`) |
 | Placement answers in a single column | Two program cards per row from 960px wide when comparing multiple programs |
 | Pull to refresh | A Refresh button in the header |
 | Messages compose sheet | The text is copied, with the number to send it to from the phone |

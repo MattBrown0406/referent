@@ -200,7 +200,7 @@ export function useSnapshotSync(
   matchFormState: MatchFormStateModel,
   recordings: RecordingsModel,
 ) {
-  const { setTab, setPendingNav } = shellState;
+  const { setTab, setMatchOrigin, setPendingNav } = shellState;
   const {
     session, setOffline, setQueuedWrites, setPullRefreshing, setRefreshNotice, setRejectedWrites, setRejectedList, lastServerRefreshAtRef,
     refreshInFlightRef, catchUpTimerRef, catchUpTriesRef, refreshFromServerRef, setNotifPrePromptVisible, setWelcomeVisible,
@@ -243,7 +243,7 @@ export function useSnapshotSync(
     setShowMatchExplanation, setSelectedMatchId, selectedMatchIdRef, appliedMatchFormRef, matchFormLoadsRef, setMatchClientLabel, setMatchType,
     setMatchInsurance, setMatchNetworkPreferences, setMatchState, setMatchBudget, setMatchTherapies, setMatchPopulation, setMatchLocationPreference,
     setMatchMustHave, setPlacementSheet, setPlacementCompareId, setPendingPlacementChoice, setAssessmentCaseId, setFamilyAssessmentCaseId,
-    setLevelOfCareSeed, setMatchFromAnswers,
+    setLevelOfCareSeed, setMatchFromAnswers, setAttachCase, attachAfterNewCaseRef, compareReturnCaseRef,
   } = matchFormState;
   const { setShowDayReview, setRecordingsWaiting, setDayReviewRecorder, recordingsWaitingRef } = recordings;
   const refreshBusiness = useCallback(async () => {
@@ -366,7 +366,7 @@ export function useSnapshotSync(
   // Apply a freshly loaded snapshot to state, restoring the match-form
   // selection exactly like the previous AsyncStorage loader did.
   // Every match field the form edits, from one saved profile (or blank), and
-  // never a case link carried over from an earlier "Find placement".
+  // never a case link carried over from an earlier "Find programs".
   const applyMatchToForm = useCallback((match: ReferralMatch | null) => {
     appliedMatchFormRef.current = matchFormSignature(matchFormValuesFor(match));
     matchFormLoadsRef.current += 1;
@@ -397,7 +397,10 @@ export function useSnapshotSync(
     setReferralMatches(snapshot.referralMatches);
     const onScreen = selectedMatchIdRef.current;
     if (!resetMatchForm && (!onScreen || snapshot.referralMatches.some((item) => item.id === onScreen))) return;
-    applyMatchToForm(snapshot.referralMatches.find((item) => item.status === 'Matching') || null);
+    // The form starts blank: Match is opened for a case (which loads that
+    // case's match) or as a Quick match. A match removed elsewhere while it
+    // was on screen clears the form too, never another family's match.
+    applyMatchToForm(null);
   }, [applyMatchToForm]);
 
   const resetAccountState = useCallback(() => {
@@ -418,6 +421,11 @@ export function useSnapshotSync(
     setPlacementSheet(null);
     setPlacementCompareId(null);
     setPendingPlacementChoice(null);
+    // Case hub: a case being picked for a match, a match waiting for a new
+    // case, and the case to reopen after the answers never carry over.
+    setAttachCase(null);
+    attachAfterNewCaseRef.current = null;
+    compareReturnCaseRef.current = null;
     setPendingNav(null);
     setPacketSendConfirm(false);
     packetClosingRef.current = false;
@@ -525,7 +533,9 @@ export function useSnapshotSync(
     setLeadSheetRetry(null);
     setCaseFormRetry(null);
     setPacketDisclosureRestored(false);
+    // Home, with the Match screen's Back pointing at Home too.
     setTab('home');
+    setMatchOrigin('home');
   }, [applySnapshot]);
 
   // One refresh path for the foreground return and pull-to-refresh: flush

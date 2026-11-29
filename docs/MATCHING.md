@@ -8,6 +8,11 @@ practice and a program can move a program up or down.
 Nothing in this document is applied automatically. Matt applies the migration
 by hand (see "Apply" below).
 
+**Where matching lives in the app (2026-11-28):** Match is a screen opened
+from a case file ("Find programs") or from Quick match on Home; it is no
+longer a tab, and a match is always saved to a case. The ranking below is
+unchanged. See `CASE_HUB.md`.
+
 ## The rule
 
 All of it lives in `src/lib/matching.ts` (pure functions, no React, no

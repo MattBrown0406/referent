@@ -1,15 +1,28 @@
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { overlaysOpened } from '../../lib/overlay';
 import { useWideWeb } from '../../lib/web-layout';
 import { subscribeToNotificationResponses } from '../../lib/notifications';
-import type { Tab } from '../types';
+import type { Route, Tab } from '../types';
 
-// Which tab is up, the wide-web layout, what a notification asked to open,
+// Which screen is up, the wide-web layout, what a notification asked to open,
 // and the counters that tell whether a sheet is on screen.
 export function useShellState() {
   // A wide browser window: sidebar instead of the bottom tabs (web-layout.ts).
   const wideWeb = useWideWeb();
-  const [tab, setTab] = useState<Tab>('home');
+  // The screen that is up: one of the four tabs, or Match. Match is not in
+  // the bar; it opens from a case file or from Quick match on Home.
+  const [tab, setTabState] = useState<Route>('home');
+  const tabRef = useRef<Route>('home');
+  // The tab Match was opened over. Its Back returns there, and the bar keeps
+  // that tab lit while Match is up.
+  const [matchOrigin, setMatchOrigin] = useState<Tab>('home');
+  const setTab = useCallback((next: Route) => {
+    const from = tabRef.current;
+    if (next === 'match' && from !== 'match') setMatchOrigin(from);
+    tabRef.current = next;
+    setTabState(next);
+  }, []);
+  const navTab: Tab = tab === 'match' ? matchOrigin : tab;
   // Whether any sheet is up right now (kept current every render), so a sheet
   // opened on a timer never tries to present over another one.
   const anySheetOpenRef = useRef(false);
@@ -33,7 +46,7 @@ export function useShellState() {
   const [pendingNav, setPendingNav] = useState<{ target: Parameters<Parameters<typeof subscribeToNotificationResponses>[0]>[0]; partnerId?: string; caseId?: string; placementRequestId?: string; at: number } | null>(null);
 
   return {
-    wideWeb, tab, setTab, anySheetOpenRef, sheetOpenedCountRef, screenOpenings, shareSheetRef, pendingNav, setPendingNav,
+    wideWeb, tab, setTab, navTab, matchOrigin, setMatchOrigin, anySheetOpenRef, sheetOpenedCountRef, screenOpenings, shareSheetRef, pendingNav, setPendingNav,
   };
 }
 

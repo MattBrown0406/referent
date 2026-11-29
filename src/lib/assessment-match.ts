@@ -18,7 +18,7 @@
 //     any clause that says no to it ("no faith-based programs"). MAT is
 //     never added on its own: it is a must-have by default and would hide
 //     programs, so it is listed under "to check" instead.
-//   - payment: the case's plan on file wins (as "Find placement" already
+//   - payment: the case's plan on file wins (as "Find programs" already
 //     does); otherwise the carrier the family typed, when it names one the
 //     form lists. The family's budget is for the whole stay, and the Match
 //     budget is per month, so it is "to check", never filled in. State

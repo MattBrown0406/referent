@@ -17,6 +17,7 @@ import { planNetworkStatusForPartner, planStatusLine } from '../../lib/insurance
 import { familyCostCardLine } from '../../lib/family-cost';
 import { ShieldChip } from '../../lib/CredentialsCard';
 import { latestRequestForMatch, requestProgress } from '../../lib/placement-requests';
+import { matchCriteriaLine, matchStatusLine } from '../../lib/case-hub';
 import { AssessedLevelNote } from '../../lib/LevelOfCareCard';
 import { partnerTypeLabel } from '../helpers/partners';
 import { styles } from '../styles';
@@ -30,87 +31,84 @@ import { MultiSelectDropdown } from '../components/MultiSelectDropdown';
 import { renderHeader } from './chrome';
 import type { AppModel } from '../useAppModel';
 
+// The Match screen: who fits this client. It is not a tab. It opens from a
+// case file ("Find programs": that case's saved match, or a new one started
+// from the case) or from Quick match on Home (no case). The header says which
+// case it is for and its Back goes to that case file (src/lib/case-hub.ts).
 export function MatchScreen({ app }: { app: AppModel }) {
   const {
-    partners, setSelectedPartner, setShowMatchExplanation, selectedMatchId, matchClientLabel, setMatchClientLabel, matchType, setMatchType,
+    partnerById, matchCase, matchOrigin, NAV_ITEMS, matchFormEdited, closeMatchScreen, clearQuickMatch, undoMatchEdits,
+    setSelectedPartner, setShowMatchExplanation, selectedMatchId, matchClientLabel, setMatchClientLabel, matchType, setMatchType,
     matchInsurance, setMatchInsurance, matchNetworkPreferences, matchState, setMatchState, matchBudget, setMatchBudget, matchTherapies,
     matchPopulation, setMatchPopulation, matchLocationPreference, setMatchLocationPreference, matchMustHave, bedFilterOn, setBedFilterOn, bedFor,
     setBedFor, matchFromAnswers, setMatchFromAnswers, matchClientLabelRef, insuranceDropdownOptions, matchCaseId, matchCaseVobs, placement,
-    placementAvailable, matchAssessment, integrityByPartner, bedLineForPartner, matches, activeReferralMatches, loadReferralMatch,
-    updateMatchTherapies, toggleMustHave, toggleMatchNetworkPreference, startNewReferralMatch, removeReferralMatch, saveCurrentReferralMatch,
+    placementAvailable, matchAssessment, integrityByPartner, bedLineForPartner, matches, activeReferralMatches,
+    updateMatchTherapies, toggleMustHave, toggleMatchNetworkPreference, removeReferralMatch, saveCurrentReferralMatch,
     openMatchedReferral, openPlacementSheet, openPlacementCompare, familyCostFor, openPacketComposer, openPacketForAssigned, quickRequestVob,
   } = app;
   const activeMatch = activeReferralMatches.find((item) => item.id === selectedMatchId);
+  // No case behind the form: a Quick match. Nothing is saved, sent or asked
+  // from it until it has a case.
+  const quickMatch = !matchCaseId;
+  const originLabel = NAV_ITEMS.find((item) => item.key === matchOrigin)?.label || 'Home';
+  const assignedPartner = activeMatch?.assignedPartnerId ? partnerById.get(activeMatch.assignedPartnerId) : undefined;
+  // Placement Request: the newest request for this match and how many answered.
+  const asked = activeMatch && placementAvailable ? latestRequestForMatch(placement.state.requests, activeMatch.id) : null;
+  const askedProgress = asked ? requestProgress(asked, new Date()) : null;
   return (
     <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
-      {renderHeader(app, 'Placement match')}
+      {renderHeader(app, undefined, matchCase
+        ? { text: 'Back to case', label: `Back to the case file for ${matchCase.title}`, onPress: closeMatchScreen }
+        : { text: `Back to ${originLabel}`, label: `Back to ${originLabel}`, onPress: closeMatchScreen })}
       <View style={styles.screenIntro}>
-        <Text style={styles.screenTitle}>Who fits this client?</Text>
+        <Text accessibilityRole="header" style={styles.screenTitle}>{matchCase ? `Programs for ${matchCase.title}` : quickMatch ? 'Quick match' : 'Programs for this case'}</Text>
         <Text style={styles.screenSubtitle}>Clinical and financial fit come first. Relationship history is used only when fit is equal.</Text>
       </View>
 
-      <View style={styles.savedMatchesSection}>
-        <View style={styles.savedMatchesHeader}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.sectionTitle}>Active referral matches</Text>
-            <Text style={styles.savedMatchesSubtitle}>Assigned referrals move to the Referrals tab.</Text>
+      {/* What is saved for this case: status, program answers, the packet. */}
+      {activeMatch ? (
+        <View style={styles.matchCaseCard}>
+          <View style={styles.savedMatchTop}>
+            <View style={[styles.savedMatchIcon, activeMatch.status === 'Referred' && styles.savedMatchIconComplete]}><AppIcon name={activeMatch.status === 'Referred' ? 'checkmark' : 'person-outline'} size={16} color={activeMatch.status === 'Referred' ? COLORS.white : COLORS.forest} /></View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.matchCaseCardTitle}>{activeMatch.status === 'Referred' ? matchStatusLine(activeMatch, assignedPartner?.organization) : 'Matching in progress'}</Text>
+              <Text style={styles.matchCaseCardMeta}>Saved match: {matchCriteriaLine(activeMatch)}</Text>
+            </View>
           </View>
-          <TouchableOpacity style={styles.newMatchButton} onPress={startNewReferralMatch}>
-            <AppIcon name="add" size={18} color={COLORS.white} />
-            <Text style={styles.newMatchButtonText}>New</Text>
-          </TouchableOpacity>
+          {quickMatch ? <Text style={styles.matchCaseCardNote}>This match has no case yet. Tap Save to a case to pick it.</Text> : null}
+          <View style={styles.matchCaseCardActions}>
+            {asked && askedProgress ? (
+              <TouchableOpacity accessibilityLabel={`Program answers for ${activeMatch.clientLabel}: ${askedProgress.label}`} accessibilityRole="button" style={styles.savedMatchAnswersButton} onPress={() => openPlacementCompare(asked.request.id)}>
+                <AppIcon name="chatbubbles-outline" size={13} color={COLORS.forest} />
+                <Text style={styles.savedMatchPacketButtonText}>Program answers {askedProgress.answered}/{askedProgress.total}</Text>
+              </TouchableOpacity>
+            ) : null}
+            {activeMatch.status === 'Referred' && assignedPartner ? (
+              <TouchableOpacity accessibilityLabel={`Send packet for ${activeMatch.clientLabel}`} accessibilityRole="button" style={styles.savedMatchAnswersButton} onPress={() => openPacketForAssigned(activeMatch)}>
+                <AppIcon name="paper-plane-outline" size={13} color={COLORS.forest} />
+                <Text style={styles.savedMatchPacketButtonText}>Send packet</Text>
+              </TouchableOpacity>
+            ) : null}
+            <TouchableOpacity accessibilityLabel={`Remove the saved match for ${activeMatch.clientLabel}`} accessibilityRole="button" style={styles.savedMatchRemoveButton} onPress={() => removeReferralMatch(activeMatch)}>
+              <AppIcon name="close-circle-outline" size={14} color={COLORS.coral} />
+              <Text style={styles.savedMatchRemoveButtonText}>Remove</Text>
+            </TouchableOpacity>
+          </View>
         </View>
-        {activeReferralMatches.length ? (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.savedMatchList}>
-            {activeReferralMatches.map((item) => {
-              const assignedPartner = partners.find((partner) => partner.id === item.assignedPartnerId);
-              const selected = item.id === selectedMatchId;
-              return (
-                <View key={item.id} style={[styles.savedMatchCard, selected && styles.savedMatchCardActive]}>
-                  <TouchableOpacity
-                    accessibilityLabel={`Select referral match for ${item.clientLabel}`}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected }}
-                    onPress={() => loadReferralMatch(item)}
-                    style={styles.savedMatchSelectButton}
-                  >
-                    <View style={styles.savedMatchTop}>
-                      <View style={[styles.savedMatchIcon, item.status === 'Referred' && styles.savedMatchIconComplete]}><AppIcon name={item.status === 'Referred' ? 'checkmark' : 'person-outline'} size={16} color={item.status === 'Referred' ? COLORS.white : COLORS.forest} /></View>
-                      <Text numberOfLines={1} style={styles.savedMatchName}>{item.clientLabel}</Text>
-                    </View>
-                    <Text numberOfLines={1} style={styles.savedMatchMeta}>{item.levelOfCare === 'Any type' ? 'Any level' : item.levelOfCare} · {item.state === 'ANY' ? 'Any location' : item.state}</Text>
-                    <Text style={[styles.savedMatchStatus, item.status === 'Referred' && styles.savedMatchStatusComplete]}>{assignedPartner ? `Referred to ${assignedPartner.organization}` : 'Matching in progress'}</Text>
-                  </TouchableOpacity>
-                  {(() => {
-                    // Placement Request: the newest request for this match and how many answered.
-                    const asked = placementAvailable ? latestRequestForMatch(placement.state.requests, item.id) : null;
-                    if (!asked) return null;
-                    const progress = requestProgress(asked, new Date());
-                    return (
-                      <TouchableOpacity accessibilityLabel={`Program answers for ${item.clientLabel}: ${progress.label}`} accessibilityRole="button" style={styles.savedMatchAnswersButton} onPress={() => openPlacementCompare(asked.request.id)}>
-                        <AppIcon name="chatbubbles-outline" size={13} color={COLORS.forest} />
-                        <Text style={styles.savedMatchPacketButtonText}>Program answers {progress.answered}/{progress.total}</Text>
-                      </TouchableOpacity>
-                    );
-                  })()}
-                  <View style={styles.savedMatchActions}>
-                    {item.status === 'Referred' && assignedPartner ? (
-                      <TouchableOpacity accessibilityLabel={`Send packet for ${item.clientLabel}`} accessibilityRole="button" style={styles.savedMatchPacketButton} onPress={() => openPacketForAssigned(item)}>
-                        <AppIcon name="paper-plane-outline" size={13} color={COLORS.forest} />
-                        <Text style={styles.savedMatchPacketButtonText}>Send packet</Text>
-                      </TouchableOpacity>
-                    ) : null}
-                    <TouchableOpacity accessibilityLabel={`Remove ${item.clientLabel} from active referral matches`} accessibilityRole="button" style={styles.savedMatchRemoveButton} onPress={() => removeReferralMatch(item)}>
-                      <AppIcon name="close-circle-outline" size={14} color={COLORS.coral} />
-                      <Text style={styles.savedMatchRemoveButtonText}>Remove</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-              );
-            })}
-          </ScrollView>
-        ) : <Text style={styles.noSavedMatches}>No active matches. Create and save a client match now; add partners whenever you are ready.</Text>}
-      </View>
+      ) : quickMatch ? (
+        <View style={styles.matchCaseCard}>
+          <Text style={styles.matchCaseCardTitle}>Not for a case yet</Text>
+          <Text style={styles.matchCaseCardNote}>Look up programs freely. To save this match, send a packet, assign, or ask programs, you pick the case first: each of those goes on a family’s file.</Text>
+          <View style={styles.matchCaseCardActions}>
+            <TouchableOpacity accessibilityLabel="Start over: clear this quick match" accessibilityRole="button" style={styles.savedMatchAnswersButton} onPress={clearQuickMatch}>
+              <AppIcon name="refresh-outline" size={13} color={COLORS.forest} />
+              <Text style={styles.savedMatchPacketButtonText}>Start over</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      ) : (
+        <Text style={[styles.noSavedMatches, styles.matchCaseCardSpacing]}>Not saved yet. Check the fields below, then tap Save match: it is saved to this case.</Text>
+      )}
 
       {/* "See matches from these answers": what the family's assessment filled in, and what to check (src/lib/assessment-match.ts). */}
       {matchFromAnswers && matchCaseId === matchFromAnswers.caseId ? (
@@ -145,11 +143,20 @@ export function MatchScreen({ app }: { app: AppModel }) {
             <Text style={styles.matchEditorTitle}>{activeMatch ? 'Edit referral match' : 'New referral match'}</Text>
             <Text style={styles.matchEditorStatus}>{activeMatch?.status === 'Referred' ? 'Referred · update or reuse these criteria' : 'Matching criteria'}</Text>
           </View>
-          <TouchableOpacity style={styles.saveMatchButton} onPress={saveCurrentReferralMatch}>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel={quickMatch ? 'Save to a case: pick the case this match is for' : 'Save match'} style={styles.saveMatchButton} onPress={() => { void saveCurrentReferralMatch(); }}>
             <AppIcon name="bookmark" size={15} color={COLORS.forest} />
-            <Text style={styles.saveMatchButtonText}>Save match</Text>
+            <Text style={styles.saveMatchButtonText}>{quickMatch ? 'Save to a case' : 'Save match'}</Text>
           </TouchableOpacity>
         </View>
+        {/* Changed since it was saved: going Back keeps the changes; they are saved only by Save match (or a packet, a referral, a request). */}
+        {matchFormEdited ? (
+          <View style={styles.matchEditedRow} accessibilityLiveRegion="polite">
+            <Text style={styles.matchEditedText}>Changes not saved yet.</Text>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Undo changes: put the saved match back" onPress={undoMatchEdits} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+              <Text style={styles.matchEditedUndo}>Undo changes</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
         <FormField inputRef={matchClientLabelRef} label="CLIENT / FAMILY LABEL *" value={matchClientLabel} onChangeText={setMatchClientLabel} placeholder="Use initials or a private label" />
         <Text style={styles.privacyHint}><AppIcon name="lock-closed" size={13} color={COLORS.gray} /> Keep this de-identified; avoid protected health information.</Text>
 

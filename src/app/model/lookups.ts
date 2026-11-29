@@ -8,6 +8,7 @@ import { credentialWatchItems, programIntegrity, type ProgramIntegrity } from '.
 import { useCaseAssessments } from '../../lib/level-of-care-api';
 import { rescheduleNotifications } from '../../lib/notifications';
 import { CaseContact } from '../../lib/cases';
+import { buildCasePlacements, matchesWithoutCase } from '../../lib/case-hub';
 import type { ShellStateModel } from './shell';
 import type { SessionStateModel } from './session';
 import type { NetworkStateModel } from './network';
@@ -32,7 +33,7 @@ export function useLookups(
   const { tab } = shellState;
   const { session, workspaceEpoch, activeUserId } = sessionState;
   const { partners, referrals, referralMatches, followUps, scorecards } = networkState;
-  const { cases, activeCaseId, allCaseContacts } = caseState;
+  const { cases, activeCaseId, allCaseContacts, caseListSource } = caseState;
   const { referralSearch, referralDirectionFilter } = referralState;
   const { todayStamp } = todayState;
   const { listingBeds, credentialsNonce } = matchFormState;
@@ -84,6 +85,30 @@ export function useLookups(
   // of a linear find per row per render.
   const partnerById = useMemo(() => new Map(partners.map((item) => [item.id, item])), [partners]);
   const caseById = useMemo(() => new Map(cases.map((item) => [item.id, item])), [cases]);
+
+  // Case hub (src/lib/case-hub.ts): each case's placement work in one place
+  // (its saved match, "Matching" / "Referred to <program>", the newest
+  // placement request), for the case file, the Cases list and Home. DISPLAY
+  // ONLY: nothing here is read by the ranking.
+  const casePlacements = useMemo(
+    () => buildCasePlacements({
+      cases,
+      matches: referralMatches,
+      referrals,
+      requests: placementAvailable ? placement.state.requests : [],
+      programName: (partnerId) => partnerById.get(partnerId)?.organization,
+    }),
+    [cases, referralMatches, referrals, placementAvailable, placement.state.requests, partnerById],
+  );
+  // Saved matches with no case (made before a match had to belong to one):
+  // Home lists them to attach or remove. Only once the case list is on
+  // screen, so a list that has not loaded never makes every match look
+  // unattached.
+  const caseListShown = Boolean(caseListSource && caseListSource.source !== 'unavailable');
+  const orphanMatches = useMemo(
+    () => (caseListShown ? matchesWithoutCase(referralMatches, cases) : []),
+    [caseListShown, referralMatches, cases],
+  );
 
   // A new lead's first-call alarm (notifications.ts firstCallAlarmTimes)
   // ends as soon as the lead is called or texted, which is a timeline write
@@ -151,6 +176,7 @@ export function useLookups(
   return {
     placementAvailable, caseAssessments, matchAssessment, integrityByPartner, directoryChipFor, credentialWatch, bedLineForPartner, matches,
     partnerById, caseById, handoffCaseNames, primaryContactByCase, referralById, recentPartnerActivity, recentReferrals, filteredReferrals,
+    casePlacements, orphanMatches,
   };
 }
 

@@ -148,9 +148,10 @@ export function useWorkspaceActions(sessionState: SessionStateModel, snapshotSyn
     setRejectedBusy(false);
   }
 
+  // The tabs: Home, Cases, Directory, Referrals. Match is not one of them; it
+  // opens from a case file or from Quick match on Home (src/lib/case-hub.ts).
   const NAV_ITEMS: { key: Tab; label: string; icon: IconName; activeIcon: IconName }[] = [
     { key: 'home', label: 'Home', icon: 'home-outline', activeIcon: 'home' },
-    { key: 'match', label: 'Match', icon: 'sparkles-outline', activeIcon: 'sparkles' },
     { key: 'cases', label: 'Cases', icon: 'folder-outline', activeIcon: 'folder' },
     { key: 'directory', label: 'Directory', icon: 'people-outline', activeIcon: 'people' },
     { key: 'referrals', label: 'Referrals', icon: 'swap-horizontal-outline', activeIcon: 'swap-horizontal' },

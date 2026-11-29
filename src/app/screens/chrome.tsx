@@ -10,14 +10,22 @@ import { COLORS } from '../theme';
 import { AppIcon } from '../components/AppIcon';
 import type { AppModel } from '../useAppModel';
 
-export function renderHeader(app: AppModel, title?: string) {
+// `back` (the Match screen, which is not a tab): a Back button takes the
+// place of the brand and title, on the phone and with the sidebar alike.
+export function renderHeader(app: AppModel, title?: string, back?: { text: string; label: string; onPress: () => void }) {
   const { wideWeb, offline, queuedWrites, pullRefreshing, notificationPermissionState, setShowWorkspace, pullToRefresh, confirmSignOut } = app;
   return (
     <View style={styles.header}>
       <View style={styles.brandRow}>
+        {back ? (
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel={back.label} onPress={back.onPress} style={styles.headerBackButton}>
+            <AppIcon name="chevron-back" size={20} color={COLORS.forest} />
+            <Text numberOfLines={1} style={styles.headerBackText}>{back.text}</Text>
+          </TouchableOpacity>
+        ) : null}
         {/* With the sidebar, the brand is in the sidebar; a title stays. */}
-        {wideWeb ? null : <Image accessibilityLabel="ReferralFit partner network logo" source={require('../../../assets/icon-referent-symbiosis.png')} style={styles.brandMark} />}
-        {wideWeb && !title ? null : (
+        {wideWeb || back ? null : <Image accessibilityLabel="ReferralFit partner network logo" source={require('../../../assets/icon-referent-symbiosis.png')} style={styles.brandMark} />}
+        {back || (wideWeb && !title) ? null : (
           <TouchableOpacity accessibilityLabel={title || 'ReferralFit'} activeOpacity={0.7} onLongPress={confirmSignOut} delayLongPress={1200}>
             <Text style={styles.brandName}>{title || 'ReferralFit'}</Text>
           </TouchableOpacity>

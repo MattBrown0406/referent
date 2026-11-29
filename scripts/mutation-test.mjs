@@ -6,7 +6,10 @@ import { readAppSource } from './lib/app-source.mjs';
 const source = await readAppSource();
 
 assert.match(source, /function mutationSlotAvailable\(label: string\): boolean/);
-assert.match(source, /async function saveCurrentReferralMatch\(\): Promise<ReferralMatch \| null>/);
+assert.match(source, /async function saveCurrentReferralMatch\(attachCaseId\?: string\): Promise<ReferralMatch \| null>/);
+// Case hub: a match is always saved to a case (one write, save_match_with_case), never on its own.
+assert.match(source, /const saved = await settleOptimisticWrite\(\s*\(\) => saveMatchWithCase\(referralMatch, linkedCaseId, activeUserId\),/, 'a match is saved with its case');
+assert.doesNotMatch(source, /createMatchProfile\(|updateMatchProfile\(/, 'the app never saves a match that has no case');
 assert.match(source, /const saved = await settleOptimisticWrite\(/);
 assert.match(source, /const referralMatch = await saveCurrentReferralMatch\(\)/);
 assert.match(source, /const matchProfile = await currentOrSavedMatch\(\)/);
@@ -18,7 +21,9 @@ assert.match(source, /accessibilityRole="radio"\s*accessibilityState=\{\{ select
 assert.match(source, /function removeReferralMatch\(item: ReferralMatch\)/, 'active referral matches must be removable');
 assert.match(source, /deleteMatchProfile\(item\.id, activeUserId\)/, 'removing an active match must persist the deletion');
 assert.match(source, /Existing case and referral records will not be deleted\./, 'the removal confirmation must explain what is and is not deleted');
-assert.match(source, /accessibilityLabel=\{`Remove \$\{item\.clientLabel\} from active referral matches`\}/, 'each active match must expose a clear accessible remove action');
+// Case hub: the saved match is removed from its Match screen, and a match with no case from Home's list.
+assert.match(source, /accessibilityLabel=\{`Remove the saved match for \$\{activeMatch\.clientLabel\}`\} accessibilityRole="button" style=\{styles\.savedMatchRemoveButton\} onPress=\{\(\) => removeReferralMatch\(activeMatch\)\}/, 'the saved match on the Match screen must expose a clear accessible remove action');
+assert.match(source, /accessibilityLabel=\{`Remove \$\{item\.clientLabel\} from matches without a case`\} accessibilityRole="button" style=\{styles\.savedMatchRemoveButton\} onPress=\{\(\) => removeReferralMatch\(item\)\}/, 'each match without a case must expose a clear accessible remove action');
 assert.match(source, /const stillCurrent = \(\) => active[\s\S]*activeUserIdRef\.current === userId/);
 // One cost field (no cash min/max). Its wording follows the partner's types:
 // "MONTHLY CASH COST" for programs, "TYPICAL FEE" for an interventionist or
