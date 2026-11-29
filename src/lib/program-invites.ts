@@ -23,12 +23,20 @@ export type InviteListing = 'none' | 'pending' | 'archived' | 'unclaimed' | 'cla
  * Whether ReferralFit can email the program for this practice right now:
  *   ok                   yes
  *   no_email             the partner has no email address
- *   not_program_address  the address is neither the one on the listing nor at the listing's website
- *   opted_out            the address asked not to get email from ReferralFit, or bounced
+ *   not_program_address  the address is neither the one on the listing nor at a website ReferralFit stands behind
+ *   confirm_your_email   the practitioner has not confirmed their own email address
+ *   practice_new         the practice is less than a week old, or has no case and fewer than three partners of its own
+ *   link_only            two of this practice's invitation emails failed or bounced in the last 30 days
  *   wait                 this practice emailed them in the last 30 days (nextEmailAt)
+ *   daily_cap            this practice emailed ten invitations today
+ *   cannot_email         ReferralFit cannot email this address. One answer for every reason that is about the
+ *                        program and not this practice (an opt-out, a bounce, another practice's recent invitation,
+ *                        the limits per address, listing and website), so nothing is learned about either
+ *   paused               invitation emails are paused for today, for everyone
  *   not_live             the listing is not live and unclaimed
  */
-export type InviteEmail = 'ok' | 'no_email' | 'not_program_address' | 'opted_out' | 'wait' | 'not_live';
+export type InviteEmail = 'ok' | 'no_email' | 'not_program_address' | 'confirm_your_email' | 'practice_new' | 'link_only' | 'wait' | 'daily_cap'
+  | 'cannot_email' | 'paused' | 'not_live';
 
 export type ProgramInviteState = {
   isProgram: boolean;
@@ -44,13 +52,16 @@ export type ProgramInviteState = {
   /** This practice's last invitation link. */
   linkAt: string | null;
   email: InviteEmail;
+  /** The server's own words for why it will not email now ('' when it will, or from an older server). */
+  emailMessage: string;
   nextEmailAt: string | null;
 };
 
 type Row = Record<string, unknown>;
 
 const LISTINGS: InviteListing[] = ['none', 'pending', 'archived', 'unclaimed', 'claimed'];
-const EMAILS: InviteEmail[] = ['ok', 'no_email', 'not_program_address', 'opted_out', 'wait', 'not_live'];
+const EMAILS: InviteEmail[] = ['ok', 'no_email', 'not_program_address', 'confirm_your_email', 'practice_new', 'link_only', 'wait', 'daily_cap',
+  'cannot_email', 'paused', 'not_live'];
 const DELIVERIES = ['waiting', 'sent', 'failed'] as const;
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
@@ -70,6 +81,7 @@ export function mapInviteState(row: Row | null | undefined): ProgramInviteState 
     linkAt: time(row.link_at),
     // An answer this build does not know reads as "not now", never as "ok".
     email: EMAILS.includes(row.email as InviteEmail) ? row.email as InviteEmail : 'not_live',
+    emailMessage: text(row.email_message).replace(/\s+/g, ' ').trim().slice(0, 300),
     nextEmailAt: time(row.next_email_at),
   };
 }
@@ -143,22 +155,34 @@ export function canEmailInvite(state: ProgramInviteState): boolean {
   return canInvite(state) && state.listing === 'unclaimed' && state.email === 'ok';
 }
 
+// The one thing a practice is told when the reason is about the program
+// (an opt-out, a bounce, another practice's invitation, a limit): never which.
+export const CANNOT_EMAIL_MESSAGE = 'ReferralFit cannot email this address. Send them the link yourself.';
+
 /** Why the email is not offered, or '' (also '' when it is offered). */
 export function emailBlockedReason(state: ProgramInviteState, now: Date = new Date()): string {
   if (!canInvite(state) || state.listing !== 'unclaimed') return '';
   switch (state.email) {
+    case 'ok':
+    case 'not_live':
+      return '';
     case 'no_email':
       return 'No email address on file for this partner. Send them the link yourself, or add their address in Edit.';
     case 'not_program_address':
       return 'ReferralFit emails a program only at the address on its listing or at its own website. Send them the link yourself.';
-    case 'opted_out':
-      return 'This address does not take email from ReferralFit. You can still send them the link yourself.';
+    case 'practice_new':
+      return 'ReferralFit emails invitations for practices that have used it for at least 7 days and have a case or three partners of their own. Until then, send them the link yourself.';
+    case 'link_only':
+      return 'Two of your invitation emails could not be delivered in the last 30 days. For now, send them the link yourself.';
+    case 'cannot_email':
+      return CANNOT_EMAIL_MESSAGE;
     case 'wait': {
       const after = inviteDate(state.nextEmailAt, now);
       return after ? `You can email them again after ${after}. You can send the link any time.` : 'You emailed them not long ago. You can send the link any time.';
     }
     default:
-      return '';
+      // confirm_your_email, daily_cap, paused: the server's own words.
+      return state.emailMessage || 'ReferralFit cannot email this invitation right now. Send them the link yourself.';
   }
 }
 
@@ -178,12 +202,23 @@ export function inviteHistory(state: ProgramInviteState, now: Date = new Date())
   return lines.join(' ');
 }
 
-/** The practice's name as a program reads it (the server does the same). */
+// What a program reads when the practice's own name is not shown.
+export const UNNAMED_PRACTICE = 'A practice that uses ReferralFit';
+
+/**
+ * The practice's name as a program reads it (the server does the same, in
+ * program_invite_practice_name). Not shown when it is still the default,
+ * carries a link, an address or any dotted word, has five or more digits or
+ * a toll-free number in it (a phone number), or uses ReferralFit's own name.
+ */
 export function invitingPracticeName(name: string): string {
   const clean = name.replace(/\s+/g, ' ').trim().slice(0, 80);
-  return !clean || clean.toLowerCase() === 'my practice' || /https?:|www\.|@|\.(com|net|org|io|co)\b|\//i.test(clean)
-    ? 'A practice on ReferralFit'
-    : clean;
+  const refused = !clean
+    || clean.toLowerCase() === 'my practice'
+    || /https?:|www\.|@|\/|[a-z0-9]\.[a-z0-9]|referral[^a-z0-9]*fit/i.test(clean)
+    || clean.replace(/[^0-9]/g, '').length >= 5
+    || /(^|[^0-9])1?[^a-z0-9]?8(00|33|44|55|66|77|88)[^a-z0-9]/i.test(clean);
+  return refused ? UNNAMED_PRACTICE : clean;
 }
 
 // The sentences of the invitation email a practice is shown before it goes.
@@ -191,7 +226,7 @@ export function invitingPracticeName(name: string): string {
 export const INVITE_EMAIL_SENTENCES = [
   '${practice} invited you to manage your listing',
   '${listing} is listed on ReferralFit, the directory interventionists and other practices use to find the right program for a family.',
-  '${practice} works with you and asked us to invite you. Claim your listing to keep your open beds, levels of care, insurance and admissions contacts current. Practices see them when they look for a placement.',
+  '${practice} asked us to invite you. Claim your listing to keep your open beds, levels of care, insurance and admissions contacts current. Practices see them when they look for a placement.',
   'It is free. Programs cannot pay for placement or ranking on ReferralFit.',
 ] as const;
 
@@ -223,7 +258,7 @@ export function inviteLink(token: unknown): string | null {
 /** The message a practice sends itself (a text, its own email) with the link. */
 export function inviteLinkMessage(practiceName: string, listingName: string, link: string): string {
   const practice = invitingPracticeName(practiceName);
-  const from = practice === 'A practice on ReferralFit' ? 'We use' : `${practice} uses`;
+  const from = practice === UNNAMED_PRACTICE ? 'We use' : `${practice} uses`;
   return [
     `${from} ReferralFit to find the right program for each family, and ${listingName.trim() || 'your program'} is listed there.`,
     'Claim your listing to keep your open beds, levels of care, insurance and admissions contacts current. It is free, and programs cannot pay for placement.',
