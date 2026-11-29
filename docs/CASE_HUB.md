@@ -30,7 +30,7 @@ ranking (`docs/MATCHING.md`). The screen now says which case it is for
 **A case with no match.** Open the case. The Placement card says "No match
 saved for this case yet" under a green **Find programs** button. Tap it: the
 case file closes and the Match screen opens, titled "Programs for <case>",
-already filled in from the case (its title as the label, the state named in
+already filled in from the case (initials from its title as the label, the state named in
 the case, the plan on Benefits or a cash budget in the summary). Check the
 fields, tap **Save match** (or go straight to Ask programs / Send packet /
 Assign & refer, which save first). **Back to case** reopens the case file.
@@ -49,7 +49,9 @@ Program answers, Send packet (once referred) and Remove.
 **Quick match.** On Home, **Quick match** opens the same screen with no case:
 "Quick match", "Not for a case yet", Back to Home. Criteria and the ranked
 list work as always. **Save to a case** opens "Which case is this for?": pick
-an open case and tap **Attach to this case**, or **New case** (the usual New
+an open case (the 40 most recently active are listed; with more than a few,
+a search box finds any open case without a match by its name) and tap
+**Attach to this case**, or **New case** (the usual New
 case form, titled from the match; when it saves, the match is saved to it).
 Send packet, Assign & refer and Ask programs open the same sheet first, with
 the reason in plain words ("A packet goes out for a case, so the family's
@@ -70,23 +72,80 @@ attached or removed automatically, and no migration touches these rows.
 - **A match never moves between cases**, and a case never gets a second
   match: attaching is refused when either already has one. The sheet lists
   open cases with no match.
-- **Back loses nothing without asking.** With changes to a saved match that
-  were not saved, Back asks: Save, Don't save, or Cancel. A new match not
-  saved yet, and a quick match, stay on the form as typed: coming in again
-  from the same case (or Quick match) shows them again. Leaving by a tab
-  keeps changes too (the screen says "Changes not saved yet", with Undo
-  changes). A refresh still never overwrites the form. As before, opening a
-  different case's match replaces what is on the form.
+- **Changes to a saved match are never dropped without asking.** With
+  changes that were not saved, Back asks: Save, Don't save, or Cancel. So
+  does every other way of putting a different match on the form: Quick
+  match, Find programs on another case, a program chosen on another case's
+  answers, "See matches from these answers" on another case
+  (`keepOrDropEdits`). A program chosen for the match already on the form
+  leaves the form as it is. A new match not saved yet, and a quick match,
+  stay on the form as typed: coming in again from the same case (or Quick
+  match) shows them again; they are replaced, unasked, when another case's
+  match is opened. Leaving by a tab keeps changes too (the screen says
+  "Changes not saved yet", with Undo changes).
+- **"Changes not saved yet" means typed here.** The form remembers what it
+  was loaded from or last saved as (its baseline) and is compared with
+  that, not with the saved match as it is now. A refresh never overwrites
+  a form that was typed in. When a refresh brings a match that a teammate
+  or another device changed:
+  - nothing typed here: the form loads the newer criteria (it used to keep
+    the old ones, call them "changes not saved", and write them back over
+    the newer ones on Send packet / Assign & refer / Ask programs);
+  - typed here too: the form keeps what was typed, the screen says "This
+    match was changed elsewhere since you opened it. Saving asks which one
+    to keep." and any save (Save match, or a step that saves first) asks
+    "This match was changed elsewhere since you opened it. Save your
+    version over it?" with **Save mine**, **Use the newer one** and
+    **Cancel**. Nothing is written until one is picked.
+  Ticking a box off and on again (In-network, a need, a must-have) is not a
+  change: the lists are compared as sets.
 - **The form starts blank at sign-in and launch.** It used to load the first
   active match for the Match tab; now each way in loads its own.
 - **After a packet or an assignment the form stays on that case's match**
-  (now Referred). It used to jump to the next family's match.
+  (now Referred). It used to jump to the next family's match. After Assign &
+  refer the app is back on the case file, whose Placement card reads
+  "Referred to <program>" (it used to land on the Referrals tab); a refused
+  assignment closes the file again and brings the form back over the Match
+  screen. After a packet the Match screen stays up.
+- **The label a match starts with is initials, never the case's title.**
+  The label is printed at the top of both packet copies and on referral
+  rows. "Find programs" on "Marlow family — daughter Quinn, 27" starts the
+  label as "M.F." (`matchLabelFromCaseTitle`: the words before the first
+  dash, comma or bracket, at most three); a quick match saved to a case with
+  no label typed gets the same. The practitioner can change it; a saved
+  match keeps the label it has. If the label still carries a name from the
+  case (its title or a contact's name) when the packet composer opens, the
+  composer shows "Reminder: keep labels de-identified" as a notice naming
+  the label (`labelCarriesCaseName`, `src/lib/identifying-text.ts`).
+  **Matt has not seen this default yet**: he may prefer another.
+- **With two referrals for one family**, each "did they admit?" row and the
+  outcome sheet name the program. The case's placement line follows the
+  referral still waiting for its answer, reads "Admitted at <program>" once
+  one says the client admitted, and the case then leaves Placements in
+  progress (`placementReferral`).
 - **Removing the match on screen** clears the form and returns to the case.
-- **Account switch:** the case being picked, a match waiting for a new case,
-  the case to reopen after the answers, and the tab Back returns to are all
-  reset with the rest of the match state (`resetAccountState`).
-- **Placements in progress** lists open cases whose match is Matching, or
-  Referred with no "admitted" answer yet. In a team's Mine view it keeps
+- **Account switch:** the case being picked (with what was typed in its
+  search box), a match waiting for a new case, the case to reopen after the
+  answers, the form's baseline, and the tab Back returns to are all reset
+  with the rest of the match state (`resetAccountState`).
+- **A case made for a match takes that match only.** "New case" on "Which
+  case is this for?" opens a blank form (titled from the match), never
+  another family's draft that was waiting for its retry; the one draft it
+  brings back is the one made for this same match. The match on the form
+  is tied to the form as it was when the sheet was asked for: if another
+  match has been loaded, or the form cleared, by the time the case saves,
+  nothing is attached and an alert says the case was saved without a match.
+- **A refused write puts the form back only if it is still that match's.**
+  The rollbacks of Save match, Send packet, Assign & refer and Remove
+  restore the lists always, and the form's fields only while the form is
+  still on the match it was on when the write started. They put the Back
+  target back with the screen (a refused Assign & refer no longer leaves
+  Back pointing at Referrals).
+- **Each screen has its own scroll view.** Home, Cases, Match and Referrals
+  each start at the top when opened; a scroll position no longer carries
+  from one to the next (`key={tab}` in `App.tsx`).
+- **Placements in progress** lists open cases with a saved match and no
+  "admitted" answer yet on any of the family's referrals. In a team's Mine view it keeps
   cases assigned to you and unassigned ones.
 
 ## Where each old entry point goes
@@ -123,6 +182,10 @@ does now.
   `saveCurrentReferralMatch`.
 - `src/app/model/cases.ts`: `openNewCaseForAttach`; `saveNewCase` attaches
   the waiting match once the case has saved.
+- The form against its saved match: `matchFormStanding`, `savedMatchFields`
+  and `matchFieldsDiffer` in `src/lib/case-hub.ts` (clean, edited, follow,
+  conflict); the baseline is `matchBaseline` in `src/app/model/match.ts`,
+  set by `applyMatchToForm` and by a save.
 - `src/app/sheets/CasePlacementSection.tsx` (the case's Placement card),
   `src/app/sheets/AttachCaseSheet.tsx` ("Which case is this for?"),
   `src/app/screens/MatchScreen.tsx`, `HomeScreen.tsx`, `CasesScreen.tsx`,
@@ -130,9 +193,10 @@ does now.
 - Tests: `scripts/case-hub-test.mjs` (in `npm test`).
 
 Usage counts (wired on `feat/wire-1.5`, `docs/USAGE_COUNTS.md`): a match
-start is counted in `startMatchForCase` (from a case), `openQuickMatch`
-(Home) and `startNewReferralMatch` ("Start over" on a quick match); a save
-is counted in `saveCurrentReferralMatch` only.
+start is counted in `startMatchForCase` (a NEW match for a case; opening the
+case's saved match again is not a start), `openQuickMatch` (Home) and
+`startNewReferralMatch` ("Start over" on a quick match); a save is counted
+in `saveCurrentReferralMatch` only.
 
 Sample workspace (wired on `feat/wire-1.5`, `docs/SAMPLE_WORKSPACE.md`):
 
@@ -151,7 +215,7 @@ Sample workspace (wired on `feat/wire-1.5`, `docs/SAMPLE_WORKSPACE.md`):
   show the badge on a sample row.
 - "Changes not saved yet" no longer shows for a saved match that has a
   budget beside an insurance plan (the sample match does): the form keeps a
-  budget only for cash pay, so that is not an edit (`matchFormEdited`).
+  budget only for cash pay, so that is not an edit (`savedMatchFields`).
 
 ## App Store screenshots to re-shoot
 
@@ -170,6 +234,79 @@ iPad). In particular:
 
 The App Review notes and the demo-account steps that say "Match tab" are
 listed in `APP_REVIEW.md` section 3d.
+
+## Audit, 2026-11-28 (branch `fix/case-hub-audit`)
+
+Ten findings from the audit of this branch, each fixed with a check in
+`scripts/case-hub-test.mjs` (section h), `scripts/usage-test.mjs` or
+`scripts/sample-workspace-test.mjs`:
+
+1. A match changed elsewhere made an untouched form read as edited, and a
+   step that saves first wrote the old criteria over the newer ones. Now a
+   baseline (see Rules).
+2. Changes to a saved match were dropped without asking by Quick match,
+   Find programs on another case, and a program chosen on the answers.
+3. "New case" for a match could open another family's waiting draft and
+   save the match to it; a draft opened later attached whatever was on the
+   form then.
+4. A match's own case now wins over a case link left on the form; the
+   rollbacks no longer put one match's id or fields on another match.
+5. A refused Assign & refer left Back pointing at Referrals.
+6. "Which case is this for?" with more than 40 open cases told people to
+   open the case and tap Find programs (a new, blank match). It has a search
+   box now.
+7. Ticking In-network (or a need) off and on again read as a change.
+8. iOS reused one scroll view for Home, Cases, Match and Referrals, so
+   Match opened scrolled down and Back returned Cases at Match's position.
+9. Sharing the intake link, a family explanation or a case brief was
+   counted when the share sheet was closed without sending (and a copy when
+   it may not have been made). Counted now only when it went
+   (`src/lib/share-result.ts`, `copyForSure`).
+10. Totals on screen added sample rows in: revenue and open balance on
+    Cases, the Referrals ledger, the partner count on Home and Directory.
+    They count the practice's own rows now (`realPartners`, `realCases` in
+    `src/app/model/samples.ts`); sample rows stay listed with their badge.
+
+Decided with this: Assign & refer between a sample case and a sample program
+stays blocked (`docs/SAMPLE_WORKSPACE.md`, decision 10).
+
+### From the signed-in browser test (local stack, 1280 and 390 wide)
+
+Fixed on the same branch, each with a check (section i of the test):
+
+- **Typed text lost in the case file (web).** Summary, Quoted and Paid saved
+  only in `onEndEditing`, which a browser never sends, and closing the file
+  saved ONE of them and dropped the rest. They save when the field is left
+  (blur as well), and closing, opening another case, backgrounding, and a
+  tab being hidden or closed save every one still pending
+  (`flushPendingCaseFields`, `src/lib/case-fields.ts`). Several at once go
+  under one save, in order, one timeline entry per changed amount.
+- **The match label named the family** (see Rules).
+- **Forms opened from the case file** (insurance plan, benefits check,
+  contact, payment...) each have their own scroll view, and the case file
+  comes back where it was (`RememberedScrollView`).
+- **New lead, "Calling about"**: the second input ran off a 390px screen.
+- **Regional plans** (Regence, Moda...): the Insurance plan form lists them
+  for the state of the case's match, a state named in the case's title or
+  summary, or one picked in the form; the Directory's "Takes plan" lists the
+  ones a partner of the practice takes.
+- **Two referrals for one family** (see Rules), **Assign & refer lands on
+  the case file** (see Rules).
+- **Screen leftovers on an account switch**: the "More" section on Home, the
+  closed-cases section, the Directory's search and category, the bed
+  filter and a note being typed are reset with the rest.
+- **Wording**: the share and send lines are worded for a browser when shown
+  in one (`src/lib/platform-copy.ts`); counts agree with their number
+  ("1 person or program", "1 RESULT", "1 case"); "Estimate, not a quote" and
+  "Family's estimate" are no longer said twice; a card's cost line names
+  the amount that is missing; the shared Directory marks the practice's own
+  listing instead of offering to add it; `match_started` counts new
+  matches only; the Add and New case buttons have a button role; Home's
+  list scrolls clear of the "+" button.
+
+Left as it is: a 48-hour follow-up made at 12:08 AM is due at 12:08 AM. The
+app has no rule for business hours to apply (`dueAfter` in
+`src/lib/outreach.ts` adds the hours and nothing else).
 
 ## Not checked on a device
 

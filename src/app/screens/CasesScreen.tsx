@@ -46,12 +46,14 @@ export function CaseRow(app: AppModel, { record, lastInGroup }: { record: CaseRe
 export function CasesScreen({ app }: { app: AppModel }) {
   const {
     cases, caseListSource, showClosedCases, setShowClosedCases, closedCaseLimit, setClosedCaseLimit, caseSearch, setCaseSearch, caseSearchResults,
-    caseSearching, setShowBusinessDashboard, entitlements, refreshBusiness, openCase, openNewCaseForm, sampleIdx,
+    caseSearching, setShowBusinessDashboard, entitlements, refreshBusiness, openCase, openNewCaseForm, sampleIdx, realCases,
   } = app;
   const openCases = cases.filter(isOpenCase).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const closedCases = cases.filter((item) => !isOpenCase(item)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  const totalRevenue = cases.reduce((sum, record) => sum + record.paidAmount, 0);
-  const openBalance = openCases.reduce((sum, record) => sum + Math.max((record.quotedAmount ?? record.paidAmount) - record.paidAmount, 0), 0);
+  // Money totals are the practice's own cases only: a sample case is listed
+  // below with its badge, and its made-up payments are never added in.
+  const totalRevenue = realCases.reduce((sum, record) => sum + record.paidAmount, 0);
+  const openBalance = realCases.filter(isOpenCase).reduce((sum, record) => sum + Math.max((record.quotedAmount ?? record.paidAmount) - record.paidAmount, 0), 0);
   const searching = caseSearch.trim().length > 0;
   const resultCases = searching && caseSearchResults
     ? caseSearchResults.map((result) => cases.find((item) => item.id === result.caseId)).filter((item): item is CaseRecord => Boolean(item))
@@ -85,7 +87,7 @@ export function CasesScreen({ app }: { app: AppModel }) {
             <AppIcon name="bar-chart-outline" size={18} color={COLORS.forest} />
             <Text style={styles.businessButtonText}>Business</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.addButton} onPress={openNewCaseForm}><AppIcon name="add" size={22} color={COLORS.white} /><Text style={styles.addButtonText}>New case</Text></TouchableOpacity>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="New case" style={styles.addButton} onPress={openNewCaseForm}><AppIcon name="add" size={22} color={COLORS.white} /><Text style={styles.addButtonText}>New case</Text></TouchableOpacity>
         </View>
       </View>
       <View style={styles.caseRevenueCard}>

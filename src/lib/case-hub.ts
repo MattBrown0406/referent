@@ -8,6 +8,7 @@
 // and nothing here changes saved data.
 
 import type { ReferralMatch, Referral } from '../data';
+import { defaultMustHaveNeeds } from './matching';
 import { latestRequestForMatch, requestProgress, type PlacementRequestView } from './placement-requests';
 
 /** The tabs in the bar, in order. Match is a screen, not a tab. */
@@ -55,6 +56,27 @@ export function matchStatusLine(match: Pick<ReferralMatch, 'status'>, programNam
   return programName ? `Referred to ${programName}` : 'Referred';
 }
 
+/**
+ * The referral a case's placement line is about, among the family's
+ * outbound referrals (on the case, or made from its match): the one that
+ * admitted; else the one still waiting for its answer (the match's own
+ * first, then the newest); else the match's own.
+ */
+export function placementReferral(
+  match: Pick<ReferralMatch, 'id' | 'referralId'>,
+  caseId: string,
+  referrals: Referral[],
+): { referral: Referral | null; admitted: boolean } {
+  const family = referrals
+    .filter((item) => item.direction === 'Outbound' && (item.caseId === caseId || item.matchProfileId === match.id || item.id === match.referralId))
+    .sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
+  const admitted = family.find((item) => item.admitted === true);
+  if (admitted) return { referral: admitted, admitted: true };
+  const own = family.find((item) => item.id === match.referralId) ?? null;
+  const waiting = (own && own.admitted == null ? own : null) ?? family.find((item) => item.admitted == null) ?? null;
+  return { referral: waiting ?? own, admitted: false };
+}
+
 /** Level, payment and state of a saved match, in that order. */
 export function matchCriteriaLine(match: Pick<ReferralMatch, 'levelOfCare' | 'insurance' | 'state'>): string {
   return [
@@ -74,12 +96,14 @@ export function answersLine(view: PlacementRequestView, now: Date): string {
 export type CasePlacement = {
   caseId: string;
   match: ReferralMatch;
-  /** "Matching" or "Referred to <program>". */
+  /** "Matching", "Referred to <program>", or "Admitted at <program>". */
   status: string;
   /** Level, payment, state. */
   criteria: string;
-  /** The referral a Referred match was assigned through (packet and admit state), when it is loaded. */
+  /** The referral the status line is about (placementReferral), when it is loaded. */
   referral: Referral | null;
+  /** A program has said the client admitted: the placement is done. */
+  admitted: boolean;
   /** The newest placement request for the match, if any. */
   request: PlacementRequestView | null;
 };
@@ -94,16 +118,22 @@ export function buildCasePlacements(input: {
 }): Map<string, CasePlacement> {
   const result = new Map<string, CasePlacement>();
   if (!input.matches.length) return result;
-  const referralById = new Map(input.referrals.map((item) => [item.id, item]));
   for (const record of input.cases) {
     const match = matchForCase(record, input.matches);
     if (!match) continue;
+    // With two referrals for one family the line follows the one that
+    // admitted, else the one still open: never a program the family did not
+    // go to once another has said they admitted.
+    const { referral, admitted } = placementReferral(match, record.id, input.referrals);
+    const programId = referral?.partnerId || match.assignedPartnerId;
+    const program = programId ? input.programName(programId) : undefined;
     result.set(record.id, {
       caseId: record.id,
       match,
-      status: matchStatusLine(match, match.assignedPartnerId ? input.programName(match.assignedPartnerId) : undefined),
+      status: admitted ? (program ? `Admitted at ${program}` : 'Admitted') : matchStatusLine(match, program),
       criteria: matchCriteriaLine(match),
-      referral: match.referralId ? referralById.get(match.referralId) ?? null : null,
+      referral,
+      admitted,
       request: latestRequestForMatch(input.requests, match.id),
     });
   }
@@ -111,13 +141,12 @@ export function buildCasePlacements(input: {
 }
 
 /**
- * Still in progress: the case is open, and the match is being worked or was
- * referred and the program has not said the client admitted.
+ * Still in progress: the case is open, and no program has said the client
+ * admitted (any of the family's referrals, not only the newest).
  */
-export function placementInProgress(record: Pick<HubCase, 'status'>, placement: Pick<CasePlacement, 'match' | 'referral'>): boolean {
+export function placementInProgress(record: Pick<HubCase, 'status'>, placement: Pick<CasePlacement, 'admitted'>): boolean {
   if (ENDED_CASE_STATUSES.includes(record.status)) return false;
-  if (placement.match.status === 'Referred') return placement.referral?.admitted !== true;
-  return true;
+  return !placement.admitted;
 }
 
 export type PlacementRow = {
@@ -165,6 +194,29 @@ export function referralStateLine(referral: Pick<Referral, 'direction' | 'packet
   return referral.direction === 'Outbound' ? `${packet} · Waiting on the admit answer` : packet;
 }
 
+// Words too small to stand for a family in a label.
+const LABEL_SMALL_WORDS = new Set(['the', 'a', 'an', 'and', 'of', 'for', 're', 'mr', 'mrs', 'ms', 'dr']);
+
+/**
+ * The label a new match starts with when it is opened from a case: initials
+ * from the start of the case's title, never the title itself. The label is
+ * printed in both copies of the packet ("Placement recommendation — <label>")
+ * and on referral rows, so a title such as "Marlow family — daughter Quinn,
+ * 27" must not become it: that gives "M.F.". The practitioner can change it.
+ * Only what comes before the first dash, comma or bracket is read (what
+ * follows is usually who the case is about), and at most three words.
+ */
+export function matchLabelFromCaseTitle(title: string): string {
+  const initials = (text: string) => text
+    .split(/[^\p{L}]+/u)
+    .filter((word) => word && !LABEL_SMALL_WORDS.has(word.toLowerCase()))
+    .slice(0, 3)
+    .map((word) => `${Array.from(word)[0].toUpperCase()}.`)
+    .join('');
+  const lead = title.split(/\s[—–-]\s|[—–,:;(/]/u)[0] ?? '';
+  return initials(lead) || initials(title);
+}
+
 /** Why "Which case is this for?" came up. */
 export type AttachReason = 'save' | 'packet' | 'refer' | 'ask' | 'choose' | 'orphan';
 
@@ -178,6 +230,26 @@ export function attachReasonLine(reason: AttachReason): string {
     case 'orphan': return 'This match was saved before matches belonged to a case. Pick the case it is for.';
     default: return 'A saved match belongs to a case. Pick the case this one is for.';
   }
+}
+
+/**
+ * The match being given a case: the one on the Match form, or a saved match
+ * that has none. `formLoad` is which load of the form it was asked for: once
+ * another match has been loaded, or the form cleared, a case saved later is
+ * not attached to whatever is on the form by then.
+ */
+export type AttachTarget = { kind: 'form'; formLoad?: number } | { kind: 'saved'; matchId: string };
+
+/** The same match asked about twice: the same saved match, or the same load of the match form. */
+export function sameAttachTarget(a: AttachTarget | null | undefined, b: AttachTarget | null | undefined): boolean {
+  if (!a || !b) return false;
+  if (a.kind === 'saved' || b.kind === 'saved') return a.kind === 'saved' && b.kind === 'saved' && a.matchId === b.matchId;
+  return a.formLoad !== undefined && a.formLoad === b.formLoad;
+}
+
+/** Whether the match form is still the one a 'form' target was asked for. */
+export function formTargetCurrent(target: AttachTarget, formLoad: number): boolean {
+  return target.kind !== 'form' || target.formLoad === undefined || target.formLoad === formLoad;
 }
 
 /**
@@ -198,6 +270,17 @@ export function casesToAttach<T extends HubCase & { updatedAt: string; isSample?
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
 }
 
+/**
+ * "Which case is this for?" lists the most recently worked cases; the search
+ * box reaches every open case with no match, by title. `rows` is what the
+ * sheet shows (at most `limit`), `total` how many fit.
+ */
+export function searchCasesToAttach<T extends { title: string }>(options: T[], query: string, limit: number): { rows: T[]; total: number; searching: boolean } {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const found = words.length ? options.filter((record) => words.every((word) => record.title.toLowerCase().includes(word))) : options;
+  return { rows: found.slice(0, limit), total: found.length, searching: words.length > 0 };
+}
+
 /** The match form as the fields a save would write, for telling whether it differs from the saved match. */
 export type MatchFields = Pick<ReferralMatch, 'clientLabel' | 'levelOfCare' | 'state' | 'insurance' | 'therapies'> & {
   networkPreferences: string[];
@@ -207,11 +290,59 @@ export type MatchFields = Pick<ReferralMatch, 'clientLabel' | 'levelOfCare' | 's
   locationPreference: string;
 };
 
-/** True when the form holds criteria the saved match does not. */
+/**
+ * A saved match as the fields the form holds for it (what the form shows
+ * when that match is loaded and nothing is typed).
+ */
+export function savedMatchFields(match: ReferralMatch): MatchFields {
+  const insurance = match.insurance || 'Cash pay';
+  return {
+    clientLabel: match.clientLabel || '',
+    levelOfCare: match.levelOfCare || 'Any type',
+    state: match.state || 'ANY',
+    insurance,
+    networkPreferences: match.networkPreferences?.length ? match.networkPreferences : ['In-network'],
+    // The form holds a budget only for cash pay, so a budget saved beside
+    // an insurance plan (the sample match has one) is not an unsaved change.
+    maxBudget: insurance === 'Cash pay' ? match.maxBudget || undefined : undefined,
+    therapies: match.therapies || [],
+    mustHaveTherapies: match.mustHaveTherapies ?? defaultMustHaveNeeds(match.therapies || []),
+    population: match.population || 'Any',
+    locationPreference: match.locationPreference || 'No preference',
+  };
+}
+
+/**
+ * True when the two hold different criteria. The lists are sets: the order
+ * things were ticked in is not a difference (In-network turned off and on
+ * again is the same match).
+ */
 export function matchFieldsDiffer(form: MatchFields, saved: MatchFields): boolean {
+  const set = (list: string[]) => [...list].sort();
   const key = (fields: MatchFields) => JSON.stringify([
-    fields.clientLabel.trim(), fields.levelOfCare, fields.state, fields.insurance, fields.networkPreferences,
-    fields.maxBudget ?? null, fields.therapies, fields.mustHaveTherapies, fields.population, fields.locationPreference,
+    fields.clientLabel.trim(), fields.levelOfCare, fields.state, fields.insurance, set(fields.networkPreferences),
+    fields.maxBudget ?? null, set(fields.therapies), set(fields.mustHaveTherapies), fields.population, fields.locationPreference,
   ]);
   return key(form) !== key(saved);
+}
+
+/**
+ * Where the form stands against its saved match. `baseline` is what the form
+ * was last loaded from or saved as; `saved` is the match as it is now (a
+ * refresh may have brought a teammate's or another device's change).
+ *
+ * - `clean`: nothing typed, nothing changed elsewhere.
+ * - `edited`: typed here, not saved yet.
+ * - `follow`: changed elsewhere and nothing typed here (or the very same
+ *   change typed here): the form loads the newer one.
+ * - `conflict`: changed elsewhere AND typed here. The form keeps what was
+ *   typed; a save asks before it writes over the newer one.
+ */
+export type MatchFormStanding = 'clean' | 'edited' | 'follow' | 'conflict';
+
+export function matchFormStanding(form: MatchFields, baseline: MatchFields, saved: MatchFields): MatchFormStanding {
+  const typed = matchFieldsDiffer(form, baseline);
+  if (!matchFieldsDiffer(saved, baseline)) return typed ? 'edited' : 'clean';
+  if (!typed) return 'follow';
+  return matchFieldsDiffer(form, saved) ? 'conflict' : 'follow';
 }

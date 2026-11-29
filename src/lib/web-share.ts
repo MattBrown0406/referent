@@ -23,11 +23,14 @@ async function webShare(content: ShareContent): Promise<ShareAction> {
   const text = [message, url && !message.includes(url) ? url : ''].filter(Boolean).join('\n\n');
   if (await copyForSure(text)) {
     Alert.alert('Copied', 'It is on your clipboard. Paste it into an email or a message.');
-  } else {
-    // Never "Copied" when it was not: show the text to select and copy by hand.
-    Alert.alert('Copy this', text);
+    return { action: Share.sharedAction };
   }
-  return { action: Share.sharedAction };
+  // Never "Copied" when it was not: show the text to select and copy by hand.
+  // The app itself shared and copied nothing, so this is not reported as
+  // shared (the usage counts read the result; the packet composer asks
+  // whether it went either way).
+  Alert.alert('Copy this', text);
+  return { action: Share.dismissedAction };
 }
 
 /**

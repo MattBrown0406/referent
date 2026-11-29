@@ -637,14 +637,17 @@ const WIRING = [
   ['partner_added', `${MODEL}/directory.ts`, 'savePartner', /\)\.then\(\(saved\) => \{\s*(\/\/[^\n]*\n\s*)*if \(saved && !existing\) \{\s*countUse\('partner_added'\);/],
   ['partner_added', 'App.tsx', null, /onImported=\{\(importedPartner, _globalId, initiatingUserId\) => \{\s*if \(activeUserIdRef\.current !== initiatingUserId\) return;\s*(\/\/[^\n]*\n\s*)*countUse\('partner_added'\);/],
   ['partners_imported', 'App.tsx', null, /onImported=\{\(result\) => \{\s*(\/\/[^\n]*\n\s*)*if \(result\.added \|\| result\.linked\) countUse\('partners_imported'\);/],
-  ['match_started', `${MODEL}/match.ts`, 'startMatchForCase', /^function startMatchForCase\([^)]*\) \{\s*countUse\('match_started'\);/],
-  ['match_started', `${MODEL}/match.ts`, 'openQuickMatch', /^function openQuickMatch\(\) \{\s*countUse\('match_started'\);/],
+  // After the question about changes not saved (keepOrDropEdits): a start that was cancelled there is not counted, and one that goes ahead is counted once.
+  // In startMatchForCase only a NEW match is a start: opening the case's saved match again (or a new one still being typed) returns before the count.
+  ['match_started', `${MODEL}/match.ts`, 'startMatchForCase', /if \(existing \|\| unsavedForCase\) \{[\s\S]{0,260}?return;\s*\}[\s\S]{0,1400}?countUse\('match_started'\);\s*applyMatchToForm\(null\); \/\/ nothing carried over from the previous family/],
+  ['match_started', `${MODEL}/match.ts`, 'openQuickMatch', /^function openQuickMatch\(\) \{\s*if \(keepOrDropEdits\([^\n]*\)\) return;\s*countUse\('match_started'\);/],
   ['match_started', `${MODEL}/match.ts`, 'startNewReferralMatch', /^function startNewReferralMatch\(\) \{\s*countUse\('match_started'\);/],
   ['match_saved', `${MODEL}/match.ts`, 'saveCurrentReferralMatch', /const saved = await settleOptimisticWrite\([\s\S]*?'The match',\s*\);\s*if \(saved\) countUse\('match_saved'\);\s*return saved \? referralMatch : null;/],
   ['match_from_assessment', `${MODEL}/match.ts`, 'startMatchFromAssessment', /const fill = \(\) => \{\s*countUse\('match_from_assessment'\);/],
   ['explain_opened', 'src/lib/MatchExplanationSheet.tsx', null, /if \(!visible\) \{ countedOpenRef\.current = false; return; \}\s*(\/\/[^\n]*\n\s*)*if \(!countedOpenRef\.current\) \{ countedOpenRef\.current = true; countUse\('explain_opened'\); \}/],
-  ['explain_shared', 'src/lib/MatchExplanationSheet.tsx', 'share', /await Share\.share\(\{ message: body \}\);\s*countUse\('explain_shared'\);/],
-  ['explain_shared', 'src/lib/MatchExplanationSheet.tsx', 'copy', /await Clipboard\.setStringAsync\(body\);\s*countUse\('explain_shared'\);/],
+  // A share is counted when it went (not when the sheet was closed without sending); a copy when it was made.
+  ['explain_shared', 'src/lib/MatchExplanationSheet.tsx', 'share', /const shared = await Share\.share\(\{ message: body \}\);\s*if \(shareHappened\(shared\)\) countUse\('explain_shared'\);/],
+  ['explain_shared', 'src/lib/MatchExplanationSheet.tsx', 'copy', /if \(!\(await copyForSure\(body\)\)\) throw new Error\('not copied'\);\s*countUse\('explain_shared'\);/],
   ['placement_request_sent', 'src/lib/PlacementRequestSheet.tsx', 'send', /keepSendKey\(match\.id, NEW_SEND_KEY\);\s*setSent\(view\);\s*setStage\('sent'\);\s*(\/\/[^\n]*\n\s*)*countUse\('placement_request_sent'\);\s*\} catch/],
   ['placement_answer_logged', 'src/lib/PlacementCompare.tsx', 'saveLog', /const saved = await logManualAnswer\(log\.recipient\.id, checked\.fields\);\s*countUse\('placement_answer_logged'\);/],
   ['packet_shared', `${MODEL}/packets.ts`, 'finalizePacketSend', /'The packet log',\s*\)\.then\(\(saved\) => \{\s*if \(!saved\) return;\s*countUse\('packet_shared'\);/],
@@ -662,16 +665,16 @@ const WIRING = [
   ['share_received', `${MODEL}/live.ts`, null, /void readSharedNote\(payload\)\.then\(\(note\) => \{\s*if \(!note\) \{[\s\S]{0,120}return;\s*\}\s*countUse\('share_received'\);/],
   ['voice_note', 'src/lib/voice-note.ts', null, /const text = joinSpoken\(session\.committed, session\.interim\);\s*if \(text\) countUse\('voice_note'\);\s*sessionRef\.current = null;/],
   ['assessment_sent', 'src/lib/FamilyAssessmentSheet.tsx', 'send', /const sent = await sendFamilyAssessment\(caseId, who, address, how === 'email'\);\s*countUse\('assessment_sent'\);/],
-  ['case_brief_shared', 'src/lib/FamilyAssessmentSheet.tsx', 'shareBrief', /await Share\.share\(\{ message: body \}\);\s*countUse\('case_brief_shared'\);/],
-  ['case_brief_shared', 'src/lib/FamilyAssessmentSheet.tsx', 'copyBrief', /await Clipboard\.setStringAsync\(body\);\s*countUse\('case_brief_shared'\);/],
+  ['case_brief_shared', 'src/lib/FamilyAssessmentSheet.tsx', 'shareBrief', /const shared = await Share\.share\(\{ message: body \}\);\s*if \(shareHappened\(shared\)\) countUse\('case_brief_shared'\);/],
+  ['case_brief_shared', 'src/lib/FamilyAssessmentSheet.tsx', 'copyBrief', /if \(!\(await copyForSure\(body\)\)\) throw new Error\('not copied'\);\s*countUse\('case_brief_shared'\);/],
   ['case_brief_shared', `${MODEL}/packets.ts`, 'addCaseBriefToPacket', /setPacketText\(\(current\) => \(current\.includes\(BRIEF_HEADER\) \? current : [^\n]*\);\s*countUse\('case_brief_shared'\);/],
   ['card_read', 'src/lib/FamilyAssessmentSheet.tsx', 'runCardReading', /const reading = await requestCardReading\(assessment\.id, cardSides\(assessment\), carriers, key\);\s*countUse\('card_read'\);/],
   ['level_of_care_rated', 'src/lib/LevelOfCareSheet.tsx', 'save', /const result = await saveCaseAssessment\(id, caseId, prepared\.input\);\s*countUse\('level_of_care_rated'\);/],
   ['benefits_saved', `${MODEL}/benefits.ts`, 'saveBenefits', /\)\.then\(\(ok\) => \{\s*if \(!ok \|\| !saved\) return;\s*countUse\('benefits_saved'\);/],
   ['vob_requested', `${MODEL}/benefits.ts`, 'submitVobRequest', /\)\.then\(\(ok\) => \{\s*if \(!ok \|\| !saved\) return;\s*countUse\('vob_requested'\);/],
   ['handoff_sent', 'src/lib/HandoffsSheet.tsx', 'create', /const created = await createHandoff\(\{[\s\S]*?\}\);\s*countUse\('handoff_sent'\);/],
-  ['intake_link_shared', 'src/lib/WorkspaceScreen.tsx', 'copyIntakeLink', /await Clipboard\.setStringAsync\(intakeUrl\);\s*countUse\('intake_link_shared'\);/],
-  ['intake_link_shared', 'src/lib/WorkspaceScreen.tsx', 'shareIntakeLink', /await Share\.share\(\{[^\n]*\}\)\.catch\(\(\) => undefined\);\s*countUse\('intake_link_shared'\);/],
+  ['intake_link_shared', 'src/lib/WorkspaceScreen.tsx', 'copyIntakeLink', /if \(!\(await copyForSure\(intakeUrl\)\)\) throw new Error\('[^']+'\);\s*countUse\('intake_link_shared'\);/],
+  ['intake_link_shared', 'src/lib/WorkspaceScreen.tsx', 'shareIntakeLink', /const shared = await Share\.share\(\{[^\n]*\}\)\.catch\(\(\) => null\);\s*if \(shareHappened\(shared\)\) countUse\('intake_link_shared'\);/],
   ['directory_viewed', 'src/lib/GlobalDirectoryScreen.tsx', null, /if \(!visible \|\| !entitled\) \{ if \(!visible\) countedOpenRef\.current = false; return; \}\s*(\/\/[^\n]*\n\s*)*if \(!countedOpenRef\.current\) \{ countedOpenRef\.current = true; countUse\('directory_viewed'\); \}/],
   ['directory_submitted', `${MODEL}/directory.ts`, 'submitPartnerForDirectory', /if \(!result\.linked\) \{[\s\S]{0,260}return;\s*\}\s*countUse\('directory_submitted'\);/],
   ['directory_submitted', `${MODEL}/directory.ts`, 'saveOrgProfile', /if \(activeUserIdRef\.current !== userId\) return;\s*countUse\('directory_submitted'\);\s*closeOrgProfileForm\(\);/],
@@ -712,6 +715,12 @@ for (const file of ['src/lib/MatchExplanationSheet.tsx', 'src/lib/GlobalDirector
   assert.equal((read(file).match(/const countedOpenRef = useRef\(false\);/g) || []).length, 1, `${file}: one once-per-open mark`);
 }
 // Match starts: from a case, Quick match, and "Start over" (which is startNewReferralMatch and nothing else).
+{
+  const start = fn(read(`${MODEL}/match.ts`), 'startMatchForCase');
+  const reopened = start.slice(start.indexOf('if (existing || unsavedForCase) {'), start.indexOf("countUse('match_started');"));
+  assert.match(reopened, /setTab\('match'\);\s*closeCase\(\);\s*return;\s*\}/, 'a saved match opened again leaves before the count');
+  assert.doesNotMatch(start.slice(0, start.indexOf('if (existing || unsavedForCase) {')), /countUse\(/, 'nothing is counted before it is known to be a new match');
+}
 const matchModel = read(`${MODEL}/match.ts`);
 assert.match(fn(matchModel, 'clearQuickMatch'), /^function clearQuickMatch\(\) \{\s*startNewReferralMatch\(\);\s*\}/);
 assert.equal((codeOf(read('App.tsx') + walk('src/app').map(read).join('\n')).match(/\bstartNewReferralMatch\(\)/g) || []).length, 2, 'startNewReferralMatch is declared once and called once, by Start over');

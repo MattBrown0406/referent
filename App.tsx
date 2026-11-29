@@ -92,8 +92,12 @@ export default function App() {
       <View style={wideWeb ? styles.desktopShell : styles.appShell}>
         {wideWeb ? SideNav({ app }) : null}
         <View style={wideWeb ? styles.desktopMain : styles.screen}>
-          {/* Four tabs (Home, Cases, Directory, Referrals). Match is a screen with no tab: it opens from a case file or from Quick match on Home. */}
-          <View style={wideWeb ? styles.desktopScreen : styles.screen}>{tab === 'home' ? HomeScreen({ app }) : tab === 'match' ? MatchScreen({ app }) : tab === 'cases' ? CasesScreen({ app }) : tab === 'directory' ? DirectoryScreen({ app }) : ReferralsScreen({ app })}</View>
+          {/* Four tabs (Home, Cases, Directory, Referrals). Match is a screen with no tab: it opens from a case file or from Quick match on Home.
+              The key gives each screen its own scroll view. Home, Cases, Match and Referrals each return a ScrollView in this slot; without
+              a key the one native view is reused and its scroll position carries from screen to screen (Match opening scrolled down). What a
+              screen shows lives in the model, so remounting loses nothing typed: only the scroll position, an open dropdown, and the sample
+              banner's "removing" spinner start again. */}
+          <View key={tab} style={wideWeb ? styles.desktopScreen : styles.screen}>{tab === 'home' ? HomeScreen({ app }) : tab === 'match' ? MatchScreen({ app }) : tab === 'cases' ? CasesScreen({ app }) : tab === 'directory' ? DirectoryScreen({ app }) : ReferralsScreen({ app })}</View>
         </View>
         {wideWeb ? null : BottomNav({ app })}
       </View>

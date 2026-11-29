@@ -192,7 +192,8 @@ export function followUpToCard(
   return {
     id: followUp.id,
     kind,
-    title: followUp.title,
+    // An admit check names its program: one family, two referrals, two different rows.
+    title: admitCheckTitle(followUp.title, followUp.referralId ? context.partnerName : undefined),
     subtitle: bits.join(' · '),
     daysOverdue: overdue,
     dueTime: followUp.dueTime,
@@ -203,6 +204,28 @@ export function followUpToCard(
     waitingOn: followUp.waitingOn,
     context,
   };
+}
+
+/** The admit check a referral gets, as it is saved. */
+export const ADMIT_CHECK_TITLE = 'Check in — did they admit?';
+
+/**
+ * The admit check's title with its program in it. A family referred to two
+ * programs has two of these, and "did they admit?" twice says nothing about
+ * which is which. Any other title is returned as it is.
+ */
+export function admitCheckTitle(title: string, programName?: string | null): string {
+  return title === ADMIT_CHECK_TITLE && programName ? `Check in — did they admit at ${programName}?` : title;
+}
+
+/**
+ * The line under "Done — what's next?": what was done, and who or which case
+ * it was for. A card that is titled by its case or its program (a case with
+ * no next step, a program past its cadence) is not said twice.
+ */
+export function doneCardLine(title: string, about?: string | null): string {
+  const who = (about || '').trim();
+  return who && who.toLowerCase() !== title.trim().toLowerCase() ? `${title} — ${who}` : title;
 }
 
 export function partnerDueToCard(due: PartnerDue): TodayCard {

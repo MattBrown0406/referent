@@ -74,7 +74,7 @@ export function useLiveData(
     matchLocationPreference, matchMustHave, bedFilterOn, bedFor, listingBeds, setListingBeds, credentialsNonce, setPlacementCompareId,
   } = matchFormState;
   const { showDayReview, setShowDayReview, setDayReviewRecorder, waitingRecorderRef } = recordings;
-  const { sampleIdx } = sampleState;
+  const { sampleIdx, realPartners } = sampleState;
   const { openCaseById } = caseFile;
   const { refreshFromServer } = serverRefresh;
   const notificationTapRef = useRef<(...args: Parameters<Parameters<typeof subscribeToNotificationResponses>[0]>) => void>(() => undefined);
@@ -282,11 +282,13 @@ export function useLiveData(
     return () => { active = false; };
   }, [session?.user?.id]);
 
+  // The referral ledger's totals, over the practice's own partners only: a
+  // sample program's referrals are listed with their badge, never counted.
   const totals = useMemo(() => ({
-    inbound: partners.reduce((sum, partner) => sum + partner.inbound, 0),
-    outbound: partners.reduce((sum, partner) => sum + partner.outbound, 0),
-    active: partners.filter((partner) => partner.inbound + partner.outbound > 0).length,
-  }), [partners]);
+    inbound: realPartners.reduce((sum, partner) => sum + partner.inbound, 0),
+    outbound: realPartners.reduce((sum, partner) => sum + partner.outbound, 0),
+    active: realPartners.filter((partner) => partner.inbound + partner.outbound > 0).length,
+  }), [realPartners]);
 
   // Most recent referral date per partner, either direction, for the neutral
   // activity line on cards and profiles.

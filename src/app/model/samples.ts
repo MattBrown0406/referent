@@ -8,6 +8,7 @@ import {
   referralIsSample,
   sampleIndex,
   touchIsSample,
+  withoutSamples,
 } from '../../lib/sample-data';
 import { countUse } from '../../lib/usage';
 import type { ShellStateModel } from './shell';
@@ -40,7 +41,15 @@ export function useSampleState(networkState: NetworkStateModel, caseState: CaseS
     return real.length === referrals.length ? referrals : real;
   }, [referrals, sampleIdx]);
 
-  return { sampleIdx, showSampleBanner, handoffReferrals };
+  // Totals on screen (revenue, open balance, the referral ledger, how many
+  // partners) count the practice's own rows only. The sample rows stay in
+  // the lists with their badge; they are just never added up. The same
+  // arrays come back while nothing is sample.
+  const realRows = useMemo(() => withoutSamples({ partners, cases }), [partners, cases]);
+  const realPartners = realRows.partners ?? partners;
+  const realCases = realRows.cases ?? cases;
+
+  return { sampleIdx, showSampleBanner, handoffReferrals, realPartners, realCases };
 }
 
 export type SampleStateModel = ReturnType<typeof useSampleState>;

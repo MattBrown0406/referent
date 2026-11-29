@@ -271,6 +271,9 @@ const est = (over) => estimateFamilyCost({ payment: 'insurance', network: 'in_ne
   check('no VOB at all: unknown', noVob.nextStep, 'add the daily rate');
   const noCoins = est({ benefits: { ...plan, inNetwork: { ...inNet, coinsurancePct: null } }, vob: vob({ allowedDailyRate: 300 }) });
   check('no coinsurance: unknown with what is missing', noCoins.missing, ['the in-network coinsurance']);
+  // Benefits are on file and one amount is missing: the card names it, never "add benefits" again.
+  check('no coinsurance: the card line says which amount to add', familyCostCardLine(noCoins), 'Est. family cost (30 days): unknown — add the in-network coinsurance');
+  check('no deductible: the next step names it', est({ benefits: { ...plan, inNetwork: { ...inNet, deductible: null } }, vob: vob({ allowedDailyRate: 300 }) }).nextStep, 'add the in-network deductible');
   const noDeductible = est({ benefits: { ...plan, inNetwork: { ...inNet, deductible: null } }, vob: vob() });
   check('no deductible and no rate: both listed', noDeductible.missing, ['the in-network deductible', 'the program’s daily rate (record it on the VOB answer)']);
   const network = est({ network: 'unknown', vob: vob({ allowedDailyRate: 300 }) });

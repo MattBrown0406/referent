@@ -97,7 +97,7 @@ export function usePacketActions(
   lookups: LookupsModel,
   matchActions: MatchActionsModel,
 ) {
-  const { tab, setTab, anySheetOpenRef, screenOpenings, shareSheetRef } = shellState;
+  const { tab, setTab, matchOrigin, setMatchOrigin, anySheetOpenRef, screenOpenings, shareSheetRef } = shellState;
   const { activeUserId, afterSheetCloses } = sessionState;
   const {
     partners, setPartners, referrals, setReferrals, referralMatches, setReferralMatches, touches, setTouches, followUps, setFollowUps, scorecards,
@@ -110,10 +110,10 @@ export function usePacketActions(
     placementReasonNote, setPlacementReasonNote, packetClosingRef, packetCloseTokenRef,
   } = packetState;
   const {
-    selectedMatchId, setSelectedMatchId, matchClientLabel, setMatchClientLabel, matchType, setMatchType, matchInsurance, setMatchInsurance,
+    selectedMatchId, matchClientLabel, setMatchClientLabel, matchType, setMatchType, matchInsurance, setMatchInsurance,
     matchNetworkPreferences, setMatchNetworkPreferences, matchState, setMatchState, matchBudget, setMatchBudget, matchTherapies, setMatchTherapies,
     matchPopulation, setMatchPopulation, matchLocationPreference, setMatchLocationPreference, matchMustHave, setMatchMustHave,
-    pendingPlacementChoice, setPendingPlacementChoice,
+    pendingPlacementChoice, setPendingPlacementChoice, selectedMatchIdRef,
   } = matchFormState;
   const { sampleIdx } = sampleState;
   const { settleOptimisticWrite, mutationSlotAvailable } = snapshotSync;
@@ -435,7 +435,7 @@ export function usePacketActions(
       selectedMatchId, matchClientLabel, matchType, matchInsurance,
       matchNetworkPreferences, matchState, matchBudget, matchTherapies,
       matchMustHave, matchPopulation, matchLocationPreference,
-      tab, packetTarget, packetSendConfirm, packetAudience, packetText,
+      tab, matchOrigin, packetTarget, packetSendConfirm, packetAudience, packetText,
     };
     const { partner, match, assignOnSend, licenseOverride } = packetTarget;
     const overrideNote = licenseOverride ? licenseOverrideNote(partner.organization || partner.name, licenseOverride, 'packet') : '';
@@ -572,18 +572,26 @@ export function usePacketActions(
         setPartners(partners); setReferrals(referrals); setReferralMatches(referralMatches);
         setTouches(touches); setFollowUps(followUps);
         if (packetEvent) setCaseEvents((current) => current.filter((item) => item.id !== packetEvent?.id));
-        setSelectedMatchId(previousMatchUi.selectedMatchId);
-        setMatchClientLabel(previousMatchUi.matchClientLabel);
-        setMatchType(previousMatchUi.matchType);
-        setMatchInsurance(previousMatchUi.matchInsurance);
-        setMatchNetworkPreferences(previousMatchUi.matchNetworkPreferences);
-        setMatchState(previousMatchUi.matchState);
-        setMatchBudget(previousMatchUi.matchBudget);
-        setMatchTherapies(previousMatchUi.matchTherapies);
-        setMatchMustHave(previousMatchUi.matchMustHave);
-        setMatchPopulation(previousMatchUi.matchPopulation);
-        setMatchLocationPreference(previousMatchUi.matchLocationPreference);
+        // The form goes back to how it was only while it is still on the
+        // match it was on when the packet was sent: another match opened
+        // meanwhile is never given this one's id or fields.
+        if (selectedMatchIdRef.current === previousMatchUi.selectedMatchId) {
+          setMatchClientLabel(previousMatchUi.matchClientLabel);
+          setMatchType(previousMatchUi.matchType);
+          setMatchInsurance(previousMatchUi.matchInsurance);
+          setMatchNetworkPreferences(previousMatchUi.matchNetworkPreferences);
+          setMatchState(previousMatchUi.matchState);
+          setMatchBudget(previousMatchUi.matchBudget);
+          setMatchTherapies(previousMatchUi.matchTherapies);
+          setMatchMustHave(previousMatchUi.matchMustHave);
+          setMatchPopulation(previousMatchUi.matchPopulation);
+          setMatchLocationPreference(previousMatchUi.matchLocationPreference);
+        }
+        // Back to the screen it was sent from, with the same Back target
+        // (setTab alone would record the tab the user is on now as the one
+        // Match was opened over).
         setTab(previousMatchUi.tab);
+        if (previousMatchUi.tab === 'match') setMatchOrigin(previousMatchUi.matchOrigin);
         // Cancel a composer close still in progress, and reopen the composer
         // (never its nested confirm) once the screen is clear.
         packetCloseTokenRef.current += 1;

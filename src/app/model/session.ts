@@ -4,6 +4,7 @@ import { Alert, AppState, Linking } from 'react-native';
 import type { Session } from '@supabase/supabase-js';
 import { ReferralMatch } from '../../data';
 import { defaultMustHaveNeeds } from '../../lib/matching';
+import { savedMatchFields } from '../../lib/case-hub';
 import { supabase } from '../../lib/supabase';
 import {
   checkLinkToken,
@@ -216,7 +217,8 @@ export function useSnapshotSync(
   const {
     cases, setCases, setActiveCaseId, setAllCaseContacts, setOutreach, setCaseEvents, setCaseDocuments, setCaseListSource, setCaseFileSource,
     setShowNewCase, setClosedCaseLimit, setCaseSearch, setCaseSearchResults, setPendingCaseMatchId, setCaseForm, setCaseContactForm, setCaseEditForm,
-    setCaseBusinessForm, setCasePaymentForm, setQuickNoteContact, setDocView, setCaseCloseLoopSaving, caseLoadGenerationRef,
+    setCaseBusinessForm, setCasePaymentForm, setQuickNoteContact, setDocView, setCaseCloseLoopSaving, caseLoadGenerationRef, pendingCaseFieldsRef,
+    setShowClosedCases, setTimelineDraft, setCaseNextStepCaseId,
   } = caseState;
   const {
     setBenefitsByCase, setVobsByCase, setBenefitsLoadedFor, setBenefitsForm, setVobForm, setVobAnswerForm, setCostDaysByCase,
@@ -227,14 +229,15 @@ export function useSnapshotSync(
   } = packetState;
   const { setShowHandoffs, setOutcomeFollowUp, setReferralForm, setReferralSearch, setReferralDirectionFilter, setReferralRowLimit } = referralState;
   const {
-    setShowOrgProfile, setOrgProfileForm, setOrgProfileExisting, setPartnerForm, setShowGlobalDirectory, setShowPartnerImport,
+    setShowOrgProfile, setOrgProfileForm, setOrgProfileExisting, setPartnerForm, setShowGlobalDirectory, setShowPartnerImport, setSearch,
+    setDirectoryType,
   } = directoryState;
   const {
     setShowBusinessDashboard, setShowWorkspace, setBusinessData, setBusinessLoading, setBusinessError, businessLoadGenerationRef,
   } = workspaceState;
   const {
     setTodayRowLimits, setPendingNotificationPartnerId, setPartnerSnoozes, setDoneCard, setNextStepCard, setDoneStatusPicker, setSnoozeCard,
-    setShowQuickAdd, setQuickAddForm, setContactPick, setTodayQuickNote, setTodayScopeChoice, setPendingNotificationCaseId,
+    setShowQuickAdd, setQuickAddForm, setContactPick, setTodayQuickNote, setTodayScopeChoice, setPendingNotificationCaseId, setShowHomeMore,
   } = todayState;
   const {
     setShowNewLead, setLeadRetries, setCaseRetries, setLeadSheetRetry, setCaseFormRetry, leadRetriesRef, caseRetriesRef, pendingLeadsLoadedForRef,
@@ -244,7 +247,8 @@ export function useSnapshotSync(
     setShowMatchExplanation, setSelectedMatchId, selectedMatchIdRef, appliedMatchFormRef, matchFormLoadsRef, setMatchClientLabel, setMatchType,
     setMatchInsurance, setMatchNetworkPreferences, setMatchState, setMatchBudget, setMatchTherapies, setMatchPopulation, setMatchLocationPreference,
     setMatchMustHave, setPlacementSheet, setPlacementCompareId, setPendingPlacementChoice, setAssessmentCaseId, setFamilyAssessmentCaseId,
-    setLevelOfCareSeed, setMatchFromAnswers, setAttachCase, attachAfterNewCaseRef, compareReturnCaseRef,
+    setLevelOfCareSeed, setMatchFromAnswers, setAttachCase, attachAfterNewCaseRef, compareReturnCaseRef, setMatchBaseline,
+    setBedFilterOn, setBedFor,
   } = matchFormState;
   const { setShowDayReview, setRecordingsWaiting, setDayReviewRecorder, recordingsWaitingRef } = recordings;
   const refreshBusiness = useCallback(async () => {
@@ -367,10 +371,16 @@ export function useSnapshotSync(
   // Apply a freshly loaded snapshot to state, restoring the match-form
   // selection exactly like the previous AsyncStorage loader did.
   // Every match field the form edits, from one saved profile (or blank), and
-  // never a case link carried over from an earlier "Find programs".
+  // never a case link carried over from an earlier "Find programs". The
+  // baseline is set with it: what the form was loaded from, which "changes
+  // not saved" and "changed elsewhere" are both told against (case-hub.ts).
   const applyMatchToForm = useCallback((match: ReferralMatch | null) => {
     appliedMatchFormRef.current = matchFormSignature(matchFormValuesFor(match));
     matchFormLoadsRef.current += 1;
+    setMatchBaseline(match ? savedMatchFields(match) : null);
+    // Known at once, not at the next render: a rollback that runs before
+    // then must already see that another match is on the form.
+    selectedMatchIdRef.current = match?.id || null;
     setMatchFromAnswers(null);
     setPendingCaseMatchId(null);
     setSelectedMatchId(match?.id || null);
@@ -388,7 +398,9 @@ export function useSnapshotSync(
 
   // `resetMatchForm` is for a fresh load (sign-in, launch, account reset). A
   // refresh leaves the form alone — a profile being edited or a new draft —
-  // unless the profile on screen was removed elsewhere.
+  // unless the profile on screen was removed elsewhere. A profile changed
+  // elsewhere with nothing typed here is loaded again by the Match model
+  // (the `follow` standing in match.ts), from the matches set just above.
   const applySnapshot = useCallback((snapshot: Snapshot, resetMatchForm = true) => {
     setPartners(snapshot.partners);
     setReferrals(snapshot.referrals);
@@ -469,6 +481,8 @@ export function useSnapshotSync(
     setReferralRowLimit(LIST_ROWS_SHOWN);
     setTodayRowLimits({ overdue: TODAY_ROWS_SHOWN, needsNextStep: TODAY_ROWS_SHOWN, today: TODAY_ROWS_SHOWN, partnersDue: TODAY_ROWS_SHOWN });
     setActiveCaseId(null);
+    // Text still being typed into the previous account's case file is never saved under this one.
+    pendingCaseFieldsRef.current = null;
     setSelectedPartner(null);
     setTouchPartner(null);
     setTouchNote('');
@@ -520,6 +534,17 @@ export function useSnapshotSync(
     setShowQuickAdd(false);
     setCaseSearch('');
     setCaseSearchResults(null);
+    // What was only how the last account left its screens: sections opened,
+    // a search typed, a filter set, a note half written. None of it carries
+    // to the next account in the same browser or on the same phone.
+    setShowHomeMore(false);
+    setShowClosedCases(false);
+    setSearch('');
+    setDirectoryType('All');
+    setBedFilterOn(false);
+    setBedFor('any');
+    setTimelineDraft('');
+    setCaseNextStepCaseId(null);
     setOutcomeFollowUp(null);
     setDocView(null);
     setShowNewLead(false);

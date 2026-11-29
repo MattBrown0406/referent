@@ -6,7 +6,8 @@ import { readAppSource } from './lib/app-source.mjs';
 const source = await readAppSource();
 
 assert.match(source, /function mutationSlotAvailable\(label: string\): boolean/);
-assert.match(source, /async function saveCurrentReferralMatch\(attachCaseId\?: string\): Promise<ReferralMatch \| null>/);
+// overNewer: the practitioner has said to save this version over one changed elsewhere (case-hub-test covers the question).
+assert.match(source, /async function saveCurrentReferralMatch\(attachCaseId\?: string, overNewer = false\): Promise<ReferralMatch \| null>/);
 // Case hub: a match is always saved to a case (one write, save_match_with_case), never on its own.
 assert.match(source, /const saved = await settleOptimisticWrite\(\s*\(\) => saveMatchWithCase\(referralMatch, linkedCaseId, activeUserId\),/, 'a match is saved with its case');
 assert.doesNotMatch(source, /createMatchProfile\(|updateMatchProfile\(/, 'the app never saves a match that has no case');
@@ -96,7 +97,8 @@ assert.match(source, /setCasePaymentForm\(paymentForm\)/, 'an unconfirmed paymen
 assert.match(source, /key=\{`\$\{record\.id\}:\$\{record\.summary\}`\}/, 'the inline summary editor must remount after a modal edit');
 assert.match(source, /Payment received: \$\{formatMoney\(amount\)\}/, 'each payment must be recorded as its own timeline event');
 assert.match(source, /Edit contact information for \$\{contact\.name\}/, 'contact information must have a full-row edit target');
-assert.match(source, /const totalRevenue = cases\.reduce/, 'Cases tab must summarize cumulative paid revenue');
+// Over the practice's own cases: a sample case's made-up payments are never added in (sample-workspace-test).
+assert.match(source, /const totalRevenue = realCases\.reduce\(\(sum, record\) => sum \+ record\.paidAmount, 0\);/, 'Cases tab must summarize cumulative paid revenue');
 assert.match(source, /TOTAL PAID REVENUE/, 'Cases tab must display cumulative paid revenue');
 assert.match(source, /record\.paidAmount > 0 \? `\$\{formatMoney\(record\.paidAmount\)\} paid`/, 'each case row must show its paid revenue total');
 assert.match(source, /completeFollowUpWithCase\(completed, updatedCase, event, status !== 'keep'\)/, 'keep-status close-loop actions must explicitly skip the case status update');

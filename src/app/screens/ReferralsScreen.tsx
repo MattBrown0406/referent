@@ -1,5 +1,5 @@
 import { ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { shortDate } from '../../data';
+import { countOf, shortDate } from '../../data';
 import SampleBadge from '../../lib/SampleBadge';
 import { partnerIsSample, referralIsSample } from '../../lib/sample-data';
 import { LIST_ROWS_SHOWN } from '../constants';
@@ -87,7 +87,7 @@ export function ReferralsScreen({ app }: { app: AppModel }) {
             <Text style={[styles.referralFilterText, referralDirectionFilter === direction && styles.referralFilterTextActive]}>{direction}</Text>
           </TouchableOpacity>
         ))}
-        <Text style={styles.referralFilterCount}>{filteredReferrals.length} records</Text>
+        <Text style={styles.referralFilterCount}>{countOf(filteredReferrals.length, 'record')}</Text>
       </View>
       {filteredReferrals.length ? <View style={styles.referralList}>
         {filteredReferrals.slice(0, referralRowLimit).map((referral, index, shown) => {

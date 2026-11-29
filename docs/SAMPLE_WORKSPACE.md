@@ -638,8 +638,10 @@ it not yet done.
 10. **Send packet and Assign & refer are stopped for sample rows in the app**
     (added with the wiring), though the server would let a sample match be
     referred to a sample program. A referral logged by hand to a sample
-    program still works, and is sample. Say so if Assign & refer should be
-    allowed between sample rows so it can be tried.
+    program still works, and is sample. **Decided 2026-11-28 (audit): it
+    stays blocked**, between a sample case and a sample program too. One
+    rule ("nothing is sent or assigned for a sample row") is simpler to
+    explain and to keep than an exception for two sample rows.
 11. **A sample case is never offered on "Which case is this for?"**, so a
     Quick match cannot be saved to one.
 12. **An older build shows no sample rows at all**, for the owner and for
@@ -670,13 +672,15 @@ it not yet done.
 - The sample match on the Tran case is seeded with a monthly budget beside
   its insurance plan. The match form keeps a budget only for cash pay, so
   that match opened saying "Changes not saved yet". Fixed in the app
-  (`matchFormEdited`, `src/app/model/match.ts`: a budget saved beside a plan
+  (`savedMatchFields`, `src/lib/case-hub.ts`: a budget saved beside a plan
   is not an unsaved change). The seed itself is unchanged.
-- Numbers drawn on the screens themselves still include sample rows while
-  they are there: the count of partners on Directory and Home, the inbound
-  and outbound totals on Referrals, and total paid revenue on Cases. The
-  Business dashboard, benchmarks and every server statistic leave them out.
-  They go with "Remove sample data".
+- Numbers drawn on the screens themselves used to include sample rows: the
+  count of partners on Directory and Home, the inbound, outbound and active
+  totals on Referrals, and total paid revenue and open balance on Cases.
+  Fixed 2026-11-28 (audit): they count the practice's own rows only
+  (`realPartners` and `realCases` in `model/samples.ts`, from
+  `withoutSamples`). The sample rows stay listed with their badge, and
+  Directory says "not counting samples" while there are any.
 - Whether the live gateway lets a browser send the new header was checked on
   the local stack only, in a real browser (Deploy, step 5).
 - A workspace seeded in the new client has no "these are hidden" notice in an

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Linking, Platform } from 'react-native';
+import { Alert, AppState, Linking, Platform } from 'react-native';
 import { formatMoney } from '../../data';
 import { describeError } from '../../lib/errors';
 import { type OutreachSheetRequest } from '../../lib/OutreachSheet';
@@ -40,6 +40,9 @@ import {
   updateCaseWithEvent,
   uploadCaseFile,
 } from '../../lib/cases';
+import { sameAttachTarget } from '../../lib/case-hub';
+import { type ScrollMemory } from '../components/RememberedScrollView';
+import { paymentStatusAfter, pendingCaseEdits, type CaseFieldEdit } from '../../lib/case-fields';
 import type { CachedCopyState, CaseContactFormState, CaseEditFormState, CaseBusinessFormState, CasePaymentFormState, CaseRetry } from '../types';
 import { LIST_ROWS_SHOWN } from '../constants';
 import { makeEmptyCaseForm, matchFormSignature } from '../helpers/forms';
@@ -77,6 +80,10 @@ export function useCaseState(networkState: NetworkStateModel) {
   // value still being typed when the file closes or another editor opens is
   // saved first instead of being lost with the keyboard.
   const pendingCaseFieldsRef = useRef<{ caseId: string; summary?: string; quoted?: string; paid?: string } | null>(null);
+  // Where the open case file is scrolled to, so it comes back there after a
+  // form opened from it closes (RememberedScrollView). A newly opened case
+  // file starts at the top.
+  const caseFileScrollRef = useRef<ScrollMemory>({ key: '', y: 0 });
   // Every contact in the workspace, loaded with the case list so each case
   // card can show the family's primary name and phone. The open file's own
   // contact list is derived below; edits replace that case's slice in here.
@@ -134,7 +141,7 @@ export function useCaseState(networkState: NetworkStateModel) {
   const latestCasesRef = useRef<CaseRecord[]>([]);
 
   return {
-    cases, setCases, activeCaseId, setActiveCaseId, activeCaseIdRef, pendingCaseFieldsRef, allCaseContacts, setAllCaseContacts, outreach,
+    cases, setCases, activeCaseId, setActiveCaseId, activeCaseIdRef, pendingCaseFieldsRef, caseFileScrollRef, allCaseContacts, setAllCaseContacts, outreach,
     setOutreach, caseContacts, setCaseContacts, caseEvents, setCaseEvents, caseDocuments, setCaseDocuments, caseListSource, setCaseListSource,
     caseFileSource, setCaseFileSource, showNewCase, setShowNewCase, showClosedCases, setShowClosedCases, closedCaseLimit, setClosedCaseLimit,
     caseSearch, setCaseSearch, caseSearchResults, setCaseSearchResults, pendingCaseMatchId, setPendingCaseMatchId, caseSearching, setCaseSearching,
@@ -147,6 +154,11 @@ export function useCaseState(networkState: NetworkStateModel) {
 
 export type CaseStateModel = ReturnType<typeof useCaseState>;
 
+// How long a flush of the case file's typed fields waits for a save that is
+// running, and how many times it looks again (about 16 seconds in all).
+const FLUSH_RETRY_MS = 400;
+const FLUSH_RETRY_TRIES = 40;
+
 // Opening and closing a case file, and the fields that save when editing
 // ends.
 export function useCaseFile(
@@ -158,10 +170,10 @@ export function useCaseFile(
   matchFormState: MatchFormStateModel,
   snapshotSync: SnapshotSyncModel,
 ) {
-  const { activeUserId, activeUserIdRef, localChangeSerialRef, afterSheetCloses } = sessionState;
+  const { activeUserId, activeUserIdRef, localChangeSerialRef, afterSheetCloses, mutationActiveRef } = sessionState;
   const { partners, referrals, referralMatches, touches, followUps, scorecards } = networkState;
   const {
-    cases, setCases, activeCaseId, setActiveCaseId, activeCaseIdRef, pendingCaseFieldsRef, setAllCaseContacts, setCaseEvents, setCaseDocuments,
+    cases, setCases, activeCaseId, setActiveCaseId, activeCaseIdRef, pendingCaseFieldsRef, caseFileScrollRef, setAllCaseContacts, setCaseEvents, setCaseDocuments,
     setCaseListSource, setCaseFileSource, setCaseContactForm, setCaseEditForm, setCaseBusinessForm, setCasePaymentForm, setTimelineDraft,
     setTimelineKind, setQuickNoteContact, setDocLabel, setDocView, setCaseNextStepCaseId, caseLoadGenerationRef,
   } = caseState;
@@ -181,11 +193,15 @@ export function useCaseFile(
   // With no signal both fall back to their saved copies; the two loads are
   // independent so a list that cannot refresh never hides a saved timeline.
   function openCase(caseId: string) {
+    // Another case file is being left: what was still being typed in it is
+    // saved first (every field, not only the one with the keyboard).
+    if (pendingCaseFieldsRef.current && pendingCaseFieldsRef.current.caseId !== caseId) flushPendingCaseFields();
     const userId = activeUserId;
     const generation = ++caseLoadGenerationRef.current;
     const stillCurrent = () => Boolean(userId) && activeUserIdRef.current === userId && caseLoadGenerationRef.current === generation;
     setActiveCaseId(caseId);
     activeCaseIdRef.current = caseId;
+    caseFileScrollRef.current = { key: caseId, y: 0 }; // a case file opens at the top
     setCaseEvents([]);
     setCaseDocuments([]);
     setDocView(null);
@@ -236,49 +252,130 @@ export function useCaseFile(
     pendingCaseFieldsRef.current = { ...(current && current.caseId === caseId ? current : { caseId }), [field]: text };
   }
 
-  function takePendingCaseField(caseId: string, field: 'summary' | 'quoted' | 'paid'): string | undefined {
-    const current = pendingCaseFieldsRef.current;
-    if (!current || current.caseId !== caseId || current[field] === undefined) return undefined;
-    const text = current[field];
-    const { [field]: _taken, ...rest } = current;
-    pendingCaseFieldsRef.current = rest as typeof current;
-    return text;
-  }
-
-  function commitCaseSummary(record: CaseRecord, text: string) {
-    if (text.trim() !== record.summary) saveCaseSummary(record, text);
-  }
-
-  function commitCaseQuoted(record: CaseRecord, text: string) {
-    const amount = parseWholeDollars(text);
-    if (amount === undefined) {
-      Alert.alert('Check the quote', WHOLE_DOLLARS_HINT);
-      return;
-    }
-    if (amount !== record.quotedAmount) saveCasePayment(record, { quotedAmount: amount });
-  }
-
-  function commitCasePaid(record: CaseRecord, text: string) {
-    const parsed = parseWholeDollars(text);
-    if (parsed === undefined) {
-      Alert.alert('Check the amount paid', WHOLE_DOLLARS_HINT);
-      return;
-    }
-    const amount = parsed ?? 0;
-    if (amount !== record.paidAmount) saveCasePayment(record, { paidAmount: amount });
-  }
-
-  // Save whatever is still being typed in the open case file (one field at a
-  // time has the keyboard, so at most one save runs).
-  function flushPendingCaseFields() {
+  // Save whatever is still being typed in a case file: EVERY pending field
+  // (summary, then quoted, then paid), not only the first. A field is left
+  // by tapping into the next one, and in a browser nothing saved it then
+  // (React Native Web never sends onEndEditing), so two or three can be
+  // waiting when the file closes; committing one used to discard the rest.
+  //
+  // Called when a field is left (blur and end-editing: the second of the
+  // two finds nothing left to save), when the file closes or another case
+  // opens, when the app goes to the background, and when a browser tab is
+  // hidden or closed. While another save is running it waits for it rather
+  // than dropping what was typed (one save at a time, session.ts).
+  const flushRetryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  function flushPendingCaseFields(tries = 0) {
     const pending = pendingCaseFieldsRef.current;
     if (!pending) return;
+    if (mutationActiveRef.current) {
+      if (flushRetryRef.current || tries >= FLUSH_RETRY_TRIES) return;
+      flushRetryRef.current = setTimeout(() => {
+        flushRetryRef.current = null;
+        flushRef.current(tries + 1);
+      }, FLUSH_RETRY_MS);
+      return;
+    }
     const record = cases.find((item) => item.id === pending.caseId);
     pendingCaseFieldsRef.current = null;
     if (!record) return;
-    if (pending.summary !== undefined) commitCaseSummary(record, pending.summary);
-    else if (pending.quoted !== undefined) commitCaseQuoted(record, pending.quoted);
-    else if (pending.paid !== undefined) commitCasePaid(record, pending.paid);
+    const { edits, problems } = pendingCaseEdits(record, pending, parseWholeDollars);
+    if (problems.includes('quoted')) Alert.alert('Check the quote', WHOLE_DOLLARS_HINT);
+    if (problems.includes('paid')) Alert.alert('Check the amount paid', WHOLE_DOLLARS_HINT);
+    saveCaseFieldEdits(record, edits);
+  }
+  // The newest render's flush, for the timer above and the listeners below.
+  const flushRef = useRef(flushPendingCaseFields);
+  flushRef.current = flushPendingCaseFields;
+
+  // Backgrounding the app, hiding the tab, or closing it saves what is still
+  // being typed. (On the web AppState follows the tab's visibility; pagehide
+  // is the last moment before a tab closes or reloads.) Not on "inactive":
+  // that is a notification pulled down or a system prompt over the app, and
+  // saving then would take the keyboard away mid-sentence.
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => { if (state === 'background') flushRef.current(); });
+    if (!IS_WEB || typeof window === 'undefined') return () => subscription.remove();
+    const onPageHide = () => flushRef.current();
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      subscription.remove();
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, []);
+
+  // One changed field goes through its own save, as it always has. Several
+  // are saved under ONE save, one write after another in order (the app
+  // allows one save at a time, so three separate saves would refuse two),
+  // each amount with its own timeline entry as when saved one by one. If a
+  // write is refused, the ones before it stay and the rest are put back.
+  function saveCaseFieldEdits(record: CaseRecord, edits: CaseFieldEdit[]) {
+    if (!edits.length) return;
+    if (edits.length === 1) {
+      const only = edits[0];
+      if (only.field === 'summary') saveCaseSummary(record, only.summary);
+      else if (only.field === 'quoted') saveCasePayment(record, { quotedAmount: only.quotedAmount });
+      else saveCasePayment(record, { paidAmount: only.paidAmount });
+      return;
+    }
+    if (!mutationSlotAvailable('The case update')) return;
+    const previous = cases;
+    type Step = { after: CaseRecord; event: CaseEvent | null; write: () => Promise<Awaited<ReturnType<typeof updateCasePaymentWithEvent>> | null> };
+    const steps: Step[] = [];
+    let working = record;
+    for (const edit of edits) {
+      const stamp = new Date().toISOString();
+      if (edit.field === 'summary') {
+        const after: CaseRecord = { ...working, summary: edit.summary, updatedAt: stamp };
+        steps.push({ after, event: null, write: async () => { await updateCase(after); return null; } });
+        working = after;
+        continue;
+      }
+      const patch = edit.field === 'quoted' ? { quotedAmount: edit.quotedAmount } : { paidAmount: edit.paidAmount };
+      const after: CaseRecord = { ...working, ...patch, paymentStatus: paymentStatusAfter(working, patch), updatedAt: stamp };
+      const body = edit.field === 'quoted'
+        ? `Quoted ${edit.quotedAmount != null ? formatMoney(edit.quotedAmount) : '—'}`
+        : `Paid ${formatMoney(edit.paidAmount)}`;
+      const event: CaseEvent = { id: makeId('e'), caseId: record.id, kind: 'payment', body, occurredAt: stamp };
+      steps.push({ after, event, write: () => updateCasePaymentWithEvent(record.id, event.id, patch) });
+      working = after;
+    }
+    const next = previous.map((item) => (item.id === record.id ? working : item));
+    setCases(next);
+    for (const step of steps) if (step.event) applyCaseEvent(step.event);
+    let done = 0;
+    const confirmed: (Awaited<ReturnType<typeof updateCasePaymentWithEvent>> | null)[] = [];
+    void settleOptimisticWrite(
+      async () => {
+        for (const step of steps) {
+          confirmed.push(await step.write());
+          done += 1;
+        }
+      },
+      { partners, referrals, referralMatches, touches, followUps, scorecards },
+      { partners, referrals, referralMatches, touches, followUps, scorecards },
+      () => {
+        // What was saved before the refused write stays on screen.
+        const kept = done > 0 ? steps[done - 1].after : record;
+        const undone = new Set(steps.slice(done).map((step) => step.event?.id).filter(Boolean));
+        setCases((current) => current.map((item) => (item.id === record.id ? kept : item)));
+        setCaseEvents((current) => current.filter((item) => !undone.has(item.id)));
+      },
+      'The case update', next, previous,
+    ).then((saved) => {
+      if (!saved) return;
+      // The server's own amounts, status and wording, as for a single save.
+      const last = confirmed.filter(Boolean).pop();
+      if (last) {
+        setCases((current) => current.map((item) => item.id === record.id ? {
+          ...item, paidAmount: last.paidAmount, paymentStatus: last.paymentStatus, quotedAmount: last.quotedAmount, updatedAt: last.occurredAt,
+        } : item));
+      }
+      const byEvent = new Map(steps.map((step, index) => [step.event?.id, confirmed[index]] as const));
+      setCaseEvents((current) => current.map((item) => {
+        const result = byEvent.get(item.id);
+        return result ? { ...item, body: result.eventBody, occurredAt: result.occurredAt } : item;
+      }));
+    });
   }
 
   function closeCase() {
@@ -286,6 +383,7 @@ export function useCaseFile(
     caseLoadGenerationRef.current += 1;
     setActiveCaseId(null);
     activeCaseIdRef.current = null;
+    caseFileScrollRef.current = { key: '', y: 0 };
     setCaseEvents([]);
     setCaseDocuments([]);
     setCaseFileSource(null);
@@ -324,14 +422,7 @@ export function useCaseFile(
   function saveCasePayment(record: CaseRecord, patch: { paymentStatus?: PaymentStatus; quotedAmount?: number | null; paidAmount?: number }) {
     if (!mutationSlotAvailable('The payment change')) return;
     const derivedStatus: PaymentStatus = patch.paymentStatus || (
-      patch.paidAmount !== undefined || patch.quotedAmount !== undefined
-        ? (() => {
-          const paid = patch.paidAmount ?? record.paidAmount;
-          const quoted = patch.quotedAmount !== undefined ? patch.quotedAmount : record.quotedAmount;
-          if (paid === 0) return quoted == null ? 'none' : 'quoted';
-          return quoted != null && paid >= quoted ? 'paid' : 'partial';
-        })()
-        : record.paymentStatus
+      patch.paidAmount !== undefined || patch.quotedAmount !== undefined ? paymentStatusAfter(record, patch) : record.paymentStatus
     );
     const updated: CaseRecord = { ...record, ...patch, paymentStatus: derivedStatus, updatedAt: new Date().toISOString() };
     const previous = cases;
@@ -424,7 +515,7 @@ export function useCaseFile(
   }
 
   return {
-    activeCase, openCase, notePendingCaseField, takePendingCaseField, commitCaseSummary, commitCaseQuoted, commitCasePaid, flushPendingCaseFields,
+    activeCase, openCase, notePendingCaseField, flushPendingCaseFields,
     closeCase, applyCaseEvent, saveCasePayment, openCaseById, promptNextStepIfNone, openCaseNextStep, openNextStepForCase,
   };
 }
@@ -605,7 +696,9 @@ export function useCaseEdits(
   function openNewCaseForm() {
     // A case still waiting for its retry (the oldest) opens with its draft,
     // not blank (and a reopen still pending for it then finds it taken or
-    // done).
+    // done). A draft that was made for a match keeps that match with it
+    // (saveNewCase); one made for the match form attaches only if the form
+    // still holds that match (attachMatchToCase).
     const waiting = caseRetries[0] ?? null;
     setCaseFormRetry(waiting);
     setCaseForm(waiting ? waiting.form : makeEmptyCaseForm());
@@ -617,14 +710,20 @@ export function useCaseEdits(
   // Case hub: "New case" on "Which case is this for?". The usual New case
   // form opens once that sheet has closed, titled from the match; saving it
   // creates the case as always and then attaches the match (saveNewCase).
+  // It opens blank: a draft waiting for its retry is another family's case
+  // and stays waiting (this match would be saved to it otherwise). The one
+  // exception is a draft that was made for this very match: that is this
+  // family's case, so it comes back instead of a second one being typed.
   function openNewCaseForAttach(title: string) {
     const request = attachCase;
     if (!request) return;
     setAttachCase(null);
     afterSheetCloses(() => {
-      openNewCaseForm();
+      const waiting = caseRetriesRef.current.find((item) => sameAttachTarget(item.attachTarget, request.target)) ?? null;
+      setCaseFormRetry(waiting);
+      setCaseForm(waiting ? waiting.form : { ...makeEmptyCaseForm(), title: title.trim() });
+      setShowNewCase(true);
       attachAfterNewCaseRef.current = request.target;
-      if (title.trim()) setCaseForm((current) => (current.title.trim() ? current : { ...current, title: title.trim() }));
     });
   }
 

@@ -20,7 +20,8 @@ export function AddCasePaymentModal({ app }: { app: AppModel }) {
             <Text style={styles.modalHeaderTitle}>Add payment</Text>
             <TouchableOpacity accessibilityRole="button" style={styles.modalHeaderAction} onPress={addCasePayment}><Text style={styles.saveText}>Save</Text></TouchableOpacity>
           </View>
-          <ScrollView contentContainerStyle={styles.formContent} keyboardShouldPersistTaps="handled">
+          {/* Its own scroll view (the key): it shares one native sheet with the case file, and without a key it would open scrolled to wherever the case file was. */}
+          <ScrollView key="case-payment" contentContainerStyle={styles.formContent} keyboardShouldPersistTaps="handled">
             <Text style={styles.formIntro}>Record each new coaching session or installment separately so the case timeline and total revenue stay current.</Text>
             <View style={styles.paymentTotalCard}>
               <Text style={styles.infoLabel}>CURRENTLY PAID</Text>

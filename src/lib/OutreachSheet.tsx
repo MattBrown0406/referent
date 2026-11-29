@@ -48,6 +48,7 @@ import {
 import { touchWindowStart, type FollowUp, type Touch } from './store';
 import { countUse } from './usage';
 import { WEB_PAGE } from './web-layout';
+import { outreachSendLabel, outreachSendLine, outreachUnknownLine } from './platform-copy';
 
 // The outreach sheet: pick who and how (text, email, or call), start from a
 // plain draft or ask the AI for one, edit it, and send it from the phone's own
@@ -105,8 +106,8 @@ const CHANNEL_LABEL: Record<OutreachChannel, string> = { text: 'Text', email: 'E
 
 function sendLabel(channel: OutreachChannel, recipient: OutreachRecipient | null): string {
   const who = recipient ? firstName(recipient.name) || recipient.name : '';
-  if (channel === 'text') return 'Open in Messages';
-  if (channel === 'email') return 'Open in Mail';
+  if (channel === 'text') return outreachSendLabel('text', Platform.OS);
+  if (channel === 'email') return outreachSendLabel('email', Platform.OS);
   return who ? `Call ${who}` : 'Call';
 }
 
@@ -528,7 +529,7 @@ export default function OutreachSheet({ request, userId, senderName, touches, ca
         <Text style={styles.footnote}>
           {channel === 'call'
             ? `After the call, log how it went and the next follow-up is set ${OUTREACH_INTERVAL_HOURS} hours out.`
-            : `You send it from ${channel === 'text' ? 'Messages' : 'Mail'}. Once it is sent, it is logged and the next follow-up is set ${OUTREACH_INTERVAL_HOURS} hours out.`}
+            : `${outreachSendLine(channel, Platform.OS)} Once it is sent, it is logged and the next follow-up is set ${OUTREACH_INTERVAL_HOURS} hours out.`}
         </Text>
       </>
     );
@@ -557,7 +558,7 @@ export default function OutreachSheet({ request, userId, senderName, touches, ca
         <Text style={styles.consentBody}>
           {composerSaidSent
             ? `Your message went out. Log it to set the next follow-up ${OUTREACH_INTERVAL_HOURS} hours out — there is no need to send it again.`
-            : `${channel === 'text' ? 'Messages' : 'Your mail app'} doesn’t tell ReferralFit whether you sent it. If you did, it’s logged and the next follow-up is set ${OUTREACH_INTERVAL_HOURS} hours out.`}
+            : `${outreachUnknownLine(channel, Platform.OS)} If you did, it’s logged and the next follow-up is set ${OUTREACH_INTERVAL_HOURS} hours out.`}
         </Text>
         <TouchableOpacity accessibilityRole="button" onPress={() => { void record(); }} style={styles.primaryButton}>
           <Text style={styles.primaryButtonText}>{composerSaidSent ? 'Log it' : 'Yes, I sent it'}</Text>

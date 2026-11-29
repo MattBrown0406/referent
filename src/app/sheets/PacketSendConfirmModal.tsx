@@ -1,5 +1,6 @@
 import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { placementReasonOptions } from '../../data';
+import { packetConfirmLine } from '../../lib/platform-copy';
 import { styles } from '../styles';
 import { COLORS } from '../theme';
 import { AppIcon } from '../components/AppIcon';
@@ -26,7 +27,7 @@ export function PacketSendConfirmModal({ app }: { app: AppModel }) {
           <ScrollView style={styles.keyboardSheetScroll} contentContainerStyle={styles.prePromptBody} keyboardShouldPersistTaps="handled">
             <View style={styles.prePromptIcon}><AppIcon name="paper-plane" size={24} color={COLORS.forest} /></View>
             <Text style={styles.prePromptTitle}>Did you send it?</Text>
-            <Text style={styles.prePromptText}>iOS can't always tell us whether the packet actually went out. Confirming logs the referral, records the touch, and sets the check-in follow-up.</Text>
+            <Text style={styles.prePromptText}>{packetConfirmLine(Platform.OS)}</Text>
             {packetDisclosureRestored ? (
               <Text style={styles.prePromptText}>The financial-relationship disclosure was added back to the end of what you shared.</Text>
             ) : null}
