@@ -4,6 +4,7 @@ import { Alert, AppState, Linking } from 'react-native';
 import type { Session } from '@supabase/supabase-js';
 import { ReferralMatch } from '../../data';
 import { defaultMustHaveNeeds } from '../../lib/matching';
+import { savedMatchFields } from '../../lib/case-hub';
 import { supabase } from '../../lib/supabase';
 import {
   checkLinkToken,
@@ -244,7 +245,7 @@ export function useSnapshotSync(
     setShowMatchExplanation, setSelectedMatchId, selectedMatchIdRef, appliedMatchFormRef, matchFormLoadsRef, setMatchClientLabel, setMatchType,
     setMatchInsurance, setMatchNetworkPreferences, setMatchState, setMatchBudget, setMatchTherapies, setMatchPopulation, setMatchLocationPreference,
     setMatchMustHave, setPlacementSheet, setPlacementCompareId, setPendingPlacementChoice, setAssessmentCaseId, setFamilyAssessmentCaseId,
-    setLevelOfCareSeed, setMatchFromAnswers, setAttachCase, attachAfterNewCaseRef, compareReturnCaseRef,
+    setLevelOfCareSeed, setMatchFromAnswers, setAttachCase, attachAfterNewCaseRef, compareReturnCaseRef, setMatchBaseline,
   } = matchFormState;
   const { setShowDayReview, setRecordingsWaiting, setDayReviewRecorder, recordingsWaitingRef } = recordings;
   const refreshBusiness = useCallback(async () => {
@@ -367,10 +368,16 @@ export function useSnapshotSync(
   // Apply a freshly loaded snapshot to state, restoring the match-form
   // selection exactly like the previous AsyncStorage loader did.
   // Every match field the form edits, from one saved profile (or blank), and
-  // never a case link carried over from an earlier "Find programs".
+  // never a case link carried over from an earlier "Find programs". The
+  // baseline is set with it: what the form was loaded from, which "changes
+  // not saved" and "changed elsewhere" are both told against (case-hub.ts).
   const applyMatchToForm = useCallback((match: ReferralMatch | null) => {
     appliedMatchFormRef.current = matchFormSignature(matchFormValuesFor(match));
     matchFormLoadsRef.current += 1;
+    setMatchBaseline(match ? savedMatchFields(match) : null);
+    // Known at once, not at the next render: a rollback that runs before
+    // then must already see that another match is on the form.
+    selectedMatchIdRef.current = match?.id || null;
     setMatchFromAnswers(null);
     setPendingCaseMatchId(null);
     setSelectedMatchId(match?.id || null);
@@ -388,7 +395,9 @@ export function useSnapshotSync(
 
   // `resetMatchForm` is for a fresh load (sign-in, launch, account reset). A
   // refresh leaves the form alone — a profile being edited or a new draft —
-  // unless the profile on screen was removed elsewhere.
+  // unless the profile on screen was removed elsewhere. A profile changed
+  // elsewhere with nothing typed here is loaded again by the Match model
+  // (the `follow` standing in match.ts), from the matches set just above.
   const applySnapshot = useCallback((snapshot: Snapshot, resetMatchForm = true) => {
     setPartners(snapshot.partners);
     setReferrals(snapshot.referrals);

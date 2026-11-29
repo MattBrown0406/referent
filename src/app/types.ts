@@ -4,7 +4,7 @@ import { type PlanCosts, type SubscriberRelationship, type VobCosts, type VobSta
 import { type PlanCostsDraft, type VobCostsDraft } from '../lib/family-cost-form';
 import { type PendingLead } from '../lib/pending-leads';
 import { CaseStatus } from '../lib/cases';
-import { type AttachReason } from '../lib/case-hub';
+import { type AttachReason, type AttachTarget } from '../lib/case-hub';
 
 // The four tabs in the bar (and the wide-web sidebar).
 export type Tab = 'home' | 'cases' | 'directory' | 'referrals';
@@ -15,8 +15,12 @@ export type Route = Tab | 'match';
 // "Which case is this for?": the match being given a case (the one on the
 // Match form, or a saved match that has none), why it is asked, and the case
 // picked so far.
-export type AttachCaseTarget = { kind: 'form' } | { kind: 'saved'; matchId: string };
-export type AttachCaseRequest = { target: AttachCaseTarget; reason: AttachReason; caseId: string | null };
+// 'form': the match on the Match form. formLoad is which load of the form it
+// was asked for (matchFormLoadsRef): once another match has been loaded, or
+// the form cleared, a case saved later is not attached to whatever is there.
+export type AttachCaseTarget = AttachTarget;
+// search: what is typed in the sheet's search box (case titles).
+export type AttachCaseRequest = { target: AttachCaseTarget; reason: AttachReason; caseId: string | null; search?: string };
 // The ids a failed New lead / New case keeps for its retry, and what to say.
 export type CreateRetry = {
   ids: { caseId: string; contactId: string; followUpId: string };

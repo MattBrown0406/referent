@@ -24,7 +24,6 @@ import {
   View,
 } from 'react-native';
 
-import * as Clipboard from 'expo-clipboard';
 
 import { AssistUnavailableError, requestCardReading, requestLevelSuggestion } from './ai-assist-api';
 import { cardSides, type CardReading } from './card-reading';
@@ -53,6 +52,7 @@ import type { LevelOfCareSeed } from './LevelOfCareSheet';
 import type { DimensionKey } from './level-of-care';
 import { aiKeysSupported, fetchPracticeName, getAnthropicKey } from './outreach-api';
 import { countUse } from './usage';
+import { shareHappened } from './share-result';
 import { WEB_PAGE } from './web-layout';
 
 const COLORS = {
@@ -345,8 +345,9 @@ export default function FamilyAssessmentSheet({ caseId, userId, recipient, onClo
     const body = briefReady();
     if (!body) return;
     try {
-      await Share.share({ message: body });
-      countUse('case_brief_shared');
+      // Counted only when it went, not when the share sheet was closed without sending.
+      const shared = await Share.share({ message: body });
+      if (shareHappened(shared)) countUse('case_brief_shared');
     } catch {
       setMessage({ ok: false, text: 'The brief could not be shared. Copy it instead.' });
     }
@@ -356,7 +357,8 @@ export default function FamilyAssessmentSheet({ caseId, userId, recipient, onClo
     const body = briefReady();
     if (!body) return;
     try {
-      await Clipboard.setStringAsync(body);
+      // Counted, and shown as copied, only when it really was copied.
+      if (!(await copyForSure(body))) throw new Error('not copied');
       countUse('case_brief_shared');
       setMessage({ ok: true, text: 'Brief copied. Paste it into your message to the program.' });
     } catch {

@@ -39,7 +39,7 @@ import type { AppModel } from '../useAppModel';
 // case it is for and its Back goes to that case file (src/lib/case-hub.ts).
 export function MatchScreen({ app }: { app: AppModel }) {
   const {
-    partnerById, matchCase, matchOrigin, NAV_ITEMS, matchFormEdited, closeMatchScreen, clearQuickMatch, undoMatchEdits,
+    partnerById, matchCase, matchOrigin, NAV_ITEMS, matchFormEdited, matchChangedElsewhere, closeMatchScreen, clearQuickMatch, undoMatchEdits,
     setSelectedPartner, setShowMatchExplanation, selectedMatchId, matchClientLabel, setMatchClientLabel, matchType, setMatchType,
     matchInsurance, setMatchInsurance, matchNetworkPreferences, matchState, setMatchState, matchBudget, setMatchBudget, matchTherapies,
     matchPopulation, setMatchPopulation, matchLocationPreference, setMatchLocationPreference, matchMustHave, bedFilterOn, setBedFilterOn, bedFor,
@@ -156,13 +156,15 @@ export function MatchScreen({ app }: { app: AppModel }) {
             <Text style={styles.saveMatchButtonText}>{quickMatch ? 'Save to a case' : 'Save match'}</Text>
           </TouchableOpacity>
         </View>
-        {/* Changed since it was saved: going Back keeps the changes; they are saved only by Save match (or a packet, a referral, a request). */}
+        {/* Typed since it was loaded or saved: leaving by a tab keeps the changes; they are saved only by Save match (or a packet, a referral, a request).
+            Also changed elsewhere meanwhile (a teammate, another device): the screen says so, and a save asks which one to keep. */}
         {matchFormEdited ? (
           <View style={styles.matchEditedRow} accessibilityLiveRegion="polite">
             <Text style={styles.matchEditedText}>Changes not saved yet.</Text>
             <TouchableOpacity accessibilityRole="button" accessibilityLabel="Undo changes: put the saved match back" onPress={undoMatchEdits} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-              <Text style={styles.matchEditedUndo}>Undo changes</Text>
+              <Text style={styles.matchEditedUndo}>{matchChangedElsewhere ? 'Use the newer one' : 'Undo changes'}</Text>
             </TouchableOpacity>
+            {matchChangedElsewhere ? <Text style={styles.matchEditedNote}>This match was changed elsewhere since you opened it. Saving asks which one to keep.</Text> : null}
           </View>
         ) : null}
         <FormField inputRef={matchClientLabelRef} label="CLIENT / FAMILY LABEL *" value={matchClientLabel} onChangeText={setMatchClientLabel} placeholder="Use initials or a private label" />

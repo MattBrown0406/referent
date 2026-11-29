@@ -17,7 +17,7 @@ import type { AppModel } from '../useAppModel';
 // re-rendered on every keystroke). Everything above the cards is its header.
 export function DirectoryScreen({ app }: { app: AppModel }) {
   const {
-    partners, setSelectedPartner, directoryPlan, setDirectoryPlan, setShowGlobalDirectory, setShowPartnerImport, search, setSearch, directoryType,
+    partners, realPartners, setSelectedPartner, directoryPlan, setDirectoryPlan, setShowGlobalDirectory, setShowPartnerImport, search, setSearch, directoryType,
     setDirectoryType, lastReferralByPartner, directoryPlanStatuses, directoryPartners, directoryChipFor, openNewPartner, sharePartner, sampleIdx,
   } = app;
   const header = (
@@ -25,7 +25,7 @@ export function DirectoryScreen({ app }: { app: AppModel }) {
       {renderHeader(app, 'Directory')}
       {renderRefreshNotice({ app })}
       <View style={styles.directoryTitleRow}>
-        <View style={styles.directoryTitleCopy}><Text style={styles.screenTitle}>Your network</Text><Text style={styles.screenSubtitle}>{partners.length} people and programs</Text></View>
+        <View style={styles.directoryTitleCopy}><Text style={styles.screenTitle}>Your network</Text><Text style={styles.screenSubtitle}>{realPartners.length} people and programs{realPartners.length < partners.length ? ', not counting samples' : ''}</Text></View>
         <TouchableOpacity style={styles.addButton} onPress={openNewPartner}><AppIcon name="add" size={22} color={COLORS.white} /><Text style={styles.addButtonText}>Add</Text></TouchableOpacity>
       </View>
       <TouchableOpacity

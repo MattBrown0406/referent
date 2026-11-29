@@ -16,7 +16,9 @@ import { defaultMustHaveNeeds, placementCandidates, scoreProgram, trackRecordPri
 import { type BedFor } from '../../lib/beds';
 import { overlayOpen } from '../../lib/overlay';
 import { IS_WEB } from '../../lib/web-layout';
-import { caseIdForMatch, matchFieldsDiffer, matchForCase, type AttachReason } from '../../lib/case-hub';
+import {
+  caseIdForMatch, formTargetCurrent, matchForCase, matchFormStanding, savedMatchFields, type AttachReason, type MatchFields,
+} from '../../lib/case-hub';
 import type { LevelOfCareSeed } from '../../lib/LevelOfCareSheet';
 import { type CardReading } from '../../lib/card-reading';
 import { type ListingBedsStatus } from '../../lib/directory';
@@ -116,6 +118,11 @@ export function useMatchFormState() {
   // Program answers opened from a case file: the case to reopen when the
   // answers close.
   const compareReturnCaseRef = useRef<string | null>(null);
+  // What the form was last loaded from or saved as, for a saved match (its
+  // fields only). "Changes not saved yet" means the form differs from this;
+  // a saved match that differs from it was changed elsewhere since (a
+  // teammate, another device). applyMatchToForm sets it with the form.
+  const [matchBaseline, setMatchBaseline] = useState<MatchFields | null>(null);
 
   return {
     showMatchExplanation, setShowMatchExplanation, selectedMatchId, setSelectedMatchId, selectedMatchIdRef, appliedMatchFormRef, currentMatchFormRef,
@@ -125,7 +132,7 @@ export function useMatchFormState() {
     setBedFor, listingBeds, setListingBeds, credentialsNonce, setCredentialsNonce, placementSheet, setPlacementSheet, placementCompareId,
     setPlacementCompareId, pendingPlacementChoice, setPendingPlacementChoice, assessmentCaseId, setAssessmentCaseId, familyAssessmentCaseId,
     setFamilyAssessmentCaseId, levelOfCareSeed, setLevelOfCareSeed, matchFromAnswers, setMatchFromAnswers, assessmentBackRef, cardReadRef,
-    matchClientLabelRef, attachCase, setAttachCase, attachAfterNewCaseRef, attachMatchRef, compareReturnCaseRef,
+    matchClientLabelRef, attachCase, setAttachCase, attachAfterNewCaseRef, attachMatchRef, compareReturnCaseRef, matchBaseline, setMatchBaseline,
   };
 }
 
@@ -163,6 +170,7 @@ export function useMatchActions(
     matchNetworkPreferences, setMatchNetworkPreferences, matchState, setMatchState, matchBudget, setMatchBudget, matchTherapies, setMatchTherapies,
     matchPopulation, setMatchPopulation, matchLocationPreference, matchMustHave, setMatchMustHave, setPlacementSheet, setPlacementCompareId,
     setPendingPlacementChoice, setMatchFromAnswers, matchClientLabelRef, attachCase, setAttachCase, attachMatchRef, compareReturnCaseRef,
+    selectedMatchIdRef, matchFormLoadsRef, matchBaseline, setMatchBaseline,
   } = matchFormState;
   const { sampleIdx } = sampleState;
   const { settleOptimisticWrite, mutationSlotAvailable, applyMatchToForm } = snapshotSync;
@@ -184,42 +192,51 @@ export function useMatchActions(
   // about, for the guards. Nothing is sent, asked or assigned for a sample
   // match, a sample case or a sample program (the server refuses it too).
   const formSampleTarget = { match: selectedSavedMatch ?? null, case: matchCase };
-  // Criteria changed since the match was saved. They stay on the form when
-  // the practitioner goes Back and comes in again from the same case.
-  const matchFormEdited = Boolean(selectedSavedMatch) && matchFieldsDiffer(
-    {
-      clientLabel: matchClientLabel,
-      levelOfCare: matchType as ReferralMatch['levelOfCare'],
-      state: matchState,
-      insurance: matchInsurance,
-      networkPreferences: matchNetworkPreferences,
-      maxBudget: matchInsurance === 'Cash pay' ? parseWholeDollars(matchBudget) || undefined : undefined,
-      therapies: matchTherapies,
-      mustHaveTherapies: matchMustHave.filter((need) => matchTherapies.includes(need)),
-      population: matchPopulation,
-      locationPreference: matchLocationPreference,
-    },
-    {
-      clientLabel: selectedSavedMatch?.clientLabel || '',
-      levelOfCare: selectedSavedMatch?.levelOfCare || 'Any type',
-      state: selectedSavedMatch?.state || 'ANY',
-      insurance: selectedSavedMatch?.insurance || 'Cash pay',
-      networkPreferences: selectedSavedMatch?.networkPreferences?.length ? selectedSavedMatch.networkPreferences : ['In-network'],
-      // The form holds a budget only for cash pay, so a budget saved beside
-      // an insurance plan (the sample match has one) is not an unsaved change.
-      maxBudget: (selectedSavedMatch?.insurance || 'Cash pay') === 'Cash pay' ? selectedSavedMatch?.maxBudget || undefined : undefined,
-      therapies: selectedSavedMatch?.therapies || [],
-      mustHaveTherapies: selectedSavedMatch ? (selectedSavedMatch.mustHaveTherapies ?? defaultMustHaveNeeds(selectedSavedMatch.therapies)) : [],
-      population: selectedSavedMatch?.population || 'Any',
-      locationPreference: selectedSavedMatch?.locationPreference || 'No preference',
-    },
-  );
+  // The form against its saved match (matchFormStanding, src/lib/case-hub.ts).
+  // The baseline is what the form was last loaded from or saved as, so a
+  // match changed on another device or by a teammate (a refresh brings it)
+  // never makes an untouched form read as edited.
+  const formFields: MatchFields = {
+    clientLabel: matchClientLabel,
+    levelOfCare: matchType as ReferralMatch['levelOfCare'],
+    state: matchState,
+    insurance: matchInsurance,
+    networkPreferences: matchNetworkPreferences,
+    maxBudget: matchInsurance === 'Cash pay' ? parseWholeDollars(matchBudget) || undefined : undefined,
+    therapies: matchTherapies,
+    mustHaveTherapies: matchMustHave.filter((need) => matchTherapies.includes(need)),
+    population: matchPopulation,
+    locationPreference: matchLocationPreference,
+  };
+  const savedFields = selectedSavedMatch ? savedMatchFields(selectedSavedMatch) : null;
+  const formStanding = savedFields ? matchFormStanding(formFields, matchBaseline ?? savedFields, savedFields) : 'clean';
+  // Criteria typed since the match was loaded or saved. They stay on the
+  // form when the practitioner goes Back and comes in again from the same case.
+  const matchFormEdited = formStanding === 'edited' || formStanding === 'conflict';
+  // ...and the saved match was changed elsewhere meanwhile: the form keeps
+  // what was typed, the screen says so, and a save asks before it writes
+  // over the newer one.
+  const matchChangedElsewhere = formStanding === 'conflict';
+  // Read by the prompts below, which can run from an older render's handler.
+  const unsavedEditsRef = useRef(false);
+  unsavedEditsRef.current = matchFormEdited;
+
+  // Changed elsewhere with nothing typed here: the form follows the saved
+  // match, wherever the newer copy came from (a refresh, a live update), so
+  // old criteria are never shown as the match or written back over it.
+  useEffect(() => {
+    if (formStanding === 'follow' && selectedSavedMatch) applyMatchToForm(selectedSavedMatch);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [formStanding, selectedSavedMatch]);
 
   // Back on the Match screen: the case file of the match on screen, opened
-  // again over the tab Match came from; with no case, just that tab. The
-  // form is left as it is, so nothing typed is lost by going back.
+  // again over the tab Match came from; with no case, just that tab. A new
+  // match not saved yet, and a quick match, stay on the form as typed.
   // Changes to a saved match that were not saved: Back asks first (Save,
-  // Don't save, Cancel), so they are never dropped or left behind unnoticed.
+  // Don't save, Cancel). So does every other way of putting a different
+  // match on the form (keepOrDropEdits below): Quick match, Find programs
+  // on another case, a program chosen for another case's request. They are
+  // never dropped without asking. Leaving by a tab keeps them on the form.
   function closeMatchScreen() {
     if (matchFormEdited) {
       Alert.alert('Save your changes?', 'You changed this match and did not save it.', [
@@ -241,10 +258,38 @@ export function useMatchActions(
     else openCase(backToCase);
   }
 
+  // Another match is about to replace the one on the form. With changes to
+  // a saved match that were not saved, ask first: Save, Don't save, or stay.
+  // True means it asked, and `go` runs (in the newest render) once the
+  // changes are saved or given up; false means there is nothing to lose and
+  // the caller goes on. `targetMatchId`: the match about to load (null for a
+  // blank form); the same match staying on the form loses nothing.
+  function keepOrDropEdits(targetMatchId: string | null, go: () => void): boolean {
+    const onForm = selectedMatchIdRef.current;
+    if (!unsavedEditsRef.current || !onForm || onForm === targetMatchId) return false;
+    Alert.alert('Save your changes?', 'You changed the match that is open and did not save it.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Don’t save', style: 'destructive', onPress: () => { latestRef.current.undoMatchEdits(); unsavedEditsRef.current = false; go(); } },
+      {
+        text: 'Save',
+        onPress: () => {
+          void latestRef.current.saveCurrentReferralMatch().then((saved) => {
+            if (!saved) return;
+            unsavedEditsRef.current = false;
+            go();
+          });
+        },
+      },
+    ]);
+    return true;
+  }
+
   // Quick match on Home: the same screen with no case attached. A quick
   // match still being worked on stays as it was; anything else on the form
-  // (a case's match) is cleared first.
+  // (a case's match) is cleared first, after asking about changes to it
+  // that were not saved.
   function openQuickMatch() {
+    if (keepOrDropEdits(null, () => latestRef.current.openQuickMatch())) return;
     countUse('match_started');
     if (selectedMatchId || pendingCaseMatchId) applyMatchToForm(null);
     setTab('match');
@@ -263,7 +308,11 @@ export function useMatchActions(
   // "Which case is this for?" One sheet at a time: it waits for a sheet that
   // is closing.
   function openAttachCase(target: AttachCaseTarget, reason: AttachReason) {
-    const request: AttachCaseRequest = { target, reason, caseId: null };
+    // The match on the form is the one on it now: a case made for it later
+    // (a New case draft that waited for its retry) is not attached to
+    // whatever the form holds by then.
+    const asked: AttachCaseTarget = target.kind === 'form' ? { kind: 'form', formLoad: matchFormLoadsRef.current } : target;
+    const request: AttachCaseRequest = { target: asked, reason, caseId: null };
     if (anySheetOpenRef.current || overlayOpen()) {
       afterSheetCloses(() => setAttachCase(request));
       return;
@@ -287,6 +336,13 @@ export function useMatchActions(
   function attachMatchToCase(target: AttachCaseTarget, caseId: string) {
     const record = cases.find((item) => item.id === caseId);
     if (!record) return;
+    // Asked for a form that has been replaced since (another match loaded,
+    // or the form cleared): what is on it now is not the match the case was
+    // made for, so nothing is attached. The case itself is saved.
+    if (!formTargetCurrent(target, matchFormLoadsRef.current)) {
+      Alert.alert('Case saved', `${record.title} was saved. The match it was started for is no longer on the screen, so no match was saved to it. Open the case and tap Find programs.`);
+      return;
+    }
     const match = target.kind === 'saved' ? referralMatches.find((item) => item.id === target.matchId) : selectedSavedMatch;
     if (target.kind === 'saved' ? !match || Boolean(caseIdForMatch(match, cases)) : Boolean(formCaseId)) return;
     const caseMatch = matchForCase(record, referralMatches);
@@ -357,6 +413,10 @@ export function useMatchActions(
   // in a browser, are its Back while no sheet, picker or dialog is up.
   const closeMatchScreenRef = useRef(closeMatchScreen);
   closeMatchScreenRef.current = closeMatchScreen;
+  // The newest render's actions, for a prompt answered later: by then the
+  // saved matches and the form may have changed.
+  const latestRef = useRef({ undoMatchEdits, saveCurrentReferralMatch, openQuickMatch, startMatchForCase, startMatchFromAssessment, choosePlacementProgram });
+  latestRef.current = { undoMatchEdits, saveCurrentReferralMatch, openQuickMatch, startMatchForCase, startMatchFromAssessment, choosePlacementProgram };
   useEffect(() => {
     if (tab !== 'match') return undefined;
     const goBack = () => {
@@ -428,7 +488,6 @@ export function useMatchActions(
             const previousMatches = referralMatches;
             const previousCases = cases;
             const previousReferrals = referrals;
-            const previousSelectedMatchId = selectedMatchId;
             const nextMatches = previousMatches.filter((match) => match.id !== item.id);
             const nextCases = previousCases.map((record) => record.matchProfileId === item.id ? { ...record, matchProfileId: undefined } : record);
             const nextReferrals = previousReferrals.map((referral) => referral.matchProfileId === item.id ? { ...referral, matchProfileId: undefined } : referral);
@@ -437,6 +496,7 @@ export function useMatchActions(
             setReferrals(nextReferrals);
             // The match on screen is gone: the form clears (never another
             // family's match) and the Match screen goes back to the case.
+            let clearedFormLoad: number | null = null;
             if (selectedMatchId === item.id) {
               const leaveTo = tab === 'match' ? (item.caseId && caseById.has(item.caseId) ? item.caseId : null) : undefined;
               applyMatchToForm(null);
@@ -445,6 +505,7 @@ export function useMatchActions(
                 // The case file presents once this alert has gone away.
                 if (leaveTo) afterSheetCloses(() => openCase(leaveTo));
               }
+              clearedFormLoad = matchFormLoadsRef.current;
             }
             void settleOptimisticWrite(
               () => deleteMatchProfile(item.id, activeUserId),
@@ -454,8 +515,9 @@ export function useMatchActions(
                 setReferralMatches(previousMatches);
                 setCases(previousCases);
                 setReferrals(previousReferrals);
-                setSelectedMatchId(previousSelectedMatchId);
-                if (previousSelectedMatchId === item.id) loadReferralMatch(item);
+                // The match goes back on the form only if this removal
+                // cleared it and nothing else has been put on it since.
+                if (clearedFormLoad !== null && matchFormLoadsRef.current === clearedFormLoad) loadReferralMatch(item);
               },
               'The match removal',
             );
@@ -465,15 +527,36 @@ export function useMatchActions(
     );
   }
 
+  // The saved match was changed elsewhere and this form was changed too:
+  // which one stays is the practitioner's call, asked before anything is
+  // written. Resolves once the alert has gone away (a sheet may follow).
+  function askWhichMatchVersion(): Promise<'mine' | 'newer' | 'cancel'> {
+    return new Promise((resolve) => {
+      const answer = (choice: 'mine' | 'newer' | 'cancel') => () => afterSheetCloses(() => resolve(choice), { ifScreenBusy: 'ignore' });
+      Alert.alert(
+        'Changed elsewhere',
+        'This match was changed elsewhere since you opened it. Save your version over it?',
+        [
+          { text: 'Cancel', style: 'cancel', onPress: answer('cancel') },
+          { text: 'Use the newer one', onPress: answer('newer') },
+          { text: 'Save mine', onPress: answer('mine') },
+        ],
+        { onDismiss: answer('cancel') },
+      );
+    });
+  }
+
   // A match is always saved to a case. `attachCaseId` is the case picked on
   // "Which case is this for?"; with no case at all (a Quick match), that
-  // sheet opens and nothing is saved yet.
-  async function saveCurrentReferralMatch(attachCaseId?: string): Promise<ReferralMatch | null> {
+  // sheet opens and nothing is saved yet. `overNewer`: the practitioner has
+  // just said to save this version over a newer one.
+  async function saveCurrentReferralMatch(attachCaseId?: string, overNewer = false): Promise<ReferralMatch | null> {
     const existing = referralMatches.find((item) => item.id === selectedMatchId);
-    // A match started from a case file (Find programs) inherits its case.
     // A case the match already has always wins: attaching never moves a
-    // match from one case to another.
-    const linkedCaseId = pendingCaseMatchId || (existing ? caseIdForMatch(existing, cases) : null) || attachCaseId;
+    // match from one case to another. Otherwise a match started from a case
+    // file (Find programs) inherits that case, and a quick match takes the
+    // case picked for it.
+    const linkedCaseId = (existing ? caseIdForMatch(existing, cases) : null) || pendingCaseMatchId || attachCaseId;
     if (!linkedCaseId) {
       openAttachCase({ kind: 'form' }, 'save');
       return null;
@@ -483,6 +566,16 @@ export function useMatchActions(
     const clientLabel = matchClientLabel.trim() || (attachCaseId === linkedCaseId ? (caseById.get(linkedCaseId)?.title || '').trim() : '');
     if (!clientLabel) {
       Alert.alert('Name this match', 'Add a private client or family label so you can return to it later.');
+      return null;
+    }
+    // Changed elsewhere since it was opened, and changed here too: this save
+    // would write the older criteria over the newer ones, so it asks first.
+    // The answer is acted on in the newest render (a refresh can land while
+    // the question is up).
+    if (existing && matchChangedElsewhere && !overNewer) {
+      const choice = await askWhichMatchVersion();
+      if (choice === 'mine') return latestRef.current.saveCurrentReferralMatch(attachCaseId, true);
+      if (choice === 'newer') latestRef.current.undoMatchEdits();
       return null;
     }
     if (!mutationSlotAvailable('The match')) return null;
@@ -511,13 +604,17 @@ export function useMatchActions(
     const previousSelectedMatchId = selectedMatchId;
     const previousPendingCaseMatchId = pendingCaseMatchId;
     const previousClientLabel = matchClientLabel;
+    const previousBaseline = matchBaseline;
     const nextMatches = [referralMatch, ...previousMatches.filter((item) => item.id !== referralMatch.id)];
     const nextCases = previousCases.map((item) => item.id === linkedCaseId ? { ...item, matchProfileId: referralMatch.id, updatedAt: now } : item);
     setReferralMatches(nextMatches);
     setCases(nextCases);
     setSelectedMatchId(referralMatch.id);
+    selectedMatchIdRef.current = referralMatch.id; // known at once, for the rollback's check below
     setPendingCaseMatchId(null);
     if (clientLabel !== matchClientLabel) setMatchClientLabel(clientLabel);
+    // The form is now saved as this: nothing on it is an unsaved change.
+    setMatchBaseline(savedMatchFields(referralMatch));
     const saved = await settleOptimisticWrite(
       () => saveMatchWithCase(referralMatch, linkedCaseId, activeUserId),
       { partners, referrals, referralMatches: nextMatches, touches, followUps, scorecards },
@@ -525,9 +622,16 @@ export function useMatchActions(
       () => {
         setReferralMatches(previousMatches);
         setCases(previousCases);
+        // The form goes back to "not saved" only while it is still on this
+        // match: another match opened meanwhile is left exactly as it is.
+        if (selectedMatchIdRef.current !== referralMatch.id) return;
         setSelectedMatchId(previousSelectedMatchId);
+        selectedMatchIdRef.current = previousSelectedMatchId;
         setPendingCaseMatchId(previousPendingCaseMatchId);
         setMatchClientLabel(previousClientLabel);
+        // What was typed reads as changes not saved again (never as the
+        // saved match, which the form would then be reloaded from).
+        setMatchBaseline(previousBaseline);
       },
       'The match',
     );
@@ -648,11 +752,15 @@ export function useMatchActions(
       );
       return;
     }
+    // Another match is on the form with changes not saved: ask first.
+    if (keepOrDropEdits(match.id, () => latestRef.current.choosePlacementProgram(view, partner, choice))) return;
     // The Match screen opens for the request's case, with its Back going to
     // that case file; the answers screen does not come back over it.
     compareReturnCaseRef.current = null;
     setPlacementCompareId(null);
-    loadReferralMatch(match);
+    // Already on the form: it stays as it is, with any changes not saved
+    // yet (the packet or the referral saves them first, as always).
+    if (selectedMatchIdRef.current !== match.id) loadReferralMatch(match);
     setTab('match');
     setPendingPlacementChoice({ matchId: match.id, partnerId: partner.id, choice });
   }
@@ -689,14 +797,18 @@ export function useMatchActions(
   // an insurance name, cash budget); when it is saved on the Match screen it
   // is linked back to the case (pendingCaseMatchId), and the case row points
   // at the profile. Coming in again from the same case keeps what was typed
-  // and not saved yet (changes to its saved match, or its new match).
+  // and not saved yet (changes to its saved match, or its new match); a
+  // saved match changed elsewhere meanwhile loads again when nothing was
+  // typed here. Coming from another case's match with changes not saved
+  // asks first (Save, Don't save, Cancel).
   //
   // `level` (Level-of-care assessment: "Find programs at this level"):
   // the chosen level goes on the match form as its level of care, exactly as
   // if picked by hand. Nothing else changes; the practitioner saves as usual.
   function startMatchForCase(record: CaseRecord, level?: PlacementLevel) {
-    countUse('match_started');
     const existing = matchForCase(record, referralMatches);
+    if (keepOrDropEdits(existing?.id ?? null, () => latestRef.current.startMatchForCase(record, level))) return;
+    countUse('match_started');
     const unsavedForCase = !existing && !selectedMatchId && pendingCaseMatchId === record.id;
     if (existing || unsavedForCase) {
       if (existing && !(selectedMatchId === existing.id && matchFormEdited)) loadReferralMatch(existing);
@@ -731,6 +843,9 @@ export function useMatchActions(
   // answers do not speak to; nothing is saved until the practitioner saves.
   function startMatchFromAssessment(record: CaseRecord, answers: Answers) {
     const existing = matchForCase(record, referralMatches);
+    // Another case's match is on the form with changes not saved: that is
+    // settled first, before anything is said about this case's match.
+    if (keepOrDropEdits(existing?.id ?? null, () => latestRef.current.startMatchFromAssessment(record, answers))) return;
     const fill = () => {
       countUse('match_from_assessment');
       const text = `${record.title} ${record.summary}`;
@@ -772,7 +887,7 @@ export function useMatchActions(
     activeReferralMatches, loadReferralMatch, updateMatchTherapies, toggleMustHave, toggleMatchNetworkPreference, startNewReferralMatch,
     removeReferralMatch, saveCurrentReferralMatch, openMatchedReferral, openPlacementSheet, caseContactNames, placementLabelFor, placementCostLine,
     placementMatchSaved, choosePlacementProgram, openReferral, currentOrSavedMatch, startMatchForCase, startMatchFromAssessment, matchCase,
-    matchFormEdited, closeMatchScreen, openQuickMatch, clearQuickMatch, undoMatchEdits, openAttachCase, requireMatchCase, confirmAttachCase,
+    matchFormEdited, matchChangedElsewhere, closeMatchScreen, openQuickMatch, clearQuickMatch, undoMatchEdits, openAttachCase, requireMatchCase, confirmAttachCase,
     openCaseAnswers, closePlacementCompare, formSampleTarget,
   };
 }

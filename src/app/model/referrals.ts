@@ -198,7 +198,7 @@ export function useReferralActions(
   matchActions: MatchActionsModel,
   packetActions: PacketActionsModel,
 ) {
-  const { tab, setTab } = shellState;
+  const { tab, setTab, matchOrigin, setMatchOrigin } = shellState;
   const { sampleIdx } = sampleState;
   const { activeUserId, afterSheetCloses } = sessionState;
   const {
@@ -210,9 +210,10 @@ export function useReferralActions(
   const { placementReason } = packetState;
   const { referralForm, setReferralForm } = referralState;
   const {
-    selectedMatchId, setSelectedMatchId, matchClientLabel, setMatchClientLabel, matchType, setMatchType, matchInsurance, setMatchInsurance,
+    selectedMatchId, matchClientLabel, setMatchClientLabel, matchType, setMatchType, matchInsurance, setMatchInsurance,
     matchNetworkPreferences, setMatchNetworkPreferences, matchState, setMatchState, matchBudget, setMatchBudget, matchTherapies, setMatchTherapies,
     matchPopulation, setMatchPopulation, matchLocationPreference, setMatchLocationPreference, matchMustHave, setMatchMustHave,
+    selectedMatchIdRef, matchBaseline, setMatchBaseline,
   } = matchFormState;
   const { settleOptimisticWrite, mutationSlotAvailable } = snapshotSync;
   const { applyCaseEvent } = caseFile;
@@ -251,10 +252,10 @@ export function useReferralActions(
     }
     if (!mutationSlotAvailable('The referral')) return;
     const previousReferralUi = {
-      referralForm, showAddReferral, activeReferralMatchId, tab,
+      referralForm, showAddReferral, activeReferralMatchId, tab, matchOrigin,
       selectedMatchId, matchClientLabel, matchType, matchInsurance,
       matchNetworkPreferences, matchState, matchBudget, matchTherapies,
-      matchMustHave, matchPopulation, matchLocationPreference,
+      matchMustHave, matchPopulation, matchLocationPreference, matchBaseline,
     };
     // Assign & refer (from a match): the referral is linked to the match
     // profile and its case, exactly as a packet send links it, so the case
@@ -318,7 +319,12 @@ export function useReferralActions(
       // The match form stays on this case's match (now Referred, under the
       // label the referral was saved with); it never moves on to another
       // family's match.
-      if (selectedMatchId === activeReferralMatchId) setMatchClientLabel(referral.clientLabel);
+      // The label is saved with the match, so it is not an unsaved change
+      // (nor a change made elsewhere): the form's baseline takes it too.
+      if (selectedMatchId === activeReferralMatchId) {
+        setMatchClientLabel(referral.clientLabel);
+        setMatchBaseline((current) => (current ? { ...current, clientLabel: referral.clientLabel } : current));
+      }
     }
     const nextPartners = partners.map((partner) => partner.id === referral.partnerId
       ? {
@@ -368,18 +374,27 @@ export function useReferralActions(
         // else is up (presenting during the dismissal freezes it on iOS).
         if (previousReferralUi.showAddReferral) afterSheetCloses(() => setShowAddReferral(true));
         setActiveReferralMatchId(previousReferralUi.activeReferralMatchId);
+        // Back to the screen it was sent from, with the same Back target:
+        // an assignment moved to Referrals, and setTab alone would record
+        // Referrals as the tab Match was opened over.
         setTab(previousReferralUi.tab);
-        setSelectedMatchId(previousReferralUi.selectedMatchId);
-        setMatchClientLabel(previousReferralUi.matchClientLabel);
-        setMatchType(previousReferralUi.matchType);
-        setMatchInsurance(previousReferralUi.matchInsurance);
-        setMatchNetworkPreferences(previousReferralUi.matchNetworkPreferences);
-        setMatchState(previousReferralUi.matchState);
-        setMatchBudget(previousReferralUi.matchBudget);
-        setMatchTherapies(previousReferralUi.matchTherapies);
-        setMatchMustHave(previousReferralUi.matchMustHave);
-        setMatchPopulation(previousReferralUi.matchPopulation);
-        setMatchLocationPreference(previousReferralUi.matchLocationPreference);
+        if (previousReferralUi.tab === 'match') setMatchOrigin(previousReferralUi.matchOrigin);
+        // The form goes back to how it was only while it is still on the
+        // match it was on when the referral was sent: another match opened
+        // meanwhile is never given this one's id or fields.
+        if (selectedMatchIdRef.current === previousReferralUi.selectedMatchId) {
+          setMatchClientLabel(previousReferralUi.matchClientLabel);
+          setMatchType(previousReferralUi.matchType);
+          setMatchInsurance(previousReferralUi.matchInsurance);
+          setMatchNetworkPreferences(previousReferralUi.matchNetworkPreferences);
+          setMatchState(previousReferralUi.matchState);
+          setMatchBudget(previousReferralUi.matchBudget);
+          setMatchTherapies(previousReferralUi.matchTherapies);
+          setMatchMustHave(previousReferralUi.matchMustHave);
+          setMatchPopulation(previousReferralUi.matchPopulation);
+          setMatchLocationPreference(previousReferralUi.matchLocationPreference);
+          setMatchBaseline(previousReferralUi.matchBaseline);
+        }
       },
       'The referral',
     ).then((saved) => {

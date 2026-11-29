@@ -242,7 +242,7 @@ export function MatchesWithoutCaseSection({ app }: { app: AppModel }) {
 // home told you what happened; this one tells you WHAT TO DO NEXT.
 export function HomeScreen({ app }: { app: AppModel }) {
   const {
-    setTab, partners, setSelectedPartner, cases, todayRowLimits, showHomeMore, setShowHomeMore, setShowQuickAdd, setShowNewLead, leadRetries,
+    setTab, partners, realPartners, setSelectedPartner, cases, todayRowLimits, showHomeMore, setShowHomeMore, setShowQuickAdd, setShowNewLead, leadRetries,
     setLeadSheetRetry, setTodayScopeChoice, setShowDayReview, setDayReviewRecorder, fieldyWaiting, waitingRecorder, waitingLine, totals,
     lastReferralByPartner, credentialWatch, partnerById, recentReferrals, openReferral, openCase, teamWorkspace, todayScope, todaySections,
     openNewLeadSheet, todayCounts, openQuickMatch, activeUserId, sampleIdx, showSampleBanner, afterSamplesRemoved,
@@ -453,7 +453,7 @@ export function HomeScreen({ app }: { app: AppModel }) {
           <View>
             <View style={styles.statRow}>
               <View style={styles.statCard}>
-                <Text style={styles.statNumber}>{partners.length}</Text>
+                <Text style={styles.statNumber}>{realPartners.length}</Text>
                 <Text style={styles.statLabel}>Network partners</Text>
                 <View style={styles.statDetail}><AppIcon name="people" size={13} color={COLORS.forest} /><Text style={styles.statDetailText}>{partnerTypes.length} categories</Text></View>
               </View>

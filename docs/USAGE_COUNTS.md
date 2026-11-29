@@ -241,7 +241,11 @@ Import: `import { countUse } from '../../lib/usage';` from a model file
 `from './src/lib/usage'`).
 
 Rule of thumb: count when the thing has happened (the save was accepted, the
-share sheet came back), not when a button is tapped. `settleOptimisticWrite`
+share sheet came back saying it was sent), not when a button is tapped. A
+share sheet also comes back when it is closed without sending: read its
+result with `shareHappened` (`src/lib/share-result.ts`) and count only then.
+A copy is counted when `copyForSure` (`src/lib/web-share.ts`) says it was
+made. `settleOptimisticWrite`
 resolves `true` when a write was accepted or safely queued: count on that.
 Never on a render. No screen file (`src/app/screens/`) calls `countUse`.
 
@@ -295,14 +299,14 @@ what is waiting; back in front it counts a new day's `app_opened`.
 | `partner_added` | `model/directory.ts` | `savePartner` | In `.then((saved) => {`: inside `if (saved && !existing)`. |
 | | `App.tsx` | `onImported` prop of `<GlobalDirectoryScreen>` | First line after the `activeUserIdRef.current !== initiatingUserId` check (a directory listing was added to the network). |
 | `partners_imported` | `App.tsx` | `onImported` prop of `<PartnerImportSheet>` | `if (result.added \|\| result.linked) countUse('partners_imported');` (once per import, not per partner). |
-| `match_started` | `model/match.ts` | `startMatchForCase` | First line (Find programs on a case: its saved match opened, or a new one started). |
-| | `model/match.ts` | `openQuickMatch` | First line (Quick match on Home). |
+| `match_started` | `model/match.ts` | `startMatchForCase` | Right after the `keepOrDropEdits(`...`)` line (Find programs on a case: its saved match opened, or a new one started). After, so a start cancelled at "Save your changes?" is not counted and one that goes ahead is counted once. |
+| | `model/match.ts` | `openQuickMatch` | Right after its `keepOrDropEdits(`...`)` line (Quick match on Home), for the same reason. |
 | | `model/match.ts` | `startNewReferralMatch` | First line. Its one caller is `clearQuickMatch`: "Start over" on a quick match. |
 | `match_saved` | `model/match.ts` | `saveCurrentReferralMatch` | After `const saved = await settleOptimisticWrite(`...`)`: `if (saved) countUse('match_saved');`. Send packet, Assign & refer and Ask programs save the match first, so each of those counts one too. |
 | `match_from_assessment` | `model/match.ts` | `startMatchFromAssessment` | First line of its inner `fill` function (so a cancelled "Update the saved match?" is not counted). `fill` goes on to `startMatchForCase`, so one `match_started` is counted with it. |
 | `explain_opened` | `src/lib/MatchExplanationSheet.tsx` | the first `useEffect` (it bumps `openingRef.current`) | Right after the `!visible` return, behind `countedOpenRef`: once each time the sheet opens, not once per run of the effect. |
-| `explain_shared` | `src/lib/MatchExplanationSheet.tsx` | `share` | After `await Share.share({ message: body });`. |
-| | `src/lib/MatchExplanationSheet.tsx` | `copy` | After `await Clipboard.setStringAsync(body);` (copying is how it is shared in a browser). |
+| `explain_shared` | `src/lib/MatchExplanationSheet.tsx` | `share` | After `const shared = await Share.share({ message: body });`, as `if (shareHappened(shared)) countUse(`...`)`: not when the share sheet was closed without sending. |
+| | `src/lib/MatchExplanationSheet.tsx` | `copy` | After `if (!(await copyForSure(body))) throw`...: only when the copy was made (copying is how it is shared in a browser). |
 | `placement_request_sent` | `src/lib/PlacementRequestSheet.tsx` | `send` | Right after `setSent(view);` / `setStage('sent');` (a test pins the two lines before them, so the count follows instead of leading). |
 | `placement_answer_logged` | `src/lib/PlacementCompare.tsx` | `saveLog` | After `const saved = await logManualAnswer(`...`)`. |
 | `packet_shared` | `model/packets.ts` | `finalizePacketSend` | In the final `.then((saved) => {`, after `if (!saved) return;`. |
@@ -321,16 +325,16 @@ what is waiting; back in front it counts a new day's `app_opened`.
 | `voice_note` | `src/lib/voice-note.ts` | `finishSession` (in `useVoiceNote`) | After `const text = joinSpoken(`...`)`: `if (text) countUse('voice_note');`. |
 | `assessment_sent` | `src/lib/FamilyAssessmentSheet.tsx` | `send` | After `const sent = await sendFamilyAssessment(`...`)`. |
 | `assessment_received` | (database) | trigger `family_assessments_usage_count` | Nothing to add. The app must not call `countUse` with it (the type does not allow it, and the server ignores it). |
-| `case_brief_shared` | `src/lib/FamilyAssessmentSheet.tsx` | `shareBrief` | After `await Share.share({ message: body });`. |
-| | `src/lib/FamilyAssessmentSheet.tsx` | `copyBrief` | After `await Clipboard.setStringAsync(body);`. |
+| `case_brief_shared` | `src/lib/FamilyAssessmentSheet.tsx` | `shareBrief` | After `const shared = await Share.share({ message: body });`, as `if (shareHappened(shared)) countUse(`...`)`. |
+| | `src/lib/FamilyAssessmentSheet.tsx` | `copyBrief` | After `if (!(await copyForSure(body))) throw`...: only when the copy was made. |
 | | `model/packets.ts` | `addCaseBriefToPacket` | After the `setPacketText(`...`)` that adds the brief. |
 | `card_read` | `src/lib/FamilyAssessmentSheet.tsx` | `runCardReading` | After `const reading = await requestCardReading(`...`)`. |
 | `level_of_care_rated` | `src/lib/LevelOfCareSheet.tsx` | `save` | After `const result = await saveCaseAssessment(id, caseId, prepared.input);`. |
 | `benefits_saved` | `model/benefits.ts` | `saveBenefits` | In `.then((ok) => {`, after `if (!ok \|\| !saved) return;`. |
 | `vob_requested` | `model/benefits.ts` | `submitVobRequest` | In `.then((ok) => {`, after `if (!ok \|\| !saved) return;` (`quickRequestVob` goes through here too). |
 | `handoff_sent` | `src/lib/HandoffsSheet.tsx` | `create` | After `const created = await createHandoff(`...`)`. |
-| `intake_link_shared` | `src/lib/WorkspaceScreen.tsx` | `shareIntakeLink` | After its `await Share.share(`...`)`. |
-| | `src/lib/WorkspaceScreen.tsx` | `copyIntakeLink` | After `await Clipboard.setStringAsync(intakeUrl);`. |
+| `intake_link_shared` | `src/lib/WorkspaceScreen.tsx` | `shareIntakeLink` | After its `const shared = await Share.share(`...`).catch(() => null);`, as `if (shareHappened(shared)) countUse(`...`)`: not when the sheet was closed without sending, and not when it could not open. |
+| | `src/lib/WorkspaceScreen.tsx` | `copyIntakeLink` | After `if (!(await copyForSure(intakeUrl))) throw`...: only when the copy was made. |
 | `directory_viewed` | `src/lib/GlobalDirectoryScreen.tsx` | the first `useEffect` keyed `[visible, entitled, userId]` (it loads the state pills and favorites) | Right after the `!visible \|\| !entitled` return, behind `countedOpenRef`: once each time the directory opens. |
 | `directory_submitted` | `model/directory.ts` | `submitPartnerForDirectory` | After the submit call resolves, its `stillCurrent()` check and the `!result.linked` return, where `link` is built. |
 | | `model/directory.ts` | `saveOrgProfile` | After the save resolves and its `activeUserIdRef.current !== userId` check, beside `closeOrgProfileForm();` (the practice's own profile). |

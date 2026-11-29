@@ -40,6 +40,7 @@ import {
   updateCaseWithEvent,
   uploadCaseFile,
 } from '../../lib/cases';
+import { sameAttachTarget } from '../../lib/case-hub';
 import type { CachedCopyState, CaseContactFormState, CaseEditFormState, CaseBusinessFormState, CasePaymentFormState, CaseRetry } from '../types';
 import { LIST_ROWS_SHOWN } from '../constants';
 import { makeEmptyCaseForm, matchFormSignature } from '../helpers/forms';
@@ -605,7 +606,9 @@ export function useCaseEdits(
   function openNewCaseForm() {
     // A case still waiting for its retry (the oldest) opens with its draft,
     // not blank (and a reopen still pending for it then finds it taken or
-    // done).
+    // done). A draft that was made for a match keeps that match with it
+    // (saveNewCase); one made for the match form attaches only if the form
+    // still holds that match (attachMatchToCase).
     const waiting = caseRetries[0] ?? null;
     setCaseFormRetry(waiting);
     setCaseForm(waiting ? waiting.form : makeEmptyCaseForm());
@@ -617,14 +620,20 @@ export function useCaseEdits(
   // Case hub: "New case" on "Which case is this for?". The usual New case
   // form opens once that sheet has closed, titled from the match; saving it
   // creates the case as always and then attaches the match (saveNewCase).
+  // It opens blank: a draft waiting for its retry is another family's case
+  // and stays waiting (this match would be saved to it otherwise). The one
+  // exception is a draft that was made for this very match: that is this
+  // family's case, so it comes back instead of a second one being typed.
   function openNewCaseForAttach(title: string) {
     const request = attachCase;
     if (!request) return;
     setAttachCase(null);
     afterSheetCloses(() => {
-      openNewCaseForm();
+      const waiting = caseRetriesRef.current.find((item) => sameAttachTarget(item.attachTarget, request.target)) ?? null;
+      setCaseFormRetry(waiting);
+      setCaseForm(waiting ? waiting.form : { ...makeEmptyCaseForm(), title: title.trim() });
+      setShowNewCase(true);
       attachAfterNewCaseRef.current = request.target;
-      if (title.trim()) setCaseForm((current) => (current.title.trim() ? current : { ...current, title: title.trim() }));
     });
   }
 

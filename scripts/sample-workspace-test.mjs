@@ -544,6 +544,47 @@ for (const file of [`${MODEL}/match.ts`, `${MODEL}/packets.ts`, `${MODEL}/referr
   for (const call of read(file).match(/blockedForSample\([^\n]*/g) || []) ok(`${file}: every guard passes the index`, /, sampleIdx\)\)? ?(return|;)|, sampleIdx\);/.test(call) || /^blockedForSample\('send_packet', \{$/.test(call) || /import/.test(call));
 }
 
+// ─── Totals on screen count the practice's own rows (audit 2026-11-28) ───────
+// The sample rows stay listed with their badge; they are never added up.
+{
+  const paidCases = [caseRecord('sc-paid', { isSample: true, status: 'engaged', paidAmount: 4500, quotedAmount: 9000 }), caseRecord('rc-paid', { status: 'engaged', paidAmount: 1200, quotedAmount: 2000 }), caseRecord('rc-closed', { status: 'closed', paidAmount: 300, quotedAmount: 900 })];
+  const busyPartners = [partner('sp-busy', { isSample: true, inbound: 3, outbound: 4 }), partner('rp-busy', { inbound: 1, outbound: 2 }), partner('rp-quiet')];
+  const realRows = sample.withoutSamples({ partners: busyPartners, cases: paidCases });
+  // The same sums the screens run (CasesScreen, live.ts totals), over what withoutSamples leaves.
+  const open = (record) => record.status !== 'closed' && record.status !== 'lost';
+  check('revenue and open balance leave the sample case out', [
+    realRows.cases.reduce((sum, record) => sum + record.paidAmount, 0),
+    realRows.cases.filter(open).reduce((sum, record) => sum + Math.max((record.quotedAmount ?? record.paidAmount) - record.paidAmount, 0), 0),
+  ], [1500, 800]);
+  check('the referral ledger and the partner count leave the sample program out', [
+    realRows.partners.reduce((sum, item) => sum + item.inbound, 0),
+    realRows.partners.reduce((sum, item) => sum + item.outbound, 0),
+    realRows.partners.filter((item) => item.inbound + item.outbound > 0).length,
+    realRows.partners.length,
+  ], [1, 2, 1, 2]);
+  ok('one place works out the real rows, from withoutSamples', /const realRows = useMemo\(\(\) => withoutSamples\(\{ partners, cases \}\), \[partners, cases\]\);\s*const realPartners = realRows\.partners \?\? partners;\s*const realCases = realRows\.cases \?\? cases;/.test(samplesModel)
+    && /return \{ sampleIdx, showSampleBanner, handoffReferrals, realPartners, realCases \};/.test(samplesModel));
+  const casesScreen = read('src/app/screens/CasesScreen.tsx');
+  ok('Cases: total paid revenue and the open quoted balance are summed over real cases', /const totalRevenue = realCases\.reduce\(\(sum, record\) => sum \+ record\.paidAmount, 0\);\s*const openBalance = realCases\.filter\(isOpenCase\)\.reduce\(/.test(casesScreen)
+    && !/= cases\.reduce\(|= openCases\.reduce\(/.test(casesScreen));
+  ok('Cases: the sample case is still listed, with its badge', /const openCases = cases\.filter\(isOpenCase\)/.test(casesScreen) && /<SampleBadge sample=\{caseIsSample\(record, sampleIdx\)\}/.test(casesScreen));
+  const liveModel = read(`${MODEL}/live.ts`);
+  ok('Referrals and Home: inbound, outbound and active partners are summed over real partners', /const totals = useMemo\(\(\) => \(\{\s*inbound: realPartners\.reduce\(\(sum, partner\) => sum \+ partner\.inbound, 0\),\s*outbound: realPartners\.reduce\(\(sum, partner\) => sum \+ partner\.outbound, 0\),\s*active: realPartners\.filter\(\(partner\) => partner\.inbound \+ partner\.outbound > 0\)\.length,\s*\}\), \[realPartners\]\);/.test(liveModel));
+  const referralsScreen = read('src/app/screens/ReferralsScreen.tsx');
+  ok('Referrals: the ledger shows those totals and nothing counted on the screen itself', /\{totals\.inbound\}/.test(referralsScreen) && /\{totals\.outbound\}/.test(referralsScreen) && /\{totals\.active\}/.test(referralsScreen) && !/\.reduce\(/.test(referralsScreen));
+  const homeScreen = read('src/app/screens/HomeScreen.tsx');
+  ok('Home: "Network partners" counts real partners', /<Text style=\{styles\.statNumber\}>\{realPartners\.length\}<\/Text>\s*<Text style=\{styles\.statLabel\}>Network partners<\/Text>/.test(homeScreen) && !/\{partners\.length\}/.test(homeScreen));
+  const directoryScreen = read('src/app/screens/DirectoryScreen.tsx');
+  ok('Directory: the count is of real partners, and says so while samples are listed', /\{realPartners\.length\} people and programs\{realPartners\.length < partners\.length \? ', not counting samples' : ''\}/.test(directoryScreen) && !/\{partners\.length\} people/.test(directoryScreen));
+}
+
+// ─── Decided 2026-11-28: Assign & refer stays blocked between two sample rows ─
+check('a sample case and a sample program: Assign & refer and Send packet are still stopped', [
+  sample.sampleSendBlock('send_packet', { match: referralMatches[0], case: cases[0], partner: partners[0] }, index),
+  sample.sampleSendBlock('send_packet', { match: referralMatches[1], case: cases[0], partner: partners[1] }, index),
+], Array(2).fill('This is sample data: add a real case to send this'));
+ok('the decision is written down', /Decided 2026-11-28 \(audit\): it\s+stays blocked/.test(read('docs/SAMPLE_WORKSPACE.md')));
+
 // ─── Wiring: the doc says where each piece is ───────────────────────────────
 ok('docs/SAMPLE_WORKSPACE.md exists', existsSync(path.join(repoRoot, 'docs/SAMPLE_WORKSPACE.md')));
 const doc = read('docs/SAMPLE_WORKSPACE.md');

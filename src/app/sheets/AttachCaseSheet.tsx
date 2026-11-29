@@ -1,13 +1,16 @@
-import { Modal, Pressable, ScrollView, Text, TouchableOpacity, View } from 'react-native';
-import { attachReasonLine, casesToAttach } from '../../lib/case-hub';
+import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { attachReasonLine, casesToAttach, searchCasesToAttach } from '../../lib/case-hub';
 import { relativeActivity } from '../helpers/dates';
 import { styles } from '../styles';
 import { COLORS } from '../theme';
 import { AppIcon } from '../components/AppIcon';
 import type { AppModel } from '../useAppModel';
 
-// The most recently worked open cases listed before "search in Cases".
+// The most recently worked open cases listed at first. The search box
+// reaches every open case with no match, by title.
 const ATTACH_CASES_SHOWN = 40;
+// A list this short is read at a glance: no search box.
+const ATTACH_SEARCH_FROM = 8;
 
 // Case hub: "Which case is this for?" A saved match belongs to a case, so a
 // Quick match picks one when it is saved (or before a packet, a referral or a
@@ -21,9 +24,18 @@ export function AttachCaseSheet({ app }: { app: AppModel }) {
   const savedMatch = target.kind === 'saved' ? referralMatches.find((item) => item.id === target.matchId) : undefined;
   const matchLabel = (target.kind === 'saved' ? savedMatch?.clientLabel : matchClientLabel) || '';
   const options = casesToAttach(cases, referralMatches);
-  const picked = options.find((record) => record.id === attachCase.caseId) ?? null;
+  const search = attachCase.search ?? '';
+  const shown = searchCasesToAttach(options, search, ATTACH_CASES_SHOWN);
+  // Only a case in the list can be the one picked: a search that hides the
+  // picked case unpicks it, so Attach never saves to a case out of sight.
+  const picked = shown.rows.find((record) => record.id === attachCase.caseId) ?? null;
+  const changeSearch = (text: string) => {
+    const next = searchCasesToAttach(options, text, ATTACH_CASES_SHOWN).rows;
+    setAttachCase({ ...attachCase, search: text, caseId: next.some((record) => record.id === attachCase.caseId) ? attachCase.caseId : null });
+  };
   return (
     <Modal visible transparent animationType="fade" onRequestClose={close}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <Pressable style={styles.dropdownOverlay} onPress={close}>
         <Pressable style={styles.dropdownSheet} onPress={(event) => event.stopPropagation()}>
           <View style={styles.dropdownSheetHandle} />
@@ -31,9 +43,23 @@ export function AttachCaseSheet({ app }: { app: AppModel }) {
             <Text accessibilityRole="header" style={styles.prePromptTitle}>Which case is this for?</Text>
             <Text style={styles.prePromptText}>{attachReasonLine(attachCase.reason)}</Text>
             {matchLabel.trim() ? <Text style={styles.attachCaseMatch}>Match: {matchLabel.trim()}</Text> : null}
+            {options.length > ATTACH_SEARCH_FROM ? (
+              <View style={[styles.searchBox, styles.attachCaseSearch]}>
+                <AppIcon name="search" size={17} color={COLORS.gray} />
+                <TextInput
+                  accessibilityLabel="Search open cases by name"
+                  value={search}
+                  onChangeText={changeSearch}
+                  placeholder="Search cases by name"
+                  placeholderTextColor="#91A09B"
+                  autoCorrect={false}
+                  style={styles.searchInput}
+                />
+              </View>
+            ) : null}
             {options.length ? (
               <View accessibilityRole="radiogroup" accessibilityLabel="Open cases">
-                {options.slice(0, ATTACH_CASES_SHOWN).map((record) => {
+                {shown.rows.map((record) => {
                   const selected = record.id === attachCase.caseId;
                   const primary = primaryContactByCase.get(record.id);
                   return (
@@ -53,8 +79,14 @@ export function AttachCaseSheet({ app }: { app: AppModel }) {
                     </TouchableOpacity>
                   );
                 })}
-                {options.length > ATTACH_CASES_SHOWN ? (
-                  <Text style={styles.attachCaseHint}>Showing the {ATTACH_CASES_SHOWN} most recently active cases. For an older one, open it in Cases and tap Find programs.</Text>
+                {shown.searching && !shown.total ? (
+                  <Text style={styles.attachCaseHint}>No open case without a match has that name. Check the spelling, or start a new case below.</Text>
+                ) : shown.total > shown.rows.length ? (
+                  <Text style={styles.attachCaseHint}>
+                    {shown.searching
+                      ? `Showing ${shown.rows.length} of ${shown.total} cases with that name. Type more of the name to narrow it down.`
+                      : `Showing the ${shown.rows.length} most recently active cases. Search by name to find an older one.`}
+                  </Text>
                 ) : null}
               </View>
             ) : (
@@ -83,6 +115,7 @@ export function AttachCaseSheet({ app }: { app: AppModel }) {
           </ScrollView>
         </Pressable>
       </Pressable>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

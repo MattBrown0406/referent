@@ -8,6 +8,7 @@
 // and nothing here changes saved data.
 
 import type { ReferralMatch, Referral } from '../data';
+import { defaultMustHaveNeeds } from './matching';
 import { latestRequestForMatch, requestProgress, type PlacementRequestView } from './placement-requests';
 
 /** The tabs in the bar, in order. Match is a screen, not a tab. */
@@ -181,6 +182,26 @@ export function attachReasonLine(reason: AttachReason): string {
 }
 
 /**
+ * The match being given a case: the one on the Match form, or a saved match
+ * that has none. `formLoad` is which load of the form it was asked for: once
+ * another match has been loaded, or the form cleared, a case saved later is
+ * not attached to whatever is on the form by then.
+ */
+export type AttachTarget = { kind: 'form'; formLoad?: number } | { kind: 'saved'; matchId: string };
+
+/** The same match asked about twice: the same saved match, or the same load of the match form. */
+export function sameAttachTarget(a: AttachTarget | null | undefined, b: AttachTarget | null | undefined): boolean {
+  if (!a || !b) return false;
+  if (a.kind === 'saved' || b.kind === 'saved') return a.kind === 'saved' && b.kind === 'saved' && a.matchId === b.matchId;
+  return a.formLoad !== undefined && a.formLoad === b.formLoad;
+}
+
+/** Whether the match form is still the one a 'form' target was asked for. */
+export function formTargetCurrent(target: AttachTarget, formLoad: number): boolean {
+  return target.kind !== 'form' || target.formLoad === undefined || target.formLoad === formLoad;
+}
+
+/**
  * The cases a match can be attached to: open ones with no saved match of
  * their own, the most recently worked first.
  *
@@ -198,6 +219,17 @@ export function casesToAttach<T extends HubCase & { updatedAt: string; isSample?
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
 }
 
+/**
+ * "Which case is this for?" lists the most recently worked cases; the search
+ * box reaches every open case with no match, by title. `rows` is what the
+ * sheet shows (at most `limit`), `total` how many fit.
+ */
+export function searchCasesToAttach<T extends { title: string }>(options: T[], query: string, limit: number): { rows: T[]; total: number; searching: boolean } {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const found = words.length ? options.filter((record) => words.every((word) => record.title.toLowerCase().includes(word))) : options;
+  return { rows: found.slice(0, limit), total: found.length, searching: words.length > 0 };
+}
+
 /** The match form as the fields a save would write, for telling whether it differs from the saved match. */
 export type MatchFields = Pick<ReferralMatch, 'clientLabel' | 'levelOfCare' | 'state' | 'insurance' | 'therapies'> & {
   networkPreferences: string[];
@@ -207,11 +239,59 @@ export type MatchFields = Pick<ReferralMatch, 'clientLabel' | 'levelOfCare' | 's
   locationPreference: string;
 };
 
-/** True when the form holds criteria the saved match does not. */
+/**
+ * A saved match as the fields the form holds for it (what the form shows
+ * when that match is loaded and nothing is typed).
+ */
+export function savedMatchFields(match: ReferralMatch): MatchFields {
+  const insurance = match.insurance || 'Cash pay';
+  return {
+    clientLabel: match.clientLabel || '',
+    levelOfCare: match.levelOfCare || 'Any type',
+    state: match.state || 'ANY',
+    insurance,
+    networkPreferences: match.networkPreferences?.length ? match.networkPreferences : ['In-network'],
+    // The form holds a budget only for cash pay, so a budget saved beside
+    // an insurance plan (the sample match has one) is not an unsaved change.
+    maxBudget: insurance === 'Cash pay' ? match.maxBudget || undefined : undefined,
+    therapies: match.therapies || [],
+    mustHaveTherapies: match.mustHaveTherapies ?? defaultMustHaveNeeds(match.therapies || []),
+    population: match.population || 'Any',
+    locationPreference: match.locationPreference || 'No preference',
+  };
+}
+
+/**
+ * True when the two hold different criteria. The lists are sets: the order
+ * things were ticked in is not a difference (In-network turned off and on
+ * again is the same match).
+ */
 export function matchFieldsDiffer(form: MatchFields, saved: MatchFields): boolean {
+  const set = (list: string[]) => [...list].sort();
   const key = (fields: MatchFields) => JSON.stringify([
-    fields.clientLabel.trim(), fields.levelOfCare, fields.state, fields.insurance, fields.networkPreferences,
-    fields.maxBudget ?? null, fields.therapies, fields.mustHaveTherapies, fields.population, fields.locationPreference,
+    fields.clientLabel.trim(), fields.levelOfCare, fields.state, fields.insurance, set(fields.networkPreferences),
+    fields.maxBudget ?? null, set(fields.therapies), set(fields.mustHaveTherapies), fields.population, fields.locationPreference,
   ]);
   return key(form) !== key(saved);
+}
+
+/**
+ * Where the form stands against its saved match. `baseline` is what the form
+ * was last loaded from or saved as; `saved` is the match as it is now (a
+ * refresh may have brought a teammate's or another device's change).
+ *
+ * - `clean`: nothing typed, nothing changed elsewhere.
+ * - `edited`: typed here, not saved yet.
+ * - `follow`: changed elsewhere and nothing typed here (or the very same
+ *   change typed here): the form loads the newer one.
+ * - `conflict`: changed elsewhere AND typed here. The form keeps what was
+ *   typed; a save asks before it writes over the newer one.
+ */
+export type MatchFormStanding = 'clean' | 'edited' | 'follow' | 'conflict';
+
+export function matchFormStanding(form: MatchFields, baseline: MatchFields, saved: MatchFields): MatchFormStanding {
+  const typed = matchFieldsDiffer(form, baseline);
+  if (!matchFieldsDiffer(saved, baseline)) return typed ? 'edited' : 'clean';
+  if (!typed) return 'follow';
+  return matchFieldsDiffer(form, saved) ? 'conflict' : 'follow';
 }

@@ -16,7 +16,6 @@ import {
   View,
 } from 'react-native';
 
-import * as Clipboard from 'expo-clipboard';
 
 import {
   acceptWorkspaceInvite,
@@ -38,6 +37,8 @@ import CredentialReviewQueue from './CredentialReviewQueue';
 import ClaimRequestQueue from './ClaimRequestQueue';
 import UsagePanel, { usageAvailable } from './UsagePanel';
 import { countUse } from './usage';
+import { shareHappened } from './share-result';
+import { copyForSure } from './web-share';
 import CoachingCard from './CoachingCard';
 import { isIndividualProfessional } from './directory-submission';
 import { fetchProgramClaimRequests } from './claim-requests';
@@ -353,7 +354,8 @@ export default function WorkspaceScreen({ visible, userId, entitlements, onClose
   function copyIntakeLink() {
     if (!intakeUrl) return;
     void run(async () => {
-      await Clipboard.setStringAsync(intakeUrl);
+      // Counted, and shown as copied, only when the link really was copied.
+      if (!(await copyForSure(intakeUrl))) throw new Error('The link was not copied. Try again.');
       countUse('intake_link_shared');
       setLinkCopied(true);
       setTimeout(() => setLinkCopied(false), 2500);
@@ -363,8 +365,10 @@ export default function WorkspaceScreen({ visible, userId, entitlements, onClose
   function shareIntakeLink() {
     if (!intakeUrl || !workspace) return;
     void run(async () => {
-      await Share.share({ message: intakeShareMessage(workspace.name, intakeUrl), url: intakeUrl }).catch(() => undefined);
-      countUse('intake_link_shared');
+      // Counted only when it went: not when the share sheet was closed
+      // without sending, and not when it could not open.
+      const shared = await Share.share({ message: intakeShareMessage(workspace.name, intakeUrl), url: intakeUrl }).catch(() => null);
+      if (shareHappened(shared)) countUse('intake_link_shared');
     }, 'Could not share the link');
   }
 

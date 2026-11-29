@@ -12,6 +12,9 @@
 //   (e) the case shows its placement work in one place; Cases and Home show it at a glance
 //   (f) matches without a case: listed on Home, attached or removed by hand only
 //   (g) account switches reset what this added; nothing typed is lost by Back
+//   (h) the 2026-11-28 audit: a match changed elsewhere, changes not saved on
+//       every way out, a case made for a match, rollbacks, the case search,
+//       the scroll view per screen
 
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -37,8 +40,9 @@ function transpileTo(relSrc, outName) {
 }
 
 transpileTo('src/data.ts', 'data.js');
-for (const name of ['beds', 'matching', 'integrity', 'errors', 'identifying-text', 'placement-requests', 'case-hub']) transpileTo(`src/lib/${name}.ts`, `lib/${name}.js`);
+for (const name of ['beds', 'matching', 'integrity', 'errors', 'identifying-text', 'placement-requests', 'case-hub', 'share-result']) transpileTo(`src/lib/${name}.ts`, `lib/${name}.js`);
 const hub = require(path.join(tmpDir, 'lib', 'case-hub.js'));
+const shareResult = require(path.join(tmpDir, 'lib', 'share-result.js'));
 
 let checks = 0;
 function check(name, run) {
@@ -151,13 +155,15 @@ check('a program chosen on the answers screen needs the match’s case first', (
 
 check('a match is saved to a case or not at all', () => {
   const save = body('saveCurrentReferralMatch');
-  assert.match(save, /const linkedCaseId = pendingCaseMatchId \|\| \(existing \? caseIdForMatch\(existing, cases\) : null\) \|\| attachCaseId;\s*if \(!linkedCaseId\) \{\s*openAttachCase\(\{ kind: 'form' \}, 'save'\);\s*return null;\s*\}/);
+  assert.match(save, /const linkedCaseId = \(existing \? caseIdForMatch\(existing, cases\) : null\) \|\| pendingCaseMatchId \|\| attachCaseId;\s*if \(!linkedCaseId\) \{\s*openAttachCase\(\{ kind: 'form' \}, 'save'\);\s*return null;\s*\}/);
   assert.ok(save.indexOf('if (!linkedCaseId)') < save.indexOf('settleOptimisticWrite('), 'the case is asked for before anything is written');
   assert.match(save, /caseId: linkedCaseId,\s*\};/);
   assert.match(save, /\(\) => saveMatchWithCase\(referralMatch, linkedCaseId, activeUserId\),/);
   assert.doesNotMatch(app, /createMatchProfile|updateMatchProfile/, 'the two writes that save a match with no case are not used');
-  // The case a match already has always wins: attaching never moves it.
-  assert.ok(save.indexOf('pendingCaseMatchId || (existing ? caseIdForMatch(existing, cases) : null)') < save.indexOf('|| attachCaseId'));
+  // The case a match already has always wins: attaching never moves it, and
+  // neither does a case link left over from an earlier Find programs.
+  const own = save.indexOf('(existing ? caseIdForMatch(existing, cases) : null) ||');
+  assert.ok(own > 0 && own < save.indexOf('|| pendingCaseMatchId') && save.indexOf('|| pendingCaseMatchId') < save.indexOf('|| attachCaseId'), 'its own case, then the case it was started from, then the case picked');
 });
 
 check('a packet, an assignment and a request to programs each need the case first, and say why', () => {
@@ -186,8 +192,9 @@ check('"Which case is this for?" offers an open case or a new one, made the usua
   assert.match(sheet, /accessibilityLabel="New case: create a case for this match"\s*onPress=\{\(\) => openNewCaseForAttach\(matchLabel\)\}/);
   for (const control of sheet.match(/<TouchableOpacity[\s\S]*?>/g) || []) assert.match(control, /accessibilityLabel=/, 'every control on the sheet has a label');
   // New case: the same form and the same save as any new case; the match is attached once it has saved.
+  // (It opens blank, or with the draft made for this very match: see the audit checks below.)
   const forAttach = body('openNewCaseForAttach');
-  assert.match(forAttach, /openNewCaseForm\(\);\s*attachAfterNewCaseRef\.current = request\.target;/);
+  assert.match(forAttach, /setShowNewCase\(true\);\s*attachAfterNewCaseRef\.current = request\.target;/);
   const saveCase = body('saveNewCase');
   assert.match(saveCase, /const attachTarget = attachAfterNewCaseRef\.current \?\? retrying\?\.attachTarget \?\? null;\s*attachAfterNewCaseRef\.current = null;/);
   assert.match(saveCase, /if \(attachTarget\) attachMatchRef\.current\(attachTarget, record\.id\);\s*else afterSheetCloses\(\(\) => openCase\(record\.id\)\);/);
@@ -217,7 +224,12 @@ check('casesToAttach lists open cases that have no match yet, newest first', () 
   // A budget saved beside an insurance plan (the sample match has one) is not
   // an unsaved change: the form holds a budget only for cash pay, so opening
   // that match must not say "Changes not saved yet" or ask to save on Back.
-  assert.match(app, /maxBudget: matchInsurance === 'Cash pay' \? parseWholeDollars\(matchBudget\) \|\| undefined : undefined,[\s\S]{0,900}maxBudget: \(selectedSavedMatch\?\.insurance \|\| 'Cash pay'\) === 'Cash pay' \? selectedSavedMatch\?\.maxBudget \|\| undefined : undefined,/);
+  // The form's side is in the model; the saved match's side is savedMatchFields (case-hub.ts), run here.
+  assert.match(app, /const formFields: MatchFields = \{[\s\S]{0,400}maxBudget: matchInsurance === 'Cash pay' \? parseWholeDollars\(matchBudget\) \|\| undefined : undefined,/);
+  assert.match(app, /const savedFields = selectedSavedMatch \? savedMatchFields\(selectedSavedMatch\) : null;/);
+  assert.equal(hub.savedMatchFields(match('s', { insurance: 'Aetna', maxBudget: 20000 })).maxBudget, undefined, 'a budget beside a plan is not held by the form');
+  assert.equal(hub.savedMatchFields(match('s', { insurance: 'Cash pay', maxBudget: 20000 })).maxBudget, 20000);
+  assert.equal(hub.savedMatchFields(match('s', { insurance: 'Cash pay', maxBudget: 0 })).maxBudget, undefined);
   // ...and the write refuses the same pair, however the case was picked.
   assert.match(body('attachMatchToCase'), /if \(caseIsSample\(record, sampleIdx\) !== Boolean\(match && matchIsSample\(match, sampleIdx\)\)\) \{\s*Alert\.alert\('Sample data',/);
   assert.match(read('src/lib/cases.ts'), /export const CLOSED_CASE_STATUSES: CaseStatus\[\] = \['closed', 'lost'\];/, 'the same two statuses end a case everywhere');
@@ -416,7 +428,9 @@ check('everything this added is reset with the other match state on an account s
   assert.match(reset, /applySnapshot\(\{ partners: \[\], referrals: \[\], referralMatches: \[\], touches: \[\], followUps: \[\], scorecards: \{\} \}\);/, 'the match form itself is cleared as before');
   // Every piece of state the hub added, so a new one cannot be added without its reset.
   const state = app.slice(app.indexOf('// Case hub (src/lib/case-hub.ts): a saved match belongs to a case.'), app.indexOf('export type MatchFormStateModel'));
-  assert.deepEqual([...state.matchAll(/const (?:\[(\w+), \w+\]|(\w+)) = use(?:State|Ref)/g)].map((found) => found[1] || found[2]), ['attachCase', 'attachAfterNewCaseRef', 'attachMatchRef', 'compareReturnCaseRef']);
+  assert.deepEqual([...state.matchAll(/const (?:\[(\w+), \w+\]|(\w+)) = use(?:State|Ref)/g)].map((found) => found[1] || found[2]), ['attachCase', 'attachAfterNewCaseRef', 'attachMatchRef', 'compareReturnCaseRef', 'matchBaseline']);
+  // The baseline is part of the form: it is cleared with it (applySnapshot above clears the form through applyMatchToForm).
+  assert.match(app, /const applyMatchToForm = useCallback\(\(match: ReferralMatch \| null\) => \{[\s\S]{0,260}setMatchBaseline\(match \? savedMatchFields\(match\) : null\);/);
   assert.deepEqual([...read('src/app/model/shell.ts').matchAll(/const (?:\[(\w+), \w+\]|(\w+)) = use(?:State|Ref)/g)].map((found) => found[1] || found[2]), ['tab', 'tabRef', 'matchOrigin', 'anySheetOpenRef', 'sheetOpenedCountRef', 'shareSheetRef', 'pendingNav']);
 });
 
@@ -435,6 +449,242 @@ check('what had to keep working still does', () => {
   // After a packet or an assignment the form stays on that case's match.
   assert.doesNotMatch(body('finalizePacketSend'), /loadReferralMatch|startNewReferralMatch/);
   assert.doesNotMatch(body('addReferral'), /loadReferralMatch|startNewReferralMatch/);
+});
+
+// ─── (h) The 2026-11-28 audit ───────────────────────────────────────────────
+
+const fields = (extra = {}) => ({
+  clientLabel: 'Tran family', levelOfCare: 'Inpatient', state: 'OR', insurance: 'Aetna', networkPreferences: ['In-network'], maxBudget: undefined,
+  therapies: ['MAT', 'Trauma'], mustHaveTherapies: ['MAT'], population: 'Any', locationPreference: 'No preference', ...extra,
+});
+
+check('a match changed elsewhere never makes an untouched form read as edited: it loads the newer one', () => {
+  const opened = fields();
+  const teammate = fields({ state: 'WA', insurance: 'Cigna' });
+  assert.equal(hub.matchFormStanding(opened, opened, opened), 'clean');
+  assert.equal(hub.matchFormStanding(fields({ state: 'CA' }), opened, opened), 'edited', 'typed here, nothing changed elsewhere');
+  // The bug: the form was compared with the live saved match, so this read as "Changes not saved yet"
+  // and Send packet / Assign & refer / Ask programs (which save first) wrote the old criteria back.
+  assert.equal(hub.matchFormStanding(opened, opened, teammate), 'follow', 'untouched form, saved match changed: load the newer one');
+  assert.equal(hub.matchFormStanding(fields({ state: 'CA' }), opened, teammate), 'conflict', 'both changed: keep what was typed, ask before saving');
+  assert.equal(hub.matchFormStanding(fields({ state: 'WA', insurance: 'Cigna' }), opened, teammate), 'follow', 'the same change typed here: nothing to choose');
+  // A change the form does not hold (status, the program assigned, the time) is not a change to the criteria.
+  const saved = match('m1', { therapies: ['MAT'], networkPreferences: ['In-network'] });
+  assert.equal(hub.matchFormStanding(hub.savedMatchFields(saved), hub.savedMatchFields(saved), hub.savedMatchFields({ ...saved, status: 'Referred', assignedPartnerId: 'p1', referralId: 'r1', updatedAt: '2026-11-28T00:00:00Z' })), 'clean');
+  // A match saved before must-haves existed reads with the defaults, as the form loads it.
+  assert.deepEqual(hub.savedMatchFields(match('old', { therapies: ['MAT', 'Trauma'] })).mustHaveTherapies, ['MAT']);
+  assert.deepEqual(hub.savedMatchFields(match('bare', { networkPreferences: [] })).networkPreferences, ['In-network']);
+
+  // The model: the baseline is what the form was loaded from or saved as, never the live saved match.
+  assert.match(app, /const \[matchBaseline, setMatchBaseline\] = useState<MatchFields \| null>\(null\);/);
+  assert.match(app, /const formStanding = savedFields \? matchFormStanding\(formFields, matchBaseline \?\? savedFields, savedFields\) : 'clean';/);
+  assert.match(app, /const matchFormEdited = formStanding === 'edited' \|\| formStanding === 'conflict';/);
+  assert.match(app, /const matchChangedElsewhere = formStanding === 'conflict';/);
+  assert.doesNotMatch(app, /matchFieldsDiffer\(\s*\{\s*clientLabel: matchClientLabel,/, 'the form is no longer compared with the live saved match');
+  // Untouched and changed elsewhere: the form follows, whatever brought the newer copy (a refresh, Find programs again).
+  assert.match(app, /useEffect\(\(\) => \{\s*if \(formStanding === 'follow' && selectedSavedMatch\) applyMatchToForm\(selectedSavedMatch\);\s*(\/\/[^\n]*\n\s*)*\}, \[formStanding, selectedSavedMatch\]\);/);
+  // A refresh still never blanks or overwrites a form that was typed in.
+  assert.match(app, /if \(!resetMatchForm && \(!onScreen \|\| snapshot\.referralMatches\.some\(\(item\) => item\.id === onScreen\)\)\) return;/);
+});
+
+check('both changed: a save says so and asks before it writes over the newer one', () => {
+  const save = body('saveCurrentReferralMatch');
+  assert.match(save, /if \(existing && matchChangedElsewhere && !overNewer\) \{\s*const choice = await askWhichMatchVersion\(\);\s*if \(choice === 'mine'\) return latestRef\.current\.saveCurrentReferralMatch\(attachCaseId, true\);\s*if \(choice === 'newer'\) latestRef\.current\.undoMatchEdits\(\);\s*return null;\s*\}/);
+  const asks = save.indexOf('if (existing && matchChangedElsewhere && !overNewer)');
+  assert.ok(asks > 0 && asks < save.indexOf("mutationSlotAvailable('The match')") && asks < save.indexOf('setReferralMatches(nextMatches)') && asks < save.indexOf('settleOptimisticWrite('), 'asked before anything is changed or written');
+  const ask = body('askWhichMatchVersion');
+  assert.match(ask, /'This match was changed elsewhere since you opened it\. Save your version over it\?'/);
+  assert.deepEqual([...ask.matchAll(/\{ text: '([^']+)'/g)].map((found) => found[1]), ['Cancel', 'Use the newer one', 'Save mine']);
+  assert.match(ask, /\{ text: 'Cancel', style: 'cancel', onPress: answer\('cancel'\) \}/);
+  assert.match(ask, /\{ onDismiss: answer\('cancel'\) \}/, 'dismissed is Cancel: nothing is saved');
+  // Every step that saves first goes through that one save, so each of them asks.
+  assert.match(body('openMatchedReferral'), /const referralMatch = await saveCurrentReferralMatch\(\);\s*if \(!referralMatch\) return;/);
+  assert.match(body('openPlacementSheet'), /const saved = await currentOrSavedMatch\(\);\s*if \(!saved\) return;/);
+  assert.match(body('currentOrSavedMatch'), /return saveCurrentReferralMatch\(\);/);
+  assert.match(body('openPacketComposer'), /await currentOrSavedMatch\(\)/);
+  // "Use the newer one" loads the saved match as it is now.
+  assert.match(body('undoMatchEdits'), /if \(selectedSavedMatch\) applyMatchToForm\(selectedSavedMatch\);/);
+  // A save makes the form its own baseline; a refused save makes what was typed read as not saved again
+  // (never as the saved match, which the form would then be reloaded from and the typing lost).
+  assert.match(save, /const previousBaseline = matchBaseline;/);
+  assert.match(save, /setMatchBaseline\(savedMatchFields\(referralMatch\)\);\s*const saved = await settleOptimisticWrite\(/);
+  assert.match(save, /setMatchBaseline\(previousBaseline\);/);
+  const screen = read('src/app/screens/MatchScreen.tsx');
+  assert.match(screen, /\{matchChangedElsewhere \? <Text style=\{styles\.matchEditedNote\}>This match was changed elsewhere since you opened it\. Saving asks which one to keep\.<\/Text> : null\}/);
+  // Assign & refer saves the label with the match: that is not a change made elsewhere.
+  assert.match(body('addReferral'), /setMatchClientLabel\(referral\.clientLabel\);\s*setMatchBaseline\(\(current\) => \(current \? \{ \.\.\.current, clientLabel: referral\.clientLabel \} : current\)\);/);
+});
+
+check('changes not saved are asked about on every way to another match, not only Back', () => {
+  const guard = body('keepOrDropEdits');
+  assert.match(guard, /const onForm = selectedMatchIdRef\.current;\s*if \(!unsavedEditsRef\.current \|\| !onForm \|\| onForm === targetMatchId\) return false;/, 'nothing to lose, or the same match stays: no question');
+  assert.deepEqual([...guard.matchAll(/text: '([^']+)'/g)].map((found) => found[1]), ['Cancel', 'Don’t save', 'Save'], 'the same three as Back');
+  assert.match(guard, /Alert\.alert\('Save your changes\?',/);
+  assert.match(guard, /\{ text: 'Cancel', style: 'cancel' \},/, 'Cancel does nothing: the form and the screen stay');
+  assert.match(guard, /onPress: \(\) => \{ latestRef\.current\.undoMatchEdits\(\); unsavedEditsRef\.current = false; go\(\); \}/);
+  assert.match(guard, /void latestRef\.current\.saveCurrentReferralMatch\(\)\.then\(\(saved\) => \{\s*if \(!saved\) return;\s*unsavedEditsRef\.current = false;\s*go\(\);/, 'a save that did not happen goes nowhere');
+  assert.match(app, /const unsavedEditsRef = useRef\(false\);\s*unsavedEditsRef\.current = matchFormEdited;/);
+  // Quick match, Find programs on another case, the answers of another case's request, a finished assessment of another case.
+  assert.match(body('openQuickMatch'), /^function openQuickMatch\(\) \{\s*if \(keepOrDropEdits\(null, \(\) => latestRef\.current\.openQuickMatch\(\)\)\) return;/);
+  assert.match(body('startMatchForCase'), /const existing = matchForCase\(record, referralMatches\);\s*if \(keepOrDropEdits\(existing\?\.id \?\? null, \(\) => latestRef\.current\.startMatchForCase\(record, level\)\)\) return;/);
+  assert.match(body('startMatchFromAssessment'), /const existing = matchForCase\(record, referralMatches\);\s*(\/\/[^\n]*\n\s*)*if \(keepOrDropEdits\(existing\?\.id \?\? null, \(\) => latestRef\.current\.startMatchFromAssessment\(record, answers\)\)\) return;/);
+  const choose = body('choosePlacementProgram');
+  assert.match(choose, /if \(keepOrDropEdits\(match\.id, \(\) => latestRef\.current\.choosePlacementProgram\(view, partner, choice\)\)\) return;/);
+  assert.ok(choose.indexOf('keepOrDropEdits(') < choose.indexOf('setPlacementCompareId(null);\n    //'), 'asked while the answers are still up: Cancel leaves them there');
+  // Every load of another match into the form is behind the question (or is the answer to it).
+  for (const name of ['openQuickMatch', 'startMatchForCase', 'choosePlacementProgram']) {
+    const text = body(name);
+    const load = Math.min(...['applyMatchToForm(', 'loadReferralMatch('].map((call) => text.indexOf(call)).filter((index) => index >= 0));
+    assert.ok(text.indexOf('keepOrDropEdits(') >= 0 && text.indexOf('keepOrDropEdits(') < load, `${name}: asks before it loads`);
+  }
+  // A program chosen for the match already on the form: the form is not reloaded, so nothing typed is dropped.
+  assert.match(choose, /if \(selectedMatchIdRef\.current !== match\.id\) loadReferralMatch\(match\);\s*setTab\('match'\);/);
+  assert.doesNotMatch(choose, /setPlacementCompareId\(null\);\s*loadReferralMatch\(match\);/);
+  // The comment and the doc say what the code does.
+  assert.match(app, /Don't save, Cancel\)\. So does every other way of putting a different\s*\/\/ match on the form \(keepOrDropEdits below\)/);
+  const doc = read('docs/CASE_HUB.md');
+  assert.doesNotMatch(doc, /As before, opening a\s+different case's match replaces what is on the form\./, 'the doc no longer says another case’s match replaces the form unasked');
+  assert.match(doc, /Quick\s+match, Find programs on another case/);
+});
+
+check('a case made for a match: a blank form, and only the match it was made for', () => {
+  const forAttach = body('openNewCaseForAttach');
+  // "New case" for a match never opens another family's waiting draft (and saves this match to it).
+  assert.doesNotMatch(forAttach, /openNewCaseForm\(\)|caseRetries\[0\]/);
+  assert.match(forAttach, /const waiting = caseRetriesRef\.current\.find\(\(item\) => sameAttachTarget\(item\.attachTarget, request\.target\)\) \?\? null;\s*setCaseFormRetry\(waiting\);\s*setCaseForm\(waiting \? waiting\.form : \{ \.\.\.makeEmptyCaseForm\(\), title: title\.trim\(\) \}\);/);
+  // Only the draft made for this very match comes back; anything else stays waiting.
+  assert.equal(hub.sameAttachTarget({ kind: 'form', formLoad: 4 }, { kind: 'form', formLoad: 4 }), true);
+  assert.equal(hub.sameAttachTarget({ kind: 'form', formLoad: 4 }, { kind: 'form', formLoad: 5 }), false, 'another load of the form is another match');
+  assert.equal(hub.sameAttachTarget({ kind: 'form' }, { kind: 'form' }), false, 'a form target with no load recorded matches nothing');
+  assert.equal(hub.sameAttachTarget({ kind: 'saved', matchId: 'm1' }, { kind: 'saved', matchId: 'm1' }), true);
+  assert.equal(hub.sameAttachTarget({ kind: 'saved', matchId: 'm1' }, { kind: 'saved', matchId: 'm2' }), false);
+  assert.equal(hub.sameAttachTarget({ kind: 'saved', matchId: 'm1' }, { kind: 'form', formLoad: 4 }), false);
+  assert.equal(hub.sameAttachTarget(null, { kind: 'form', formLoad: 4 }), false, 'a draft made on its own (no match) is never the one');
+  assert.equal(hub.sameAttachTarget(undefined, undefined), false);
+  // A plain New case still opens the oldest waiting draft, as before.
+  assert.match(body('openNewCaseForm'), /const waiting = caseRetries\[0\] \?\? null;\s*setCaseFormRetry\(waiting\);/);
+  // The match on the form is tied to the load of the form it was asked for...
+  assert.match(body('openAttachCase'), /const asked: AttachCaseTarget = target\.kind === 'form' \? \{ kind: 'form', formLoad: matchFormLoadsRef\.current \} : target;\s*const request: AttachCaseRequest = \{ target: asked, reason, caseId: null \};/);
+  assert.match(app, /matchFormLoadsRef\.current \+= 1;/, 'every load into the form counts');
+  // ...and a case saved after the form has changed attaches nothing (it says so; the case is saved).
+  assert.equal(hub.formTargetCurrent({ kind: 'form', formLoad: 4 }, 4), true);
+  assert.equal(hub.formTargetCurrent({ kind: 'form', formLoad: 4 }, 5), false);
+  assert.equal(hub.formTargetCurrent({ kind: 'saved', matchId: 'm1' }, 9), true, 'a saved match is named by its id, whatever is on the form');
+  const attach = body('attachMatchToCase');
+  assert.match(attach, /if \(!formTargetCurrent\(target, matchFormLoadsRef\.current\)\) \{\s*Alert\.alert\('Case saved',[^\n]*\);\s*return;\s*\}/);
+  assert.ok(attach.indexOf('formTargetCurrent(') < attach.indexOf('saveCurrentReferralMatch(caseId)'), 'checked before the form is saved to the case');
+  // The retry of such a case still carries its target, stamp and all.
+  assert.match(body('saveNewCase'), /const retry: CaseRetry = \{\s*ids,\s*retryable,\s*form: submittedForm,\s*attachTarget,/);
+});
+
+check('a rollback puts the form back only while it is still on that match, and keeps the Back target', () => {
+  // The save.
+  assert.match(body('saveCurrentReferralMatch'), /setReferralMatches\(previousMatches\);\s*setCases\(previousCases\);\s*(\/\/[^\n]*\n\s*)*if \(selectedMatchIdRef\.current !== referralMatch\.id\) return;\s*setSelectedMatchId\(previousSelectedMatchId\);\s*selectedMatchIdRef\.current = previousSelectedMatchId;\s*setPendingCaseMatchId\(previousPendingCaseMatchId\);\s*setMatchClientLabel\(previousClientLabel\);/);
+  // The check is right even before the next render: the match on the form is known the moment it changes.
+  assert.match(body('saveCurrentReferralMatch'), /setSelectedMatchId\(referralMatch\.id\);\s*selectedMatchIdRef\.current = referralMatch\.id;/);
+  assert.match(app, /const applyMatchToForm = useCallback\(\(match: ReferralMatch \| null\) => \{[\s\S]{0,500}selectedMatchIdRef\.current = match\?\.id \|\| null;/);
+  // A packet and an assignment: the lists always go back; the form only if it is still on the same match.
+  for (const [name, ui] of [['finalizePacketSend', 'previousMatchUi'], ['addReferral', 'previousReferralUi']]) {
+    const text = body(name);
+    const guard = text.indexOf(`if (selectedMatchIdRef.current === ${ui}.selectedMatchId) {`);
+    assert.ok(guard > 0, `${name}: the form is restored behind a check`);
+    const guarded = text.slice(guard, text.indexOf('\n        }', guard));
+    for (const setter of ['setMatchClientLabel', 'setMatchType', 'setMatchInsurance', 'setMatchNetworkPreferences', 'setMatchState', 'setMatchBudget', 'setMatchTherapies', 'setMatchMustHave', 'setMatchPopulation', 'setMatchLocationPreference']) {
+      assert.equal((text.match(new RegExp(`${setter}\\(${ui}\\.`, 'g')) || []).length, 1, `${name}: ${setter} restored once`);
+      assert.ok(guarded.includes(`${setter}(${ui}.`), `${name}: ${setter} is inside the check`);
+    }
+    assert.doesNotMatch(text, new RegExp(`setSelectedMatchId\\(${ui}\\.selectedMatchId\\)`), `${name}: another match on the form is never given this one's id`);
+    // The Back target: setTab alone would record the tab the user is on now (Referrals, after an assignment).
+    assert.match(text, new RegExp(`setTab\\(${ui}\\.tab\\);\\s*if \\(${ui}\\.tab === 'match'\\) setMatchOrigin\\(${ui}\\.matchOrigin\\);`), `${name}: the tab Match was opened over is put back with the screen`);
+    assert.match(text, new RegExp(`const ${ui} = \\{[\\s\\S]{0,400}\\bmatchOrigin,`), `${name}: the Back target is noted when the write starts`);
+  }
+  assert.match(body('addReferral'), /if \(activeReferralMatchId\) setTab\('referrals'\);/, 'an assignment still moves to Referrals');
+  // Removing a match: it goes back on the form only if the removal cleared it and nothing was loaded since.
+  const remove = body('removeReferralMatch');
+  assert.match(remove, /clearedFormLoad = matchFormLoadsRef\.current;/);
+  assert.match(remove, /if \(clearedFormLoad !== null && matchFormLoadsRef\.current === clearedFormLoad\) loadReferralMatch\(item\);/);
+  assert.doesNotMatch(remove, /setSelectedMatchId\(/, 'never an id set over whatever the form holds now');
+});
+
+check('"Which case is this for?" searches every open case without a match', () => {
+  const options = Array.from({ length: 60 }, (_, index) => kase(`c${index}`, { title: index === 57 ? 'Okafor family (Ada)' : `Family ${index}` }));
+  const first = hub.searchCasesToAttach(options, '', 40);
+  assert.equal(first.rows.length, 40);
+  assert.equal(first.total, 60);
+  assert.equal(first.searching, false);
+  assert.deepEqual(first.rows.map((row) => row.id), options.slice(0, 40).map((row) => row.id), 'the newest 40 as given, in order');
+  assert.ok(!first.rows.some((row) => row.id === 'c57'), 'the older case is not in the default list');
+  const found = hub.searchCasesToAttach(options, '  okafor ', 40);
+  assert.deepEqual(found.rows.map((row) => row.id), ['c57'], 'found by title, whatever its place in the list');
+  assert.equal(found.searching, true);
+  assert.deepEqual(hub.searchCasesToAttach(options, 'ada okafor', 40).rows.map((row) => row.id), ['c57'], 'the words in any order');
+  assert.equal(hub.searchCasesToAttach(options, 'nobody', 40).total, 0);
+  const many = hub.searchCasesToAttach(options, 'family', 40);
+  assert.equal(many.rows.length, 40);
+  assert.equal(many.total, 60);
+  assert.equal(hub.searchCasesToAttach(options, '   ', 40).searching, false, 'spaces are not a search');
+
+  const sheet = read('src/app/sheets/AttachCaseSheet.tsx');
+  assert.match(sheet, /const shown = searchCasesToAttach\(options, search, ATTACH_CASES_SHOWN\);/);
+  assert.match(sheet, /const ATTACH_CASES_SHOWN = 40;/);
+  assert.match(sheet, /accessibilityLabel="Search open cases by name"\s*value=\{search\}\s*onChangeText=\{changeSearch\}/);
+  assert.match(sheet, /\{shown\.rows\.map\(\(record\) => \{/);
+  // Only a case on the list can be picked: a search that hides the picked case unpicks it.
+  assert.match(sheet, /const picked = shown\.rows\.find\(\(record\) => record\.id === attachCase\.caseId\) \?\? null;/);
+  assert.match(sheet, /setAttachCase\(\{ \.\.\.attachCase, search: text, caseId: next\.some\(\(record\) => record\.id === attachCase\.caseId\) \? attachCase\.caseId : null \}\);/);
+  // The old line sent people to Cases → Find programs, which starts a NEW match there.
+  assert.doesNotMatch(sheet, /For an older one, open it in Cases and tap Find programs/);
+  assert.match(sheet, /Search by name to find an older one\./);
+  assert.match(sheet, /No open case without a match has that name\./);
+  // The search is part of the request, so it goes when the sheet does (and on an account switch).
+  assert.match(app, /export type AttachCaseRequest = \{ target: AttachCaseTarget; reason: AttachReason; caseId: string \| null; search\?: string \};/);
+});
+
+check('ticking a box off and on again is not a change', () => {
+  const base = fields({ networkPreferences: ['In-network', 'Out-of-network'], therapies: ['MAT', 'Trauma', 'Detox'], mustHaveTherapies: ['MAT', 'Detox'] });
+  assert.equal(hub.matchFieldsDiffer({ ...base, networkPreferences: ['Out-of-network', 'In-network'] }, base), false, 'In-network off and on again');
+  assert.equal(hub.matchFieldsDiffer({ ...base, therapies: ['Detox', 'MAT', 'Trauma'] }, base), false);
+  assert.equal(hub.matchFieldsDiffer({ ...base, mustHaveTherapies: ['Detox', 'MAT'] }, base), false);
+  assert.equal(hub.matchFormStanding({ ...base, networkPreferences: ['Out-of-network', 'In-network'] }, base, base), 'clean');
+  // A real difference is still one, and the lists are not changed by being compared.
+  assert.equal(hub.matchFieldsDiffer({ ...base, networkPreferences: ['In-network'] }, base), true);
+  assert.equal(hub.matchFieldsDiffer({ ...base, therapies: ['MAT', 'Trauma'] }, base), true);
+  assert.equal(hub.matchFieldsDiffer({ ...base, mustHaveTherapies: ['MAT'] }, base), true);
+  assert.deepEqual(base.networkPreferences, ['In-network', 'Out-of-network']);
+  assert.deepEqual(base.therapies, ['MAT', 'Trauma', 'Detox']);
+});
+
+check('each screen has its own scroll view, so its position never carries to the next', () => {
+  const shell = read('App.tsx');
+  assert.match(shell, /<View key=\{tab\} style=\{wideWeb \? styles\.desktopScreen : styles\.screen\}>\{tab === 'home' \? HomeScreen\(\{ app \}\) : tab === 'match' \? MatchScreen\(\{ app \}\) : tab === 'cases' \? CasesScreen\(\{ app \}\) : tab === 'directory' \? DirectoryScreen\(\{ app \}\) : ReferralsScreen\(\{ app \}\)\}<\/View>/);
+  // What a screen shows is held by the model, so a remount loses nothing typed: no screen keeps state of its own.
+  for (const name of ['Home', 'Match', 'Cases', 'Directory', 'Referrals']) {
+    assert.doesNotMatch(read(`src/app/screens/${name}Screen.tsx`), /\buse(State|Reducer|Ref)\(/, `${name}Screen holds no state`);
+  }
+  // The match form in particular lives in the model.
+  assert.match(app, /const \[matchClientLabel, setMatchClientLabel\] = useState\(''\);/);
+});
+
+check('a share is counted when it happened, not when the sheet was opened', () => {
+  assert.equal(shareResult.shareHappened({ action: 'sharedAction' }), true);
+  assert.equal(shareResult.shareHappened({ action: 'dismissedAction' }), false, 'the share sheet closed without sending');
+  assert.equal(shareResult.shareHappened(null), false, 'the share sheet could not open');
+  assert.equal(shareResult.shareHappened(undefined), false);
+  assert.equal(shareResult.shareHappened({}), false);
+  assert.match(read('node_modules/react-native/Libraries/Share/Share.js'), /static sharedAction: 'sharedAction' = 'sharedAction';[\s\S]*static dismissedAction: 'dismissedAction' = 'dismissedAction';/, 'the two strings are React Native’s own');
+  // In a browser: the browser's sheet cancelled, or no sheet and the copy refused, is not a share.
+  const webShare = read('src/lib/web-share.ts');
+  assert.match(webShare, /if \(\(error as \{ name\?: string \} \| null\)\?\.name === 'AbortError'\) return \{ action: Share\.dismissedAction \};/);
+  assert.match(webShare, /if \(await copyForSure\(text\)\) \{\s*Alert\.alert\('Copied',[^\n]*\);\s*return \{ action: Share\.sharedAction \};\s*\}[\s\S]{0,400}Alert\.alert\('Copy this', text\);\s*return \{ action: Share\.dismissedAction \};/);
+  // The packet composer asks whether it went whichever of the two comes back.
+  assert.match(app, /if \(result\.action === Share\.sharedAction \|\| result\.action === Share\.dismissedAction\) \{\s*setPacketSendConfirm\(true\);/);
+  // No count follows a share whose result was not looked at, or a copy that may not have happened.
+  for (const file of ['src/lib/WorkspaceScreen.tsx', 'src/lib/MatchExplanationSheet.tsx', 'src/lib/FamilyAssessmentSheet.tsx']) {
+    const text = read(file);
+    assert.doesNotMatch(text, /await Share\.share\([^\n]*\);\s*countUse\(/, `${file}: a share is counted only through shareHappened`);
+    assert.doesNotMatch(text, /await Clipboard\.setStringAsync\([^\n]*\);\s*countUse\(/, `${file}: a copy is counted only when it was made`);
+    assert.doesNotMatch(text, /\.catch\(\(\) => undefined\);\s*countUse\(/, `${file}: an error is not a share`);
+  }
 });
 
 check('the test runs with the others, and the change is written down', () => {
