@@ -11,6 +11,8 @@ import {
   View,
 } from 'react-native';
 import { labelLooksLikeFullName, PacketAudience } from '../../lib/packet';
+import { packetShareHint } from '../../lib/platform-copy';
+import { labelCarriesCaseName } from '../../lib/identifying-text';
 import { styles } from '../styles';
 import { COLORS } from '../theme';
 import { AppIcon } from '../components/AppIcon';
@@ -20,10 +22,16 @@ import type { AppModel } from '../useAppModel';
 export function PacketComposeModal({ app }: { app: AppModel }) {
   const {
     packetTarget, packetAudience, packetText, setPacketText, packetBriefBusy, packetDisclosureRestored, switchPacketAudience, addCaseBriefToPacket,
-    sharePacketText, closePacketComposer,
+    sharePacketText, closePacketComposer, handoffCaseNames,
   } = app;
   if (!packetTarget) return null;
-  const labelWarning = labelLooksLikeFullName(packetTarget.match.clientLabel);
+  // The label is printed at the top of both copies. One that carries a name
+  // from the case (its title or a contact's name) gets the reminder as a
+  // notice that cannot be missed, naming the label; one that only looks like
+  // a full name keeps the small reminder.
+  const packetLabel = packetTarget.match.clientLabel;
+  const labelNamesCase = labelCarriesCaseName(packetLabel, handoffCaseNames(packetTarget.match.caseId));
+  const labelWarning = labelNamesCase || labelLooksLikeFullName(packetLabel);
   return (
     <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={closePacketComposer}>
       <SafeAreaView style={styles.modalPage}>
@@ -47,7 +55,12 @@ export function PacketComposeModal({ app }: { app: AppModel }) {
                 </TouchableOpacity>
               ))}
             </View>
-            {labelWarning ? (
+            {labelNamesCase ? (
+              <View style={styles.packetLabelNotice} accessibilityRole="alert">
+                <Text style={styles.packetLabelNoticeTitle}><AppIcon name="lock-closed" size={14} color={COLORS.coral} /> Reminder: keep labels de-identified</Text>
+                <Text style={styles.packetLabelNoticeText}>This packet is headed “{packetLabel.trim()}”, which has a name from the case file. The program and the family both read that line. Change it in the text below (initials work), or close this and change the label on the match.</Text>
+              </View>
+            ) : labelWarning ? (
               <Text style={styles.packetReminder}><AppIcon name="lock-closed" size={13} color={COLORS.coral} /> Reminder: keep labels de-identified</Text>
             ) : null}
             <Text style={styles.fieldLabel}>PACKET TEXT</Text>
@@ -69,7 +82,7 @@ export function PacketComposeModal({ app }: { app: AppModel }) {
             <TouchableOpacity style={styles.primaryButton} onPress={sharePacketText}>
               <Text style={styles.primaryButtonText}>Share packet…</Text>
             </TouchableOpacity>
-            <Text style={styles.packetShareHint}>Opens the native share sheet — Messages, Mail, or anything else. After it closes we'll confirm it went out, then log everything.</Text>
+            <Text style={styles.packetShareHint}>{packetShareHint(Platform.OS)}</Text>
           </ScrollView>
         </KeyboardAvoidingView>
         {/* Shown over the composer (nested) so iOS can present it. */}

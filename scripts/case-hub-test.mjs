@@ -15,6 +15,9 @@
 //   (h) the 2026-11-28 audit: a match changed elsewhere, changes not saved on
 //       every way out, a case made for a match, rollbacks, the case search,
 //       the scroll view per screen
+//   (i) the signed-in browser test of 2026-11-28: the case file's typed
+//       fields, the label a match starts with, a scroll view per form, plans
+//       by state, two referrals for one family, where an assignment lands
 
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -40,9 +43,14 @@ function transpileTo(relSrc, outName) {
 }
 
 transpileTo('src/data.ts', 'data.js');
-for (const name of ['beds', 'matching', 'integrity', 'errors', 'identifying-text', 'placement-requests', 'case-hub', 'share-result']) transpileTo(`src/lib/${name}.ts`, `lib/${name}.js`);
+for (const name of ['beds', 'matching', 'integrity', 'errors', 'identifying-text', 'placement-requests', 'case-hub', 'share-result', 'case-fields', 'today', 'platform-copy']) transpileTo(`src/lib/${name}.ts`, `lib/${name}.js`);
 const hub = require(path.join(tmpDir, 'lib', 'case-hub.js'));
 const shareResult = require(path.join(tmpDir, 'lib', 'share-result.js'));
+const caseFields = require(path.join(tmpDir, 'lib', 'case-fields.js'));
+const todayLib = require(path.join(tmpDir, 'lib', 'today.js'));
+const platformCopy = require(path.join(tmpDir, 'lib', 'platform-copy.js'));
+const identifying = require(path.join(tmpDir, 'lib', 'identifying-text.js'));
+const data = require(path.join(tmpDir, 'data.js'));
 
 let checks = 0;
 function check(name, run) {
@@ -128,7 +136,8 @@ check('the case file has a clear Find programs entry that opens Match for that c
   const start = body('startMatchForCase');
   // Its saved match if it has one (either side of the link), else a new one started from the case.
   assert.match(start, /const existing = matchForCase\(record, referralMatches\);/);
-  assert.match(start, /applyMatchToForm\(null\); \/\/ nothing carried over from the previous family\s*setPendingCaseMatchId\(record\.id\);\s*setMatchClientLabel\(record\.title\);/);
+  // The label starts as initials from the title, never the title itself (it is printed in the packet): see the hands-on checks below.
+  assert.match(start, /applyMatchToForm\(null\); \/\/ nothing carried over from the previous family\s*setPendingCaseMatchId\(record\.id\);\s*(\/\/[^\n]*\n\s*)*setMatchClientLabel\(matchLabelFromCaseTitle\(record\.title\)\);/);
   // The level-of-care level and "See matches from these answers" still land there.
   assert.match(app, /onFindPlacement=\{\(level\) => startMatchForCase\(record, level\)\}/);
   assert.match(body('startMatchFromAssessment'), /startMatchForCase\(record, \(result\.levelOfCare as PlacementLevel \| null\) \?\? undefined\);/);
@@ -598,7 +607,7 @@ check('a rollback puts the form back only while it is still on that match, and k
     assert.match(text, new RegExp(`setTab\\(${ui}\\.tab\\);\\s*if \\(${ui}\\.tab === 'match'\\) setMatchOrigin\\(${ui}\\.matchOrigin\\);`), `${name}: the tab Match was opened over is put back with the screen`);
     assert.match(text, new RegExp(`const ${ui} = \\{[\\s\\S]{0,400}\\bmatchOrigin,`), `${name}: the Back target is noted when the write starts`);
   }
-  assert.match(body('addReferral'), /if \(activeReferralMatchId\) setTab\('referrals'\);/, 'an assignment still moves to Referrals');
+  // Where an assignment lands is checked with the hands-on findings below (back on the case file).
   // Removing a match: it goes back on the form only if the removal cleared it and nothing was loaded since.
   const remove = body('removeReferralMatch');
   assert.match(remove, /clearedFormLoad = matchFormLoadsRef\.current;/);
@@ -685,6 +694,298 @@ check('a share is counted when it happened, not when the sheet was opened', () =
     assert.doesNotMatch(text, /await Clipboard\.setStringAsync\([^\n]*\);\s*countUse\(/, `${file}: a copy is counted only when it was made`);
     assert.doesNotMatch(text, /\.catch\(\(\) => undefined\);\s*countUse\(/, `${file}: an error is not a share`);
   }
+});
+
+// ─── (i) The signed-in browser test, 2026-11-28 ─────────────────────────────
+
+// Whole dollars as business.ts reads them, enough for these checks: blank is null, digits a number, anything else unreadable.
+const dollars = (text) => (text.trim() === '' ? null : /^\$?[\d,]+$/.test(text.trim()) ? Number(text.replace(/[$,]/g, '')) : undefined);
+
+check('the case file saves EVERY field still being typed, not only the first', () => {
+  const record = { summary: 'Old summary', quotedAmount: null, paidAmount: 0, paymentStatus: 'none' };
+  // The repro: 12000 typed in Quoted, 3000 in Paid, then the file closed. Paid used to be discarded.
+  assert.deepEqual(caseFields.pendingCaseEdits(record, { quoted: '12000', paid: '3000' }, dollars).edits, [
+    { field: 'quoted', quotedAmount: 12000 },
+    { field: 'paid', paidAmount: 3000 },
+  ]);
+  // All three, in order: summary, quoted, paid.
+  assert.deepEqual(caseFields.pendingCaseEdits(record, { paid: '3000', quoted: '$12,000', summary: '  New summary ' }, dollars).edits.map((edit) => edit.field), ['summary', 'quoted', 'paid']);
+  assert.deepEqual([...caseFields.CASE_FIELD_ORDER], ['summary', 'quoted', 'paid']);
+  // A field typed back to what it was is not a change; a blank quote clears it; a blank paid amount is 0.
+  assert.deepEqual(caseFields.pendingCaseEdits(record, { summary: 'Old summary ', quoted: '', paid: '' }, dollars).edits, []);
+  assert.deepEqual(caseFields.pendingCaseEdits({ ...record, quotedAmount: 9000, paidAmount: 500 }, { quoted: '', paid: '' }, dollars).edits, [{ field: 'quoted', quotedAmount: null }, { field: 'paid', paidAmount: 0 }]);
+  // An amount that cannot be read is not saved, and does not stop the others.
+  const mixed = caseFields.pendingCaseEdits(record, { summary: 'New', quoted: 'twelve grand', paid: '3000' }, dollars);
+  assert.deepEqual(mixed.problems, ['quoted']);
+  assert.deepEqual(mixed.edits.map((edit) => edit.field), ['summary', 'paid']);
+  // The status each amount leaves the case in, as a single save works it out.
+  assert.equal(caseFields.paymentStatusAfter({ quotedAmount: null, paidAmount: 0 }, { quotedAmount: 12000 }), 'quoted');
+  assert.equal(caseFields.paymentStatusAfter({ quotedAmount: 12000, paidAmount: 0 }, { paidAmount: 3000 }), 'partial');
+  assert.equal(caseFields.paymentStatusAfter({ quotedAmount: 12000, paidAmount: 0 }, { paidAmount: 12000 }), 'paid');
+  assert.equal(caseFields.paymentStatusAfter({ quotedAmount: null, paidAmount: 500 }, { paidAmount: 0 }), 'none');
+
+  const flush = body('flushPendingCaseFields');
+  assert.match(flush, /const \{ edits, problems \} = pendingCaseEdits\(record, pending, parseWholeDollars\);[\s\S]{0,300}saveCaseFieldEdits\(record, edits\);/);
+  assert.doesNotMatch(flush, /else if \(pending\./, 'no chain that commits one field and drops the rest');
+  // While another save runs the text waits for it: it is never dropped with "Save in progress".
+  assert.match(flush, /if \(mutationActiveRef\.current\) \{\s*if \(flushRetryRef\.current \|\| tries >= FLUSH_RETRY_TRIES\) return;\s*flushRetryRef\.current = setTimeout\(\(\) => \{\s*flushRetryRef\.current = null;\s*flushRef\.current\(tries \+ 1\);\s*\}, FLUSH_RETRY_MS\);\s*return;\s*\}/);
+  assert.ok(flush.indexOf('if (mutationActiveRef.current)') < flush.indexOf('pendingCaseFieldsRef.current = null;'), 'nothing is taken off the list while it cannot be saved');
+  // Several fields: one save, the writes in order, one timeline entry per changed amount (as when saved one by one).
+  const save = body('saveCaseFieldEdits');
+  assert.match(save, /if \(edits\.length === 1\) \{[\s\S]{0,400}saveCaseSummary\(record, only\.summary\);[\s\S]{0,200}saveCasePayment\(record, \{ quotedAmount: only\.quotedAmount \}\);[\s\S]{0,120}saveCasePayment\(record, \{ paidAmount: only\.paidAmount \}\);/, 'one changed field saves as it always has');
+  assert.match(save, /if \(!mutationSlotAvailable\('The case update'\)\) return;/);
+  assert.match(save, /for \(const edit of edits\) \{[\s\S]*const event: CaseEvent = \{ id: makeId\('e'\), caseId: record\.id, kind: 'payment', body, occurredAt: stamp \};\s*steps\.push\(\{ after, event, write: \(\) => updateCasePaymentWithEvent\(record\.id, event\.id, patch\) \}\);/, 'each amount has its own timeline entry');
+  assert.match(save, /const patch = edit\.field === 'quoted' \? \{ quotedAmount: edit\.quotedAmount \} : \{ paidAmount: edit\.paidAmount \};/, 'one amount per write');
+  assert.equal((save.match(/settleOptimisticWrite\(/g) || []).length, 1, 'one save for them all: the app allows one at a time');
+  assert.match(save, /for \(const step of steps\) \{\s*confirmed\.push\(await step\.write\(\)\);\s*done \+= 1;\s*\}/, 'in order, each after the one before');
+  assert.match(save, /const kept = done > 0 \? steps\[done - 1\]\.after : record;/, 'a refused write keeps what was saved before it');
+
+  // Where it is called: leaving a field (blur AND end-editing: a browser never sends the second), closing, another case, the background, the tab closing.
+  const file = read('src/app/sheets/CaseDetailModal.tsx');
+  for (const field of ['quoted', 'paid', 'summary']) {
+    assert.match(file, new RegExp(`onChangeText=\\{\\(text\\) => notePendingCaseField\\(record\\.id, '${field}', text\\)\\}\\s*onBlur=\\{\\(\\) => flushPendingCaseFields\\(\\)\\}\\s*onEndEditing=\\{\\(\\) => flushPendingCaseFields\\(\\)\\}`), `${field}: saved when the field is left`);
+  }
+  assert.equal((file.match(/onBlur=\{\(\) => flushPendingCaseFields\(\)\}/g) || []).length, 3);
+  assert.doesNotMatch(file, /onEndEditing=\{\(\) => \{\s*const text = takePendingCaseField/, 'no handler that saves only in onEndEditing');
+  assert.match(body('closeCase'), /^function closeCase\(\) \{\s*flushPendingCaseFields\(\);/);
+  assert.match(body('openCase'), /if \(pendingCaseFieldsRef\.current && pendingCaseFieldsRef\.current\.caseId !== caseId\) flushPendingCaseFields\(\);/);
+  assert.match(app, /const subscription = AppState\.addEventListener\('change', \(state\) => \{ if \(state === 'background'\) flushRef\.current\(\); \}\);/);
+  assert.match(app, /const onPageHide = \(\) => flushRef\.current\(\);\s*window\.addEventListener\('pagehide', onPageHide\);/);
+  assert.match(app, /const flushRef = useRef\(flushPendingCaseFields\);\s*flushRef\.current = flushPendingCaseFields;/, 'the listeners and the timer run the newest render’s flush');
+  // Text typed for the previous account is never saved under the next.
+  const reset = app.slice(app.indexOf('const resetAccountState = useCallback('), app.indexOf('}, [applySnapshot]);', app.indexOf('const resetAccountState = useCallback(')));
+  assert.match(reset, /pendingCaseFieldsRef\.current = null;/);
+});
+
+check('a match started from a case is labelled with initials, never the case’s title', () => {
+  assert.equal(hub.matchLabelFromCaseTitle('Marlow family — daughter Quinn, 27'), 'M.F.');
+  assert.equal(hub.matchLabelFromCaseTitle('Henderson family'), 'H.F.');
+  assert.equal(hub.matchLabelFromCaseTitle('Ana Rivera - son Luis'), 'A.R.');
+  assert.equal(hub.matchLabelFromCaseTitle('The Okafor family (Ada)'), 'O.F.');
+  assert.equal(hub.matchLabelFromCaseTitle('Smith-Jones family: alcohol'), 'S.J.F.');
+  assert.equal(hub.matchLabelFromCaseTitle('Álvarez'), 'Á.');
+  assert.equal(hub.matchLabelFromCaseTitle('  '), '');
+  assert.equal(hub.matchLabelFromCaseTitle('2026-11 #4'), '', 'nothing to make initials of: the practitioner names it');
+  for (const title of ['Marlow family — daughter Quinn, 27', 'Henderson family', 'Ana Rivera - son Luis', 'Okafor intervention (Ada, 34)']) {
+    const label = hub.matchLabelFromCaseTitle(title);
+    assert.ok(/^(\p{Lu}\.){1,3}$/u.test(label), `${title}: initials only (${label})`);
+    assert.equal(identifying.labelCarriesCaseName(label, [title]), false, `${title}: the label names nobody`);
+  }
+  // The check behind the composer's reminder: a name word of the case title or of a contact.
+  assert.equal(identifying.labelCarriesCaseName('Marlow family', ['Marlow family — daughter Quinn, 27']), true);
+  assert.equal(identifying.labelCarriesCaseName('M.F. (Quinn)', ['Marlow family — daughter Quinn, 27']), true);
+  assert.equal(identifying.labelCarriesCaseName('MF daughter', ['Marlow family — daughter Quinn, 27', 'Dana Marlow']), false, 'relationship words are not names');
+  assert.equal(identifying.labelCarriesCaseName('Dana’s family', ['Marlow family', 'Dana Marlow']), true, 'a contact’s name counts');
+  assert.equal(identifying.labelCarriesCaseName('M.F.', []), false);
+  assert.equal(identifying.labelCarriesCaseName('', ['Marlow family']), false);
+
+  // The label is printed in both copies of the packet, which is why it matters.
+  const packet = read('src/lib/packet.ts');
+  assert.match(packet, /const header = `Placement recommendation — \$\{matchProfile\.clientLabel\}`;/);
+  assert.match(packet, /`Looking for placement for \$\{matchProfile\.clientLabel\}\./);
+  // A new match from a case, and a quick match attached with no label typed, start from the initials.
+  assert.match(body('startMatchForCase'), /setMatchClientLabel\(matchLabelFromCaseTitle\(record\.title\)\);/);
+  assert.doesNotMatch(app, /setMatchClientLabel\(record\.title\)/, 'the title itself is never the label');
+  assert.match(body('saveCurrentReferralMatch'), /const clientLabel = matchClientLabel\.trim\(\) \|\| \(attachCaseId === linkedCaseId \? matchLabelFromCaseTitle\(caseById\.get\(linkedCaseId\)\?\.title \|\| ''\) : ''\);/);
+  // What a saved match already holds is not touched: a saved match loads as it is.
+  assert.match(body('startMatchForCase'), /if \(existing && !\(selectedMatchId === existing\.id && matchFormEdited\)\) loadReferralMatch\(existing\);/);
+  // The hint stays on the form, and the composer says so prominently when the label still has a name from the case.
+  assert.match(read('src/app/screens/MatchScreen.tsx'), /Keep this de-identified; avoid protected health information\./);
+  const composer = read('src/app/sheets/PacketComposeModal.tsx');
+  assert.match(composer, /const labelNamesCase = labelCarriesCaseName\(packetLabel, handoffCaseNames\(packetTarget\.match\.caseId\)\);/);
+  assert.match(composer, /\{labelNamesCase \? \(\s*<View style=\{styles\.packetLabelNotice\} accessibilityRole="alert">\s*<Text style=\{styles\.packetLabelNoticeTitle\}>[^\n]*Reminder: keep labels de-identified<\/Text>/);
+  assert.match(composer, /\) : labelWarning \? \(\s*<Text style=\{styles\.packetReminder\}>/, 'a label that only looks like a full name keeps the small reminder');
+  assert.match(app, /const handoffCaseNames = useCallback\(\(caseId: string \| undefined\): string\[\] => \{[\s\S]{0,300}allCaseContacts\.filter\(\(contact\) => contact\.caseId === caseId\)\.map\(\(contact\) => contact\.name\)/, 'the case’s title and its contacts’ names');
+  for (const file of ['docs/CASE_HUB.md', 'docs/MATCHING.md']) assert.match(read(file), /initials/, `${file} says the label starts as initials`);
+});
+
+check('each form opened from the case file has its own scroll view, and the case file keeps its place', () => {
+  const keys = {
+    EditCaseModal: 'case-edit', CaseBusinessDetailsModal: 'case-business', AddCasePaymentModal: 'case-payment', CaseNextStepModal: 'case-next-step',
+    CaseContactModal: 'case-contact', CaseBenefitsModal: 'case-benefits', VobRequestModal: 'case-vob-request', VobAnswerModal: 'case-vob-answer',
+  };
+  for (const [name, key] of Object.entries(keys)) {
+    const sheet = read(`src/app/sheets/${name}.tsx`);
+    assert.match(sheet, new RegExp(`<ScrollView key="${key}" contentContainerStyle=\\{styles\\.formContent\\} keyboardShouldPersistTaps="handled">`), `${name}: its own scroll view`);
+    assert.equal((sheet.match(/<ScrollView /g) || []).length, 1, `${name}: the one scroll view is the keyed one`);
+    // The native sheet itself is still the one the case file is in (iOS cannot present a second one over it).
+    assert.doesNotMatch(sheet, /<Modal key=/, `${name}: the sheet is not remounted`);
+  }
+  assert.equal(new Set(Object.values(keys)).size, Object.keys(keys).length, 'a different key each');
+  const file = read('src/app/sheets/CaseDetailModal.tsx');
+  assert.match(file, /<RememberedScrollView key="case-file" memory=\{caseFileScrollRef\} memoryKey=\{record\.id\} contentContainerStyle=\{styles\.modalContent\} keyboardShouldPersistTaps="handled">/);
+  assert.doesNotMatch(file, /<ScrollView /, 'the case file has no scroll view that a form could inherit');
+  // Still one native sheet, its contents swapped: every form is returned in place of the file.
+  assert.match(file, /if \(benefitsForm\) return CaseBenefitsModal\(app, activeCase\);\s*if \(vobForm\) return VobRequestModal\(app, activeCase\);\s*if \(vobAnswerForm\) return VobAnswerModal\(app, activeCase\);/);
+  const remembered = read('src/app/components/RememberedScrollView.tsx');
+  assert.match(remembered, /const startY = useRef\(memory\.current\.key === memoryKey \? memory\.current\.y : 0\)\.current;/, 'only a place saved for this case is restored');
+  assert.match(remembered, /if \(restored\.current\) memory\.current = \{ key: memoryKey, y: event\.nativeEvent\.contentOffset\.y \};/);
+  assert.match(remembered, /if \(!restored\.current && height > 0\) \{\s*restored\.current = true;\s*view\.current\?\.scrollTo\(\{ y: startY, animated: false \}\);/);
+  // A case file opens at the top; the place is kept only while that file is open.
+  assert.match(body('openCase'), /caseFileScrollRef\.current = \{ key: caseId, y: 0 \};/);
+  assert.match(body('closeCase'), /caseFileScrollRef\.current = \{ key: '', y: 0 \};/);
+  // The forms' fields live in the model, so a new scroll view loses nothing typed.
+  for (const form of ['benefitsForm', 'vobForm', 'vobAnswerForm', 'caseContactForm', 'caseEditForm', 'caseBusinessForm', 'casePaymentForm']) {
+    assert.match(app, new RegExp(`const \\[${form}, set\\w+\\] = useState`), `${form} is model state`);
+  }
+});
+
+check('two inputs side by side fit a phone-width screen', () => {
+  const lead = read('src/lib/NewLeadSheet.tsx');
+  assert.match(lead, /rowInput: \{ flex: 1, minWidth: 0 \},/);
+  assert.equal((lead.match(/style=\{\[styles\.input, styles\.rowInput\]\}/g) || []).length, 2, 'both inputs of "Calling about"');
+  assert.doesNotMatch(lead, /<TextInput\s+style=\{\[styles\.input, styles\.flex\]\}/, 'no input in a row that cannot shrink');
+  // The search boxes (an icon and an input in a row), the new one on "Which case is this for?" included.
+  assert.match(app, /searchInput: \{ flex: 1, minWidth: 0,/);
+  assert.match(read('src/app/sheets/AttachCaseSheet.tsx'), /style=\{styles\.searchInput\}/);
+  assert.match(app, /timeInputField: \{ flex: 1, minWidth: 0 \},/);
+});
+
+check('regional plans can be entered on a new case, and filtered by in the Directory', () => {
+  assert.equal(data.stateCodeInText('Lindqvist family, OR'), 'OR');
+  assert.equal(data.stateCodeInText('Lindqvist family in Oregon'), 'OR');
+  assert.equal(data.stateCodeInText('Lindqvist family, or a cousin'), 'ANY', 'a state code is capitals, as "Find programs" reads it');
+  assert.equal(data.stateCodeInText('Lindqvist family'), 'ANY');
+  const oregon = data.insuranceProvidersForState('OR');
+  assert.ok(oregon.includes('Regence BlueCross BlueShield of Oregon'));
+  assert.ok(!data.insuranceProvidersForState('ANY').some((plan) => /Regence/.test(plan)), 'with no state only the national plans are listed');
+  const benefits = read('src/app/sheets/CaseBenefitsModal.tsx');
+  assert.match(benefits, /const hintedState = linked\?\.state && linked\.state !== 'ANY' \? linked\.state : stateCodeInText\(`\$\{record\.title\} \$\{record\.summary\}`\);\s*const planState = benefitsForm\.planState \?\? hintedState;\s*const carriers = insuranceProvidersForState\(planState\)\.filter\(\(plan\) => plan !== 'Cash pay'\);/);
+  assert.match(benefits, /onChange=\{\(next\) => setBenefitsForm\(\(current\) => \(current \? \{ \.\.\.current, planState: next \} : current\)\)\}\s*options=\{\[\{ label: 'Not set: national plans only', value: 'ANY' \}, \.\.\.stateOptions\.map\(\(state\) => \(\{ label: state\.name, value: state\.code \}\)\)\]\}/, 'the state can be picked in the form');
+  assert.match(benefits, /\.\.\.\(benefitsForm\.carrier && !carriers\.includes\(benefitsForm\.carrier\) \? \[\{ label: benefitsForm\.carrier, value: benefitsForm\.carrier \}\] : \[\]\),/, 'a carrier already chosen stays in the list when the state changes');
+  // The Directory's "Takes plan": the national plans, then whatever else a partner lists.
+  const national = data.nationalInsuranceProviders.filter((plan) => plan !== 'Cash pay');
+  const partners = [
+    { insurance: ['Cash pay', 'Aetna', 'Regence BlueCross BlueShield of Oregon'], insuranceNetworks: {} },
+    { insurance: ['Moda Health'], insuranceNetworks: { 'PacificSource Health Plans': ['In-network'] } },
+    { insurance: [] },
+  ];
+  assert.deepEqual(data.plansPartnersTake(partners), [...national, 'Moda Health', 'PacificSource Health Plans', 'Regence BlueCross BlueShield of Oregon']);
+  assert.deepEqual(data.plansPartnersTake([]), national, 'no partner lists one: the national plans only');
+  assert.ok(!data.plansPartnersTake(partners).includes('Cash pay'));
+  assert.match(read('src/app/screens/DirectoryScreen.tsx'), /options=\{\[\{ label: 'Any plan', value: '' \}, \.\.\.plansPartnersTake\(partners\)\.map\(\(plan\) => \(\{ label: plan, value: plan \}\)\)\]\}/);
+});
+
+check('two referrals for one family are told apart, and an admit ends the placement', () => {
+  // The admit check names its program wherever it is shown; the saved title is unchanged.
+  assert.equal(todayLib.ADMIT_CHECK_TITLE, 'Check in — did they admit?');
+  assert.equal(todayLib.admitCheckTitle('Check in — did they admit?', 'Cedar House'), 'Check in — did they admit at Cedar House?');
+  assert.equal(todayLib.admitCheckTitle('Check in — did they admit?', ''), 'Check in — did they admit?');
+  assert.equal(todayLib.admitCheckTitle('Call the family back', 'Cedar House'), 'Call the family back', 'any other step keeps its title');
+  assert.match(app, /title: 'Check in — did they admit\?',/, 'the title that is saved is the one the helper knows');
+  const followUp = (id, partnerId) => ({ id, title: 'Check in — did they admit?', dueOn: '2026-11-30', status: 'open', note: '', kind: 'follow_up', partnerId, referralId: `r-${id}`, caseId: 'c1' });
+  const rows = [followUp('a', 'p1'), followUp('b', 'p2')].map((item) => todayLib.followUpToCard(item, NOW, { caseTitle: 'Marlow family', partnerName: item.partnerId === 'p1' ? 'Cedar House' : 'Juniper Ridge' }).title);
+  assert.deepEqual(rows, ['Check in — did they admit at Cedar House?', 'Check in — did they admit at Juniper Ridge?'], 'two rows on Today, two different titles');
+  assert.match(read('src/app/sheets/CaseDetailModal.tsx'), /\{admitCheckTitle\(followUp\.title, followUp\.referralId && followUp\.partnerId \? partnerById\.get\(followUp\.partnerId\)\?\.organization : undefined\)\}/);
+  const outcome = read('src/app/sheets/OutcomeCaptureModal.tsx');
+  assert.match(outcome, /\{admitCheckTitle\(outcomeFollowUp\.title, admitProgram\)\}/);
+  assert.match(outcome, /\{admitProgram \? `DID THEY ADMIT AT \$\{admitProgram\.toUpperCase\(\)\}\?` : 'DID THEY ADMIT\?'\}/);
+
+  // One family, referred to Cedar House (p1) and then to Juniper Ridge (p2, the match's own referral).
+  const cases = [kase('c1', { matchProfileId: 'm1' })];
+  const matches = [match('m1', { status: 'Referred', assignedPartnerId: 'p2', referralId: 'r2' })];
+  const referral = (id, partnerId, extra = {}) => ({ id, partnerId, direction: 'Outbound', date: '2026-11-10', clientLabel: 'M.F.', outcome: 'Introduced', note: '', caseId: 'c1', matchProfileId: 'm1', ...extra });
+  const programName = (id) => ({ p1: 'Cedar House', p2: 'Juniper Ridge' })[id];
+  const placementOf = (referrals) => hub.buildCasePlacements({ cases, matches, referrals, requests: [], programName }).get('c1');
+  const progress = (referrals) => hub.placementsInProgress({ cases, placements: hub.buildCasePlacements({ cases, matches, referrals, requests: [], programName }), now: NOW }).map((row) => row.status);
+  const both = [referral('r1', 'p1'), referral('r2', 'p2', { date: '2026-11-20' })];
+  assert.equal(placementOf(both).status, 'Referred to Juniper Ridge');
+  assert.deepEqual(progress(both), ['Referred to Juniper Ridge']);
+  // Cedar House says they admitted: the line no longer names the other program, and the case leaves "Placements in progress".
+  const admitted = [referral('r1', 'p1', { admitted: true }), referral('r2', 'p2', { date: '2026-11-20' })];
+  assert.equal(placementOf(admitted).status, 'Admitted at Cedar House');
+  assert.equal(placementOf(admitted).admitted, true);
+  assert.equal(placementOf(admitted).referral.id, 'r1');
+  assert.deepEqual(progress(admitted), []);
+  // The match's own referral was answered "no": the line follows the one still open.
+  const oneLeft = [referral('r1', 'p1'), referral('r2', 'p2', { date: '2026-11-20', admitted: false })];
+  assert.equal(placementOf(oneLeft).status, 'Referred to Cedar House');
+  assert.deepEqual(progress(oneLeft), ['Referred to Cedar House']);
+  // Both answered "no": still being placed, under the match's own program.
+  const none = [referral('r1', 'p1', { admitted: false }), referral('r2', 'p2', { date: '2026-11-20', admitted: false })];
+  assert.equal(placementOf(none).status, 'Referred to Juniper Ridge');
+  assert.deepEqual(progress(none), ['Referred to Juniper Ridge']);
+  // An inbound referral, or another family's, never decides it.
+  assert.equal(placementOf([referral('r2', 'p2'), referral('in', 'p1', { direction: 'Inbound', admitted: true }), referral('other', 'p1', { caseId: 'c9', matchProfileId: 'm9', admitted: true })]).admitted, false);
+});
+
+check('Assign & refer from a case’s match lands back on the case file', () => {
+  const add = body('addReferral');
+  assert.match(add, /const backToCase = activeReferralMatchId && tab === 'match' && matchForReferral \? caseIdForMatch\(matchForReferral, cases\) : null;\s*let refused = false;\s*if \(backToCase\) \{\s*setTab\(matchOrigin\);\s*afterSheetCloses\(\(\) => \{ if \(!refused\) openCase\(backToCase\); \}\);\s*\} else if \(activeReferralMatchId\) \{\s*setTab\('referrals'\);\s*\}/);
+  // A refused assignment: the case file closes again (or never opens) and the form comes back over the Match screen.
+  assert.match(add, /refused = true;\s*if \(backToCase && activeCaseIdRef\.current === backToCase\) closeCase\(\);/);
+  assert.match(add, /if \(previousReferralUi\.showAddReferral\) afterSheetCloses\(\(\) => setShowAddReferral\(true\)\);/);
+  // The form stays on that case's match either way (never the next family's).
+  assert.doesNotMatch(add, /loadReferralMatch|startNewReferralMatch|applyMatchToForm/);
+  assert.match(read('docs/CASE_HUB.md'), /After Assign &\s+refer the app is back on the case file/);
+});
+
+check('what was only how the last account left its screens does not carry to the next', () => {
+  const reset = app.slice(app.indexOf('const resetAccountState = useCallback('), app.indexOf('}, [applySnapshot]);', app.indexOf('const resetAccountState = useCallback(')));
+  for (const call of ["setShowHomeMore(false);", "setShowClosedCases(false);", "setSearch('');", "setDirectoryType('All');", "setDirectoryPlan('');", "setBedFilterOn(false);", "setBedFor('any');", "setTimelineDraft('');", "setCaseNextStepCaseId(null);", "setCaseSearch('');", "setReferralSearch('');", "setReferralDirectionFilter('All');"]) {
+    assert.ok(reset.includes(call), `the reset runs ${call}`);
+  }
+});
+
+check('words fit the platform, counts fit their number, and nothing is said twice', () => {
+  // A browser is never told about iOS, Messages, Mail or a native share sheet.
+  const webLines = [
+    platformCopy.packetShareHint('web'), platformCopy.packetConfirmLine('web'),
+    platformCopy.outreachSendLabel('text', 'web'), platformCopy.outreachSendLabel('email', 'web'),
+    platformCopy.outreachSendLine('text', 'web'), platformCopy.outreachSendLine('email', 'web'),
+    platformCopy.outreachUnknownLine('text', 'web'), platformCopy.outreachUnknownLine('email', 'web'),
+  ];
+  for (const line of webLines) assert.doesNotMatch(line, /\biOS\b|Messages|\bMail\b|native share sheet|share sheet/, line);
+  assert.equal(platformCopy.outreachSendLabel('text', 'ios'), 'Open in Messages');
+  assert.equal(platformCopy.outreachSendLabel('email', 'ios'), 'Open in Mail');
+  assert.equal(platformCopy.outreachSendLabel('text', 'web'), 'Copy the text', 'a browser copies the text; it cannot send one');
+  assert.match(platformCopy.packetConfirmLine('ios'), /^iOS can’t always tell us whether the packet actually went out\./);
+  assert.match(platformCopy.packetConfirmLine('web'), /^A browser can’t tell us whether the packet actually went out\./);
+  assert.match(read('src/app/sheets/PacketComposeModal.tsx'), /\{packetShareHint\(Platform\.OS\)\}/);
+  assert.match(read('src/app/sheets/PacketSendConfirmModal.tsx'), /\{packetConfirmLine\(Platform\.OS\)\}/);
+  const outreach = read('src/lib/OutreachSheet.tsx');
+  assert.doesNotMatch(outreach, /'Open in Messages'|You send it from \$\{|'Messages' : 'Your mail app'/, 'the sheet asks platform-copy for its words');
+  assert.match(outreach, /outreachSendLabel\('text', Platform\.OS\)/);
+
+  // Counts.
+  assert.equal(data.countOf(1, 'case'), '1 case');
+  assert.equal(data.countOf(0, 'case'), '0 cases');
+  assert.equal(data.countOf(2, 'RESULT', 'RESULTS'), '2 RESULTS');
+  assert.equal(data.countOf(1, 'RESULT', 'RESULTS'), '1 RESULT');
+  assert.equal(data.countOf(1, 'person or program', 'people and programs'), '1 person or program');
+  assert.equal(data.countOf(3, 'person or program', 'people and programs'), '3 people and programs');
+  const directory = read('src/app/screens/DirectoryScreen.tsx');
+  assert.match(directory, /\{countOf\(directoryPartners\.length, 'RESULT', 'RESULTS'\)\}/);
+  assert.doesNotMatch(directory, /\.length\} (RESULTS|people and programs)/);
+  assert.match(read('src/app/screens/ReferralsScreen.tsx'), /\{countOf\(filteredReferrals\.length, 'record'\)\}/);
+  const dashboard = read('src/lib/BusinessDashboard.tsx');
+  assert.doesNotMatch(dashboard, /\} (new |active )?cases\b/, 'no bare "N cases" on the dashboard');
+  assert.match(dashboard, /\{countOf\(step\.value, 'case'\)\}/);
+
+  // Said once.
+  assert.match(read('src/lib/FamilyCostPanel.tsx'), /<Text style=\{styles\.footnote\}>\{ESTIMATE_FOOTNOTE\}<\/Text>/);
+  assert.doesNotMatch(read('src/lib/FamilyCostPanel.tsx'), /\{ESTIMATE_LABEL\}\. \{ESTIMATE_FOOTNOTE\}/, 'not "Estimate, not a quote. Estimates, not quotes: ..."');
+  assert.match(read('src/lib/PlacementCompare.tsx'), /\{cost \? <Text style=\{styles\.familyCost\}>\{cost\}<\/Text> : null\}/);
+  assert.doesNotMatch(read('src/lib/PlacementCompare.tsx'), /Family's estimate: \{cost\}/, 'not "Family’s estimate: Est. family cost ..."');
+  assert.equal(todayLib.doneCardLine('Henderson family', 'Henderson family'), 'Henderson family', 'a card titled by its case is not followed by the case again');
+  assert.equal(todayLib.doneCardLine('Call the family back', 'Henderson family'), 'Call the family back — Henderson family');
+  assert.equal(todayLib.doneCardLine('Cedar House', undefined), 'Cedar House');
+  assert.match(read('src/app/sheets/DoneSheet.tsx'), /\{doneCardLine\(doneCard\.title, doneCard\.context\.caseTitle \|\| doneCard\.context\.partnerName\)\}/);
+
+  // The shared Directory never offers the practice its own listing to add.
+  const shared = read('src/lib/GlobalDirectoryScreen.tsx');
+  assert.match(shared, /fetchOrgDirectoryProfile\(\)\s*\.then\(\(next\) => \{ if \(active\) setOwnListingId\(next\.profile\?\.id \?\? null\); \}\)/);
+  assert.match(shared, /\{listing\.id === ownListingId \? \(\s*<View style=\{styles\.importedBadge\}><Text style=\{styles\.importedText\}>Your practice’s listing<\/Text><\/View>\s*\) : imported \? \(/);
+
+  // Buttons say they are buttons, and the "+" on Home never sits over the end of the last row.
+  assert.match(directory, /<TouchableOpacity accessibilityRole="button" accessibilityLabel="Add a person or program to your network" style=\{styles\.addButton\} onPress=\{openNewPartner\}>/);
+  assert.match(read('src/app/screens/CasesScreen.tsx'), /<TouchableOpacity accessibilityRole="button" accessibilityLabel="New case" style=\{styles\.addButton\} onPress=\{openNewCaseForm\}>/);
+  const home = read('src/app/screens/HomeScreen.tsx');
+  assert.match(home, /<TouchableOpacity accessibilityRole="button" accessibilityLabel="Quick add — I need to" onPress=\{\(\) => setShowQuickAdd\(true\)\} style=\{styles\.fab\}>/);
+  assert.match(home, /contentContainerStyle=\{\[styles\.scrollContent, styles\.scrollContentUnderFab\]\}/);
+  const fab = app.match(/fab: \{ position: 'absolute', right: 18, bottom: (\d+), width: 54, height: (\d+),/);
+  const under = app.match(/scrollContentUnderFab: \{ paddingBottom: (\d+) \},/);
+  assert.ok(fab && under && Number(under[1]) >= Number(fab[1]) + Number(fab[2]) + 12, 'the list can scroll its last row clear of the button');
 });
 
 check('the test runs with the others, and the change is written down', () => {

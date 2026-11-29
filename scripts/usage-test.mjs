@@ -638,7 +638,8 @@ const WIRING = [
   ['partner_added', 'App.tsx', null, /onImported=\{\(importedPartner, _globalId, initiatingUserId\) => \{\s*if \(activeUserIdRef\.current !== initiatingUserId\) return;\s*(\/\/[^\n]*\n\s*)*countUse\('partner_added'\);/],
   ['partners_imported', 'App.tsx', null, /onImported=\{\(result\) => \{\s*(\/\/[^\n]*\n\s*)*if \(result\.added \|\| result\.linked\) countUse\('partners_imported'\);/],
   // After the question about changes not saved (keepOrDropEdits): a start that was cancelled there is not counted, and one that goes ahead is counted once.
-  ['match_started', `${MODEL}/match.ts`, 'startMatchForCase', /^function startMatchForCase\([^)]*\) \{\s*const existing = matchForCase\(record, referralMatches\);\s*if \(keepOrDropEdits\([^\n]*\)\) return;\s*countUse\('match_started'\);/],
+  // In startMatchForCase only a NEW match is a start: opening the case's saved match again (or a new one still being typed) returns before the count.
+  ['match_started', `${MODEL}/match.ts`, 'startMatchForCase', /if \(existing \|\| unsavedForCase\) \{[\s\S]{0,260}?return;\s*\}[\s\S]{0,1400}?countUse\('match_started'\);\s*applyMatchToForm\(null\); \/\/ nothing carried over from the previous family/],
   ['match_started', `${MODEL}/match.ts`, 'openQuickMatch', /^function openQuickMatch\(\) \{\s*if \(keepOrDropEdits\([^\n]*\)\) return;\s*countUse\('match_started'\);/],
   ['match_started', `${MODEL}/match.ts`, 'startNewReferralMatch', /^function startNewReferralMatch\(\) \{\s*countUse\('match_started'\);/],
   ['match_saved', `${MODEL}/match.ts`, 'saveCurrentReferralMatch', /const saved = await settleOptimisticWrite\([\s\S]*?'The match',\s*\);\s*if \(saved\) countUse\('match_saved'\);\s*return saved \? referralMatch : null;/],
@@ -714,6 +715,12 @@ for (const file of ['src/lib/MatchExplanationSheet.tsx', 'src/lib/GlobalDirector
   assert.equal((read(file).match(/const countedOpenRef = useRef\(false\);/g) || []).length, 1, `${file}: one once-per-open mark`);
 }
 // Match starts: from a case, Quick match, and "Start over" (which is startNewReferralMatch and nothing else).
+{
+  const start = fn(read(`${MODEL}/match.ts`), 'startMatchForCase');
+  const reopened = start.slice(start.indexOf('if (existing || unsavedForCase) {'), start.indexOf("countUse('match_started');"));
+  assert.match(reopened, /setTab\('match'\);\s*closeCase\(\);\s*return;\s*\}/, 'a saved match opened again leaves before the count');
+  assert.doesNotMatch(start.slice(0, start.indexOf('if (existing || unsavedForCase) {')), /countUse\(/, 'nothing is counted before it is known to be a new match');
+}
 const matchModel = read(`${MODEL}/match.ts`);
 assert.match(fn(matchModel, 'clearQuickMatch'), /^function clearQuickMatch\(\) \{\s*startNewReferralMatch\(\);\s*\}/);
 assert.equal((codeOf(read('App.tsx') + walk('src/app').map(read).join('\n')).match(/\bstartNewReferralMatch\(\)/g) || []).length, 2, 'startNewReferralMatch is declared once and called once, by Start over');

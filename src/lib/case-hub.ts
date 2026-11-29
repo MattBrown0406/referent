@@ -56,6 +56,27 @@ export function matchStatusLine(match: Pick<ReferralMatch, 'status'>, programNam
   return programName ? `Referred to ${programName}` : 'Referred';
 }
 
+/**
+ * The referral a case's placement line is about, among the family's
+ * outbound referrals (on the case, or made from its match): the one that
+ * admitted; else the one still waiting for its answer (the match's own
+ * first, then the newest); else the match's own.
+ */
+export function placementReferral(
+  match: Pick<ReferralMatch, 'id' | 'referralId'>,
+  caseId: string,
+  referrals: Referral[],
+): { referral: Referral | null; admitted: boolean } {
+  const family = referrals
+    .filter((item) => item.direction === 'Outbound' && (item.caseId === caseId || item.matchProfileId === match.id || item.id === match.referralId))
+    .sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
+  const admitted = family.find((item) => item.admitted === true);
+  if (admitted) return { referral: admitted, admitted: true };
+  const own = family.find((item) => item.id === match.referralId) ?? null;
+  const waiting = (own && own.admitted == null ? own : null) ?? family.find((item) => item.admitted == null) ?? null;
+  return { referral: waiting ?? own, admitted: false };
+}
+
 /** Level, payment and state of a saved match, in that order. */
 export function matchCriteriaLine(match: Pick<ReferralMatch, 'levelOfCare' | 'insurance' | 'state'>): string {
   return [
@@ -75,12 +96,14 @@ export function answersLine(view: PlacementRequestView, now: Date): string {
 export type CasePlacement = {
   caseId: string;
   match: ReferralMatch;
-  /** "Matching" or "Referred to <program>". */
+  /** "Matching", "Referred to <program>", or "Admitted at <program>". */
   status: string;
   /** Level, payment, state. */
   criteria: string;
-  /** The referral a Referred match was assigned through (packet and admit state), when it is loaded. */
+  /** The referral the status line is about (placementReferral), when it is loaded. */
   referral: Referral | null;
+  /** A program has said the client admitted: the placement is done. */
+  admitted: boolean;
   /** The newest placement request for the match, if any. */
   request: PlacementRequestView | null;
 };
@@ -95,16 +118,22 @@ export function buildCasePlacements(input: {
 }): Map<string, CasePlacement> {
   const result = new Map<string, CasePlacement>();
   if (!input.matches.length) return result;
-  const referralById = new Map(input.referrals.map((item) => [item.id, item]));
   for (const record of input.cases) {
     const match = matchForCase(record, input.matches);
     if (!match) continue;
+    // With two referrals for one family the line follows the one that
+    // admitted, else the one still open: never a program the family did not
+    // go to once another has said they admitted.
+    const { referral, admitted } = placementReferral(match, record.id, input.referrals);
+    const programId = referral?.partnerId || match.assignedPartnerId;
+    const program = programId ? input.programName(programId) : undefined;
     result.set(record.id, {
       caseId: record.id,
       match,
-      status: matchStatusLine(match, match.assignedPartnerId ? input.programName(match.assignedPartnerId) : undefined),
+      status: admitted ? (program ? `Admitted at ${program}` : 'Admitted') : matchStatusLine(match, program),
       criteria: matchCriteriaLine(match),
-      referral: match.referralId ? referralById.get(match.referralId) ?? null : null,
+      referral,
+      admitted,
       request: latestRequestForMatch(input.requests, match.id),
     });
   }
@@ -112,13 +141,12 @@ export function buildCasePlacements(input: {
 }
 
 /**
- * Still in progress: the case is open, and the match is being worked or was
- * referred and the program has not said the client admitted.
+ * Still in progress: the case is open, and no program has said the client
+ * admitted (any of the family's referrals, not only the newest).
  */
-export function placementInProgress(record: Pick<HubCase, 'status'>, placement: Pick<CasePlacement, 'match' | 'referral'>): boolean {
+export function placementInProgress(record: Pick<HubCase, 'status'>, placement: Pick<CasePlacement, 'admitted'>): boolean {
   if (ENDED_CASE_STATUSES.includes(record.status)) return false;
-  if (placement.match.status === 'Referred') return placement.referral?.admitted !== true;
-  return true;
+  return !placement.admitted;
 }
 
 export type PlacementRow = {
@@ -164,6 +192,29 @@ export function referralStateLine(referral: Pick<Referral, 'direction' | 'packet
   if (referral.admitted === true) return `${packet} · Admitted`;
   if (referral.admitted === false) return `${packet} · Did not admit`;
   return referral.direction === 'Outbound' ? `${packet} · Waiting on the admit answer` : packet;
+}
+
+// Words too small to stand for a family in a label.
+const LABEL_SMALL_WORDS = new Set(['the', 'a', 'an', 'and', 'of', 'for', 're', 'mr', 'mrs', 'ms', 'dr']);
+
+/**
+ * The label a new match starts with when it is opened from a case: initials
+ * from the start of the case's title, never the title itself. The label is
+ * printed in both copies of the packet ("Placement recommendation — <label>")
+ * and on referral rows, so a title such as "Marlow family — daughter Quinn,
+ * 27" must not become it: that gives "M.F.". The practitioner can change it.
+ * Only what comes before the first dash, comma or bracket is read (what
+ * follows is usually who the case is about), and at most three words.
+ */
+export function matchLabelFromCaseTitle(title: string): string {
+  const initials = (text: string) => text
+    .split(/[^\p{L}]+/u)
+    .filter((word) => word && !LABEL_SMALL_WORDS.has(word.toLowerCase()))
+    .slice(0, 3)
+    .map((word) => `${Array.from(word)[0].toUpperCase()}.`)
+    .join('');
+  const lead = title.split(/\s[—–-]\s|[—–,:;(/]/u)[0] ?? '';
+  return initials(lead) || initials(title);
 }
 
 /** Why "Which case is this for?" came up. */

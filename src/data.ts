@@ -324,6 +324,38 @@ export const medicaidPlansByState: Record<string, string[]> = {
   WY: ['Wyoming Medicaid'],
 };
 
+/**
+ * The state a piece of text names: a state code as a whole word in capitals
+ * ("Henderson family, OR") or a state's name. 'ANY' when it names none. The
+ * same reading "Find programs" gives a case's title and summary.
+ */
+export function stateCodeInText(text: string): string {
+  const lower = text.toLowerCase();
+  return stateOptions.find((state) => new RegExp(`\\b${state.code}\\b`).test(text) || lower.includes(state.name.toLowerCase()))?.code || 'ANY';
+}
+
+/**
+ * The Directory's "Takes plan" choices: the national plans, then every other
+ * plan at least one of the practice's partners lists (a state's regional or
+ * Medicaid plan such as Regence), A to Z. A plan nobody lists would only ever
+ * filter the list to nothing.
+ */
+export function plansPartnersTake(partners: Pick<Partner, 'insurance' | 'insuranceNetworks'>[]): string[] {
+  const national = nationalInsuranceProviders.filter((plan) => plan !== 'Cash pay');
+  const listed = new Set<string>();
+  for (const partner of partners) {
+    for (const plan of [...(partner.insurance || []), ...Object.keys(partner.insuranceNetworks || {})]) {
+      if (plan && plan !== 'Cash pay' && !national.includes(plan)) listed.add(plan);
+    }
+  }
+  return [...national, ...[...listed].sort((a, b) => a.localeCompare(b))];
+}
+
+/** "1 case", "3 cases": a count with its word, never "1 cases". */
+export function countOf(count: number, one: string, many = `${one}s`): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
 export function insuranceProvidersForState(stateCode: string) {
   const medicaid = stateCode === 'ANY' ? [] : medicaidPlansByState[stateCode] || [];
   const regional = stateCode === 'ANY' ? [] : regionalInsuranceByState[stateCode] || [];

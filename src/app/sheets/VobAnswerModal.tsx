@@ -26,7 +26,8 @@ export function VobAnswerModal(app: AppModel, record: CaseRecord) {
             <Text style={styles.modalHeaderTitle}>VOB answer</Text>
             <TouchableOpacity accessibilityRole="button" style={styles.modalHeaderAction} onPress={() => saveVobAnswer(record)} disabled={vobSaving}><Text style={[styles.saveText, vobSaving && { opacity: 0.45 }]}>Save</Text></TouchableOpacity>
           </View>
-          <ScrollView contentContainerStyle={styles.formContent} keyboardShouldPersistTaps="handled">
+          {/* Its own scroll view (the key): it shares one native sheet with the case file, and without a key it would open scrolled to wherever the case file was. */}
+          <ScrollView key="case-vob-answer" contentContainerStyle={styles.formContent} keyboardShouldPersistTaps="handled">
             <Text style={styles.formIntro}>{request.programName}, asked {shortDate(localDayOf(request.requestedAt))}. What did they say?</Text>
             <Text style={styles.fieldLabel}>STATUS</Text>
             <View style={[styles.wrapPills, { marginBottom: 14 }]}>

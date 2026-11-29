@@ -96,6 +96,10 @@ export type CaseBenefitsFormState = {
   // which fields the card filled, and where the card reads something other
   // than what the case already had (kept, and shown beside the reading).
   fromCard?: { filled: string[]; differences: CardDifference[]; cardCarrier: string; note: string };
+  // The state whose regional and Medicaid plans the carrier list offers,
+  // once picked here. Not saved: before it is picked the list follows the
+  // case's match, or a state named in the case's title or summary.
+  planState?: string;
 };
 
 export type VobRequestFormState = {

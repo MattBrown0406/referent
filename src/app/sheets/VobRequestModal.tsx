@@ -41,7 +41,8 @@ export function VobRequestModal(app: AppModel, record: CaseRecord) {
             <Text style={styles.modalHeaderTitle}>Request VOB</Text>
             <TouchableOpacity accessibilityRole="button" style={styles.modalHeaderAction} onPress={() => submitVobRequest(vobForm)}><Text style={styles.saveText}>Request</Text></TouchableOpacity>
           </View>
-          <ScrollView contentContainerStyle={styles.formContent} keyboardShouldPersistTaps="handled">
+          {/* Its own scroll view (the key): it shares one native sheet with the case file, and without a key it would open scrolled to wherever the case file was. */}
+          <ScrollView key="case-vob-request" contentContainerStyle={styles.formContent} keyboardShouldPersistTaps="handled">
             <Text style={styles.formIntro}>
               {plan?.carrier
                 ? `Partners that report taking ${plan.carrier} are listed first. The label is what each program says about itself${serverAnswered ? '' : ' (checking the directory)'}; the VOB is how you find out for sure.`

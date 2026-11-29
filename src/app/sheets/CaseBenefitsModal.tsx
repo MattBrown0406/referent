@@ -1,5 +1,5 @@
 import { KeyboardAvoidingView, Modal, Platform, SafeAreaView, ScrollView, Text, TouchableOpacity, View } from 'react-native';
-import { insuranceProvidersForState } from '../../data';
+import { insuranceProvidersForState, stateCodeInText, stateOptions } from '../../data';
 import { type SubscriberRelationship, SUBSCRIBER_RELATIONSHIPS, memberIdLast4 } from '../../lib/insurance';
 import { NETWORK_BENEFIT_FIELDS, TRISTATE_OPTIONS } from '../../lib/family-cost-form';
 import { CaseRecord } from '../../lib/cases';
@@ -15,7 +15,13 @@ export function CaseBenefitsModal(app: AppModel, record: CaseRecord) {
   if (!benefitsForm) return null;
   const close = () => setBenefitsForm(null);
   const linked = referralMatches.find((item) => item.id === record.matchProfileId) || referralMatches.find((item) => item.caseId === record.id);
-  const carriers = insuranceProvidersForState(linked?.state || 'ANY').filter((plan) => plan !== 'Cash pay');
+  // Regional and Medicaid plans are listed by state. The state is the one
+  // picked here, else the case's match, else a state the case's title or
+  // summary names; so a new case's plan (a Regence family in Oregon) can be
+  // entered before any match exists.
+  const hintedState = linked?.state && linked.state !== 'ANY' ? linked.state : stateCodeInText(`${record.title} ${record.summary}`);
+  const planState = benefitsForm.planState ?? hintedState;
+  const carriers = insuranceProvidersForState(planState).filter((plan) => plan !== 'Cash pay');
   const carrierOptions = [
     { label: 'Not set', value: '' },
     ...(benefitsForm.carrier && !carriers.includes(benefitsForm.carrier) ? [{ label: benefitsForm.carrier, value: benefitsForm.carrier }] : []),
@@ -31,7 +37,8 @@ export function CaseBenefitsModal(app: AppModel, record: CaseRecord) {
             <Text style={styles.modalHeaderTitle}>Insurance plan</Text>
             <TouchableOpacity accessibilityRole="button" style={styles.modalHeaderAction} onPress={() => saveBenefits(record)}><Text style={styles.saveText}>Save</Text></TouchableOpacity>
           </View>
-          <ScrollView contentContainerStyle={styles.formContent} keyboardShouldPersistTaps="handled">
+          {/* Its own scroll view (the key): it shares one native sheet with the case file, and without a key it would open scrolled to wherever the case file was. */}
+          <ScrollView key="case-benefits" contentContainerStyle={styles.formContent} keyboardShouldPersistTaps="handled">
             <Text style={styles.formIntro}>Just enough to ask a program for a VOB{benefitCostsAvailable ? ', and the plan’s numbers for an estimate of what the family would pay' : ''}. Only the last four of the member id are kept; no date of birth, no SSN. Keep the card photo under Documents.</Text>
             {benefitsForm.fromCard ? (
               <View style={styles.cardReadNotice} accessibilityRole="summary">
@@ -59,6 +66,13 @@ export function CaseBenefitsModal(app: AppModel, record: CaseRecord) {
                 {benefitsForm.fromCard.note ? <Text style={styles.cardReadText}>Unclear: {benefitsForm.fromCard.note}</Text> : null}
               </View>
             ) : null}
+            <DropdownField
+              label="FAMILY’S STATE (FOR ITS REGIONAL PLANS)"
+              value={planState}
+              icon="location-outline"
+              onChange={(next) => setBenefitsForm((current) => (current ? { ...current, planState: next } : current))}
+              options={[{ label: 'Not set: national plans only', value: 'ANY' }, ...stateOptions.map((state) => ({ label: state.name, value: state.code }))]}
+            />
             <DropdownField label="CARRIER" value={benefitsForm.carrier} icon="shield-checkmark-outline" onChange={(carrier) => setBenefitsForm((current) => (current ? { ...current, carrier } : current))} options={carrierOptions} />
             <FormField label="PLAN NAME (OPTIONAL)" value={benefitsForm.planName} onChangeText={(planName) => setBenefitsForm((current) => (current ? { ...current, planName } : current))} placeholder="PPO Choice, HMO, Medicaid plan name" />
             <FormField label="MEMBER ID, LAST FOUR ONLY" value={benefitsForm.memberIdLast4} onChangeText={(value) => setBenefitsForm((current) => (current ? { ...current, memberIdLast4: memberIdLast4(value) } : current))} placeholder="1234" />

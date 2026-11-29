@@ -1,5 +1,5 @@
 import { Modal } from 'react-native';
-import { insuranceProvidersForState } from '../../data';
+import { insuranceProvidersForState, stateCodeInText } from '../../data';
 import FamilyAssessmentSheet from '../../lib/FamilyAssessmentSheet';
 import { pathLabel } from '../../lib/level-of-care';
 import { CaseRecord } from '../../lib/cases';
@@ -17,7 +17,9 @@ export function FamilyAssessmentModal(app: AppModel, record: CaseRecord) {
   const primary = primaryContactByCase.get(record.id);
   // The Benefits form's carrier list for this case, for reading the card.
   const linked = referralMatches.find((item) => item.id === record.matchProfileId) || referralMatches.find((item) => item.caseId === record.id);
-  const carriers = insuranceProvidersForState(linked?.state || 'ANY').filter((plan) => plan !== 'Cash pay');
+  // As the Benefits form lists them: the match's state, else a state the case's title or summary names.
+  const planState = linked?.state && linked.state !== 'ANY' ? linked.state : stateCodeInText(`${record.title} ${record.summary}`);
+  const carriers = insuranceProvidersForState(planState).filter((plan) => plan !== 'Cash pay');
   return (
     <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setFamilyAssessmentCaseId(null)}>
       <FamilyAssessmentSheet

@@ -217,7 +217,8 @@ export function useSnapshotSync(
   const {
     cases, setCases, setActiveCaseId, setAllCaseContacts, setOutreach, setCaseEvents, setCaseDocuments, setCaseListSource, setCaseFileSource,
     setShowNewCase, setClosedCaseLimit, setCaseSearch, setCaseSearchResults, setPendingCaseMatchId, setCaseForm, setCaseContactForm, setCaseEditForm,
-    setCaseBusinessForm, setCasePaymentForm, setQuickNoteContact, setDocView, setCaseCloseLoopSaving, caseLoadGenerationRef,
+    setCaseBusinessForm, setCasePaymentForm, setQuickNoteContact, setDocView, setCaseCloseLoopSaving, caseLoadGenerationRef, pendingCaseFieldsRef,
+    setShowClosedCases, setTimelineDraft, setCaseNextStepCaseId,
   } = caseState;
   const {
     setBenefitsByCase, setVobsByCase, setBenefitsLoadedFor, setBenefitsForm, setVobForm, setVobAnswerForm, setCostDaysByCase,
@@ -228,14 +229,15 @@ export function useSnapshotSync(
   } = packetState;
   const { setShowHandoffs, setOutcomeFollowUp, setReferralForm, setReferralSearch, setReferralDirectionFilter, setReferralRowLimit } = referralState;
   const {
-    setShowOrgProfile, setOrgProfileForm, setOrgProfileExisting, setPartnerForm, setShowGlobalDirectory, setShowPartnerImport,
+    setShowOrgProfile, setOrgProfileForm, setOrgProfileExisting, setPartnerForm, setShowGlobalDirectory, setShowPartnerImport, setSearch,
+    setDirectoryType,
   } = directoryState;
   const {
     setShowBusinessDashboard, setShowWorkspace, setBusinessData, setBusinessLoading, setBusinessError, businessLoadGenerationRef,
   } = workspaceState;
   const {
     setTodayRowLimits, setPendingNotificationPartnerId, setPartnerSnoozes, setDoneCard, setNextStepCard, setDoneStatusPicker, setSnoozeCard,
-    setShowQuickAdd, setQuickAddForm, setContactPick, setTodayQuickNote, setTodayScopeChoice, setPendingNotificationCaseId,
+    setShowQuickAdd, setQuickAddForm, setContactPick, setTodayQuickNote, setTodayScopeChoice, setPendingNotificationCaseId, setShowHomeMore,
   } = todayState;
   const {
     setShowNewLead, setLeadRetries, setCaseRetries, setLeadSheetRetry, setCaseFormRetry, leadRetriesRef, caseRetriesRef, pendingLeadsLoadedForRef,
@@ -246,6 +248,7 @@ export function useSnapshotSync(
     setMatchInsurance, setMatchNetworkPreferences, setMatchState, setMatchBudget, setMatchTherapies, setMatchPopulation, setMatchLocationPreference,
     setMatchMustHave, setPlacementSheet, setPlacementCompareId, setPendingPlacementChoice, setAssessmentCaseId, setFamilyAssessmentCaseId,
     setLevelOfCareSeed, setMatchFromAnswers, setAttachCase, attachAfterNewCaseRef, compareReturnCaseRef, setMatchBaseline,
+    setBedFilterOn, setBedFor,
   } = matchFormState;
   const { setShowDayReview, setRecordingsWaiting, setDayReviewRecorder, recordingsWaitingRef } = recordings;
   const refreshBusiness = useCallback(async () => {
@@ -478,6 +481,8 @@ export function useSnapshotSync(
     setReferralRowLimit(LIST_ROWS_SHOWN);
     setTodayRowLimits({ overdue: TODAY_ROWS_SHOWN, needsNextStep: TODAY_ROWS_SHOWN, today: TODAY_ROWS_SHOWN, partnersDue: TODAY_ROWS_SHOWN });
     setActiveCaseId(null);
+    // Text still being typed into the previous account's case file is never saved under this one.
+    pendingCaseFieldsRef.current = null;
     setSelectedPartner(null);
     setTouchPartner(null);
     setTouchNote('');
@@ -529,6 +534,17 @@ export function useSnapshotSync(
     setShowQuickAdd(false);
     setCaseSearch('');
     setCaseSearchResults(null);
+    // What was only how the last account left its screens: sections opened,
+    // a search typed, a filter set, a note half written. None of it carries
+    // to the next account in the same browser or on the same phone.
+    setShowHomeMore(false);
+    setShowClosedCases(false);
+    setSearch('');
+    setDirectoryType('All');
+    setBedFilterOn(false);
+    setBedFor('any');
+    setTimelineDraft('');
+    setCaseNextStepCaseId(null);
     setOutcomeFollowUp(null);
     setDocView(null);
     setShowNewLead(false);

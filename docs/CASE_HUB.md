@@ -30,7 +30,7 @@ ranking (`docs/MATCHING.md`). The screen now says which case it is for
 **A case with no match.** Open the case. The Placement card says "No match
 saved for this case yet" under a green **Find programs** button. Tap it: the
 case file closes and the Match screen opens, titled "Programs for <case>",
-already filled in from the case (its title as the label, the state named in
+already filled in from the case (initials from its title as the label, the state named in
 the case, the plan on Benefits or a cash budget in the summary). Check the
 fields, tap **Save match** (or go straight to Ask programs / Send packet /
 Assign & refer, which save first). **Back to case** reopens the case file.
@@ -102,7 +102,27 @@ attached or removed automatically, and no migration touches these rows.
 - **The form starts blank at sign-in and launch.** It used to load the first
   active match for the Match tab; now each way in loads its own.
 - **After a packet or an assignment the form stays on that case's match**
-  (now Referred). It used to jump to the next family's match.
+  (now Referred). It used to jump to the next family's match. After Assign &
+  refer the app is back on the case file, whose Placement card reads
+  "Referred to <program>" (it used to land on the Referrals tab); a refused
+  assignment closes the file again and brings the form back over the Match
+  screen. After a packet the Match screen stays up.
+- **The label a match starts with is initials, never the case's title.**
+  The label is printed at the top of both packet copies and on referral
+  rows. "Find programs" on "Marlow family — daughter Quinn, 27" starts the
+  label as "M.F." (`matchLabelFromCaseTitle`: the words before the first
+  dash, comma or bracket, at most three); a quick match saved to a case with
+  no label typed gets the same. The practitioner can change it; a saved
+  match keeps the label it has. If the label still carries a name from the
+  case (its title or a contact's name) when the packet composer opens, the
+  composer shows "Reminder: keep labels de-identified" as a notice naming
+  the label (`labelCarriesCaseName`, `src/lib/identifying-text.ts`).
+  **Matt has not seen this default yet**: he may prefer another.
+- **With two referrals for one family**, each "did they admit?" row and the
+  outcome sheet name the program. The case's placement line follows the
+  referral still waiting for its answer, reads "Admitted at <program>" once
+  one says the client admitted, and the case then leaves Placements in
+  progress (`placementReferral`).
 - **Removing the match on screen** clears the form and returns to the case.
 - **Account switch:** the case being picked (with what was typed in its
   search box), a match waiting for a new case, the case to reopen after the
@@ -124,8 +144,8 @@ attached or removed automatically, and no migration touches these rows.
 - **Each screen has its own scroll view.** Home, Cases, Match and Referrals
   each start at the top when opened; a scroll position no longer carries
   from one to the next (`key={tab}` in `App.tsx`).
-- **Placements in progress** lists open cases whose match is Matching, or
-  Referred with no "admitted" answer yet. In a team's Mine view it keeps
+- **Placements in progress** lists open cases with a saved match and no
+  "admitted" answer yet on any of the family's referrals. In a team's Mine view it keeps
   cases assigned to you and unassigned ones.
 
 ## Where each old entry point goes
@@ -173,9 +193,10 @@ does now.
 - Tests: `scripts/case-hub-test.mjs` (in `npm test`).
 
 Usage counts (wired on `feat/wire-1.5`, `docs/USAGE_COUNTS.md`): a match
-start is counted in `startMatchForCase` (from a case), `openQuickMatch`
-(Home) and `startNewReferralMatch` ("Start over" on a quick match); a save
-is counted in `saveCurrentReferralMatch` only.
+start is counted in `startMatchForCase` (a NEW match for a case; opening the
+case's saved match again is not a start), `openQuickMatch` (Home) and
+`startNewReferralMatch` ("Start over" on a quick match); a save is counted
+in `saveCurrentReferralMatch` only.
 
 Sample workspace (wired on `feat/wire-1.5`, `docs/SAMPLE_WORKSPACE.md`):
 
@@ -248,6 +269,44 @@ Ten findings from the audit of this branch, each fixed with a check in
 
 Decided with this: Assign & refer between a sample case and a sample program
 stays blocked (`docs/SAMPLE_WORKSPACE.md`, decision 10).
+
+### From the signed-in browser test (local stack, 1280 and 390 wide)
+
+Fixed on the same branch, each with a check (section i of the test):
+
+- **Typed text lost in the case file (web).** Summary, Quoted and Paid saved
+  only in `onEndEditing`, which a browser never sends, and closing the file
+  saved ONE of them and dropped the rest. They save when the field is left
+  (blur as well), and closing, opening another case, backgrounding, and a
+  tab being hidden or closed save every one still pending
+  (`flushPendingCaseFields`, `src/lib/case-fields.ts`). Several at once go
+  under one save, in order, one timeline entry per changed amount.
+- **The match label named the family** (see Rules).
+- **Forms opened from the case file** (insurance plan, benefits check,
+  contact, payment...) each have their own scroll view, and the case file
+  comes back where it was (`RememberedScrollView`).
+- **New lead, "Calling about"**: the second input ran off a 390px screen.
+- **Regional plans** (Regence, Moda...): the Insurance plan form lists them
+  for the state of the case's match, a state named in the case's title or
+  summary, or one picked in the form; the Directory's "Takes plan" lists the
+  ones a partner of the practice takes.
+- **Two referrals for one family** (see Rules), **Assign & refer lands on
+  the case file** (see Rules).
+- **Screen leftovers on an account switch**: the "More" section on Home, the
+  closed-cases section, the Directory's search and category, the bed
+  filter and a note being typed are reset with the rest.
+- **Wording**: the share and send lines are worded for a browser when shown
+  in one (`src/lib/platform-copy.ts`); counts agree with their number
+  ("1 person or program", "1 RESULT", "1 case"); "Estimate, not a quote" and
+  "Family's estimate" are no longer said twice; a card's cost line names
+  the amount that is missing; the shared Directory marks the practice's own
+  listing instead of offering to add it; `match_started` counts new
+  matches only; the Add and New case buttons have a button role; Home's
+  list scrolls clear of the "+" button.
+
+Left as it is: a 48-hour follow-up made at 12:08 AM is due at 12:08 AM. The
+app has no rule for business hours to apply (`dueAfter` in
+`src/lib/outreach.ts` adds the hours and nothing else).
 
 ## Not checked on a device
 

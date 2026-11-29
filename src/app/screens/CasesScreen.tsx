@@ -87,7 +87,7 @@ export function CasesScreen({ app }: { app: AppModel }) {
             <AppIcon name="bar-chart-outline" size={18} color={COLORS.forest} />
             <Text style={styles.businessButtonText}>Business</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.addButton} onPress={openNewCaseForm}><AppIcon name="add" size={22} color={COLORS.white} /><Text style={styles.addButtonText}>New case</Text></TouchableOpacity>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="New case" style={styles.addButton} onPress={openNewCaseForm}><AppIcon name="add" size={22} color={COLORS.white} /><Text style={styles.addButtonText}>New case</Text></TouchableOpacity>
         </View>
       </View>
       <View style={styles.caseRevenueCard}>

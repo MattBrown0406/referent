@@ -19,6 +19,7 @@ import {
   updatePartner,
 } from '../../lib/store';
 import { countUse } from '../../lib/usage';
+import { caseIdForMatch } from '../../lib/case-hub';
 import { blockedForSample } from '../../lib/SampleGuardNotice';
 import { CaseEvent } from '../../lib/cases';
 import { LIST_ROWS_SHOWN, emptyReferral } from '../constants';
@@ -206,7 +207,7 @@ export function useReferralActions(
     setShowAddReferral, activeReferralMatchId, setActiveReferralMatchId, touchPartner, setTouchPartner, touchKind, setTouchKind, touchNote,
     setTouchNote, followUps, setFollowUps, scorecards,
   } = networkState;
-  const { setCaseEvents } = caseState;
+  const { cases, setCaseEvents, activeCaseIdRef } = caseState;
   const { placementReason } = packetState;
   const { referralForm, setReferralForm } = referralState;
   const {
@@ -216,7 +217,7 @@ export function useReferralActions(
     selectedMatchIdRef, matchBaseline, setMatchBaseline,
   } = matchFormState;
   const { settleOptimisticWrite, mutationSlotAvailable } = snapshotSync;
-  const { applyCaseEvent } = caseFile;
+  const { applyCaseEvent, openCase, closeCase } = caseFile;
   const {
     confirmDisclosedRelationship, licenseConcernFor, confirmLicenseConcern, buildPlacementDecision, placementRankFor, clearPendingPlacement,
   } = packetActions;
@@ -338,7 +339,18 @@ export function useReferralActions(
     if (overrideEvent) applyCaseEvent(overrideEvent);
     setShowAddReferral(false);
     setReferralForm(emptyReferral);
-    if (activeReferralMatchId) setTab('referrals');
+    // Where an assignment lands. From a case's Match screen: back on the case
+    // file, whose Placement card now reads "Referred to <program>" (the file
+    // opens once this sheet has closed). The Referrals tab is the landing
+    // only for a referral that was not started from a case's match.
+    const backToCase = activeReferralMatchId && tab === 'match' && matchForReferral ? caseIdForMatch(matchForReferral, cases) : null;
+    let refused = false;
+    if (backToCase) {
+      setTab(matchOrigin);
+      afterSheetCloses(() => { if (!refused) openCase(backToCase); });
+    } else if (activeReferralMatchId) {
+      setTab('referrals');
+    }
     setActiveReferralMatchId(null);
     const snapshot: Snapshot = { partners: nextPartners, referrals: nextReferrals, referralMatches: nextMatches, touches, followUps: nextFollowUps, scorecards };
     // The placement record is written after the assignment it describes.
@@ -370,6 +382,10 @@ export function useReferralActions(
         if (overrideEvent) setCaseEvents((current) => current.filter((item) => item.id !== overrideEvent.id));
         if (admitCheck) setFollowUps(followUps);
         setReferralForm(previousReferralUi.referralForm);
+        // The case file this assignment went back to closes again (or never
+        // opens): the form comes back over the Match screen it was sent from.
+        refused = true;
+        if (backToCase && activeCaseIdRef.current === backToCase) closeCase();
         // The form reopens once its sheet has finished closing and nothing
         // else is up (presenting during the dismissal freezes it on iOS).
         if (previousReferralUi.showAddReferral) afterSheetCloses(() => setShowAddReferral(true));

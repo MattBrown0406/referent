@@ -1,6 +1,7 @@
 import { KeyboardAvoidingView, Modal, Platform, SafeAreaView, ScrollView, Text, TouchableOpacity, View } from 'react-native';
 import { shortDate } from '../../data';
 import { checkInSchedule } from '../../lib/outcomes';
+import { admitCheckTitle } from '../../lib/today';
 import { localDateStamp } from '../helpers/dates';
 import { styles } from '../styles';
 import { COLORS } from '../theme';
@@ -67,6 +68,8 @@ export function OutcomeCaptureModal({ app }: { app: AppModel }) {
       </Modal>
     );
   }
+  // Which program this answer is about: a family can have two referrals out.
+  const admitProgram = partners.find((item) => item.id === (referral?.partnerId || outcomeFollowUp.partnerId))?.organization;
   const upcomingCheckIns = outcomeAnswer === 'yes' ? checkInSchedule(outcomeAdmittedOn || localDateStamp(), localDateStamp()) : [];
   return (
     <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={closeOutcomeSheet}>
@@ -80,9 +83,9 @@ export function OutcomeCaptureModal({ app }: { app: AppModel }) {
           </View>
           <ScrollView contentContainerStyle={styles.formContent} keyboardShouldPersistTaps="handled">
             <Text style={styles.formIntro}>
-              {outcomeFollowUp.title}{referral ? ` — ${referral.clientLabel}` : ''}
+              {admitCheckTitle(outcomeFollowUp.title, admitProgram)}{referral ? ` — ${referral.clientLabel}` : ''}
             </Text>
-            <Text style={styles.fieldLabel}>DID THEY ADMIT?</Text>
+            <Text style={styles.fieldLabel}>{admitProgram ? `DID THEY ADMIT AT ${admitProgram.toUpperCase()}?` : 'DID THEY ADMIT?'}</Text>
             <View style={styles.segmented}>
               {([['yes', 'Yes'], ['no', 'No']] as const).map(([answer, label]) => (
                 <TouchableOpacity key={answer} accessibilityRole="radio" accessibilityLabel={`${label}, admitted`} accessibilityState={{ selected: outcomeAnswer === answer, checked: outcomeAnswer === answer }} onPress={() => setOutcomeAnswer(answer)} style={[styles.segment, outcomeAnswer === answer && styles.segmentActive]}>

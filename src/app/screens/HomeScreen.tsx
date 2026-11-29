@@ -259,7 +259,8 @@ export function HomeScreen({ app }: { app: AppModel }) {
   const openCases = cases.filter(isOpenCase).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   return (
     <View style={{ flex: 1 }}>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent} refreshControl={renderRefreshControl({ app })}>
+      {/* Room under the last row for the "+" button, so it never sits over the end of a row's title. */}
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.scrollContent, styles.scrollContentUnderFab]} refreshControl={renderRefreshControl({ app })}>
         {renderHeader(app)}
         {renderRefreshNotice({ app })}
         {/* Sample workspace: while any sample row is left, one line and "Remove sample data" (it asks first). */}
@@ -534,7 +535,7 @@ export function HomeScreen({ app }: { app: AppModel }) {
           </View>
         ) : null}
       </ScrollView>
-      <TouchableOpacity accessibilityLabel="Quick add — I need to" onPress={() => setShowQuickAdd(true)} style={styles.fab}>
+      <TouchableOpacity accessibilityRole="button" accessibilityLabel="Quick add — I need to" onPress={() => setShowQuickAdd(true)} style={styles.fab}>
         <AppIcon name="add" size={26} color={COLORS.white} />
       </TouchableOpacity>
     </View>

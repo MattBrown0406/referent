@@ -180,7 +180,7 @@ export default function NewLeadSheet({ visible, targetMinutes, initialDraft, not
             <Text style={styles.label}>CALLING ABOUT</Text>
             <View style={styles.row}>
               <TextInput
-                style={[styles.input, styles.flex]}
+                style={[styles.input, styles.rowInput]}
                 value={draft.aboutRelationship}
                 onChangeText={(aboutRelationship) => patch({ aboutRelationship })}
                 placeholder="son, wife, friend"
@@ -188,7 +188,7 @@ export default function NewLeadSheet({ visible, targetMinutes, initialDraft, not
                 autoCapitalize="none"
               />
               <TextInput
-                style={[styles.input, styles.flex]}
+                style={[styles.input, styles.rowInput]}
                 value={draft.aboutFirstName}
                 onChangeText={(aboutFirstName) => patch({ aboutFirstName })}
                 placeholder="First name"
@@ -260,6 +260,10 @@ export default function NewLeadSheet({ visible, targetMinutes, initialDraft, not
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: COLORS.cream, ...WEB_PAGE },
   flex: { flex: 1 },
+  // An input beside another in a row: it may shrink below its own minimum
+  // width (a browser gives an input about 20 characters), or the second one
+  // runs off a phone-width screen.
+  rowInput: { flex: 1, minWidth: 0 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: COLORS.line, backgroundColor: COLORS.white },
   headerTitle: { fontSize: 17, fontWeight: '800', color: COLORS.ink },
   headerButton: { minWidth: 64, minHeight: 44, justifyContent: 'center', paddingHorizontal: 6 },

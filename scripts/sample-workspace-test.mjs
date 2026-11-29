@@ -575,7 +575,7 @@ for (const file of [`${MODEL}/match.ts`, `${MODEL}/packets.ts`, `${MODEL}/referr
   const homeScreen = read('src/app/screens/HomeScreen.tsx');
   ok('Home: "Network partners" counts real partners', /<Text style=\{styles\.statNumber\}>\{realPartners\.length\}<\/Text>\s*<Text style=\{styles\.statLabel\}>Network partners<\/Text>/.test(homeScreen) && !/\{partners\.length\}/.test(homeScreen));
   const directoryScreen = read('src/app/screens/DirectoryScreen.tsx');
-  ok('Directory: the count is of real partners, and says so while samples are listed', /\{realPartners\.length\} people and programs\{realPartners\.length < partners\.length \? ', not counting samples' : ''\}/.test(directoryScreen) && !/\{partners\.length\} people/.test(directoryScreen));
+  ok('Directory: the count is of real partners, and says so while samples are listed', /\{countOf\(realPartners\.length, 'person or program', 'people and programs'\)\}\{realPartners\.length < partners\.length \? ', not counting samples' : ''\}/.test(directoryScreen) && !/\{partners\.length\} people/.test(directoryScreen));
 }
 
 // ─── Decided 2026-11-28: Assign & refer stays blocked between two sample rows ─

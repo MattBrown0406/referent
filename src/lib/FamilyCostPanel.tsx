@@ -11,7 +11,6 @@ import type { Partner } from '../data';
 import { planNetworkStatusForPartner, type CaseBenefits, type VobRequest } from './insurance';
 import {
   ESTIMATE_FOOTNOTE,
-  ESTIMATE_LABEL,
   STAY_DAY_CHOICES,
   caseCostPrograms,
   familyCostForProgram,
@@ -125,7 +124,8 @@ export default function FamilyCostPanel({ plan, requests, partners, insurance, a
       {!programs.length ? (
         <Text style={styles.note}>{cashPay ? 'Refer the family to a program from Find programs to see its cost here.' : 'Request a VOB from a program to see what it would cost this family.'}</Text>
       ) : null}
-      <Text style={styles.footnote}>{ESTIMATE_LABEL}. {ESTIMATE_FOOTNOTE}</Text>
+      {/* The footnote says "Estimates, not quotes" itself: the label is not put in front of it again. */}
+      <Text style={styles.footnote}>{ESTIMATE_FOOTNOTE}</Text>
     </View>
   );
 }

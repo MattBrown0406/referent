@@ -17,7 +17,8 @@ import { type BedFor } from '../../lib/beds';
 import { overlayOpen } from '../../lib/overlay';
 import { IS_WEB } from '../../lib/web-layout';
 import {
-  caseIdForMatch, formTargetCurrent, matchForCase, matchFormStanding, savedMatchFields, type AttachReason, type MatchFields,
+  caseIdForMatch, formTargetCurrent, matchForCase, matchFormStanding, matchLabelFromCaseTitle, savedMatchFields, type AttachReason,
+  type MatchFields,
 } from '../../lib/case-hub';
 import type { LevelOfCareSeed } from '../../lib/LevelOfCareSheet';
 import { type CardReading } from '../../lib/card-reading';
@@ -561,9 +562,10 @@ export function useMatchActions(
       openAttachCase({ kind: 'form' }, 'save');
       return null;
     }
-    // Attached with no label typed: the case's title, as a match started
-    // from the case file gets.
-    const clientLabel = matchClientLabel.trim() || (attachCaseId === linkedCaseId ? (caseById.get(linkedCaseId)?.title || '').trim() : '');
+    // Attached with no label typed: initials from the case's title, as a
+    // match started from the case file gets (never the title: the label is
+    // printed in the packet).
+    const clientLabel = matchClientLabel.trim() || (attachCaseId === linkedCaseId ? matchLabelFromCaseTitle(caseById.get(linkedCaseId)?.title || '') : '');
     if (!clientLabel) {
       Alert.alert('Name this match', 'Add a private client or family label so you can return to it later.');
       return null;
@@ -793,8 +795,9 @@ export function useMatchActions(
 
   // "Find programs" on a case file: the Match screen opens for that case.
   // With a saved match the case's own match loads. With none, the match form
-  // is pre-filled with hints from the case (state code, the plan's carrier or
-  // an insurance name, cash budget); when it is saved on the Match screen it
+  // is pre-filled with hints from the case (a de-identified label made of
+  // the title's initials, state code, the plan's carrier or an insurance
+  // name, cash budget); when it is saved on the Match screen it
   // is linked back to the case (pendingCaseMatchId), and the case row points
   // at the profile. Coming in again from the same case keeps what was typed
   // and not saved yet (changes to its saved match, or its new match); a
@@ -808,7 +811,8 @@ export function useMatchActions(
   function startMatchForCase(record: CaseRecord, level?: PlacementLevel) {
     const existing = matchForCase(record, referralMatches);
     if (keepOrDropEdits(existing?.id ?? null, () => latestRef.current.startMatchForCase(record, level))) return;
-    countUse('match_started');
+    // Opening the case's saved match again, or coming back to a new one
+    // still being typed, is not a match started: only a new one is counted.
     const unsavedForCase = !existing && !selectedMatchId && pendingCaseMatchId === record.id;
     if (existing || unsavedForCase) {
       if (existing && !(selectedMatchId === existing.id && matchFormEdited)) loadReferralMatch(existing);
@@ -826,9 +830,14 @@ export function useMatchActions(
     const insuranceHint = planCarrier || nationalInsuranceProviders.find((provider) => provider !== 'Cash pay' && text.toLowerCase().includes(provider.toLowerCase()));
     const budgetMatch = text.match(/\$\s?([\d,]{3,})/);
     const budgetHint = budgetMatch ? String(Number(budgetMatch[1].replace(/,/g, '')) || '') : '';
+    countUse('match_started');
     applyMatchToForm(null); // nothing carried over from the previous family
     setPendingCaseMatchId(record.id);
-    setMatchClientLabel(record.title);
+    // The label goes out in the packet (both copies) and shows on referral
+    // rows, so it starts as initials from the title, never the title itself
+    // ("Marlow family — daughter Quinn, 27" would name the family to the
+    // program). The screen's heading still says which case this is for.
+    setMatchClientLabel(matchLabelFromCaseTitle(record.title));
     setMatchState(stateHint?.code || 'ANY');
     setMatchInsurance(insuranceHint || 'Cash pay');
     setMatchBudget(insuranceHint ? '' : budgetHint);

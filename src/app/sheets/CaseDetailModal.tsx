@@ -1,7 +1,8 @@
-import { Alert, KeyboardAvoidingView, Modal, Platform, SafeAreaView, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Alert, KeyboardAvoidingView, Modal, Platform, SafeAreaView, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { formatMoney, shortDate } from '../../data';
 import { caseTarget, describeDue, OUTREACH_INTERVAL_HOURS, outreachTimeline } from '../../lib/outreach';
 import { memberDisplayName } from '../../lib/org';
+import { admitCheckTitle } from '../../lib/today';
 import CaseIntegrationPanel from '../../lib/CaseIntegrationPanel';
 import { planLabel, subscriberRelationshipLabel, vobStatusLabel } from '../../lib/insurance';
 import { DEFAULT_STAY_DAYS } from '../../lib/family-cost';
@@ -19,6 +20,7 @@ import { makeId } from '../helpers/async';
 import { styles } from '../styles';
 import { COLORS } from '../theme';
 import { AppIcon } from '../components/AppIcon';
+import { RememberedScrollView } from '../components/RememberedScrollView';
 import { caseEventIcon, documentIcon } from '../helpers/icons';
 import { EditCaseModal } from './EditCaseModal';
 import { CaseBusinessDetailsModal } from './CaseBusinessDetailsModal';
@@ -44,16 +46,16 @@ import type { AppModel } from '../useAppModel';
 // one-tap actions, the timeline, and documents.
 export function CaseDetailModal({ app }: { app: AppModel }) {
   const {
-    partners, referralMatches, followUps, pendingCaseFieldsRef, outreach, caseContacts, caseEvents, caseDocuments,
+    partners, referralMatches, followUps, pendingCaseFieldsRef, caseFileScrollRef, outreach, caseContacts, caseEvents, caseDocuments,
     benefitsByCase, vobsByCase, benefitsLoadedFor, benefitsForm, vobForm, vobAnswerForm, costDaysByCase, setCostDaysByCase, benefitCostsAvailable,
     caseFileSource, caseContactForm, setCaseContactForm, caseEditForm, setCaseEditForm, caseBusinessForm, setCaseBusinessForm, casePaymentForm,
     setCasePaymentForm, timelineDraft, setTimelineDraft, timelineKind, setTimelineKind, quickNoteContact, docLabel, setDocLabel, docUploading,
     docView, caseNextStepCaseId, members, businessData, assessmentCaseId, setAssessmentCaseId, familyAssessmentCaseId, setFamilyAssessmentCaseId,
     setLevelOfCareSeed, activeUserId, refreshBusiness, refreshAfterServerChange, caseAssessments, activeCase,
-    notePendingCaseField, takePendingCaseField, commitCaseSummary, commitCaseQuoted, commitCasePaid, flushPendingCaseFields, closeCase,
+    notePendingCaseField, flushPendingCaseFields, closeCase,
     openBenefitsEditor, openVobRequest, openVobAnswer, changeCaseStatus, selectCasePaymentStatus, removeCaseContact, openOutreachForCase,
     contactAction, addTimelineEntry, pickCaseDocument, viewCaseDocument, removeCaseDocument, startMatchForCase, teamWorkspace, pickCaseAssignee,
-    pickFollowUpAssignee, followUpAssigneeLabel, timelineMetaLine, openCaseNextStep, sampleIdx,
+    pickFollowUpAssignee, followUpAssigneeLabel, timelineMetaLine, openCaseNextStep, sampleIdx, partnerById,
   } = app;
   if (!activeCase) return null;
   // iOS cannot reliably present a second sibling React Native <Modal> while
@@ -103,7 +105,9 @@ export function CaseDetailModal({ app }: { app: AppModel }) {
               <Text style={styles.saveText}>Edit</Text>
             </TouchableOpacity>
           </View>
-          <ScrollView contentContainerStyle={styles.modalContent} keyboardShouldPersistTaps="handled">
+          {/* The forms opened from here (insurance plan, benefits check, a contact...) replace this sheet's contents, each with its own
+              scroll view. This one remembers its place, so closing a form comes back to the card it was opened from. */}
+          <RememberedScrollView key="case-file" memory={caseFileScrollRef} memoryKey={record.id} contentContainerStyle={styles.modalContent} keyboardShouldPersistTaps="handled">
 
             {/* Header: title, status picker chip, payment row, summary */}
             <View style={styles.profileHero}>
@@ -180,7 +184,7 @@ export function CaseDetailModal({ app }: { app: AppModel }) {
                 <View key={followUp.id} style={styles.caseNextStepRow}>
                   <View style={[styles.followUpIcon, { width: 30, height: 30 }]}><AppIcon name="arrow-forward-circle-outline" size={15} color={COLORS.coral} /></View>
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.touchLogTitle}>{followUp.title}</Text>
+                    <Text style={styles.touchLogTitle}>{admitCheckTitle(followUp.title, followUp.referralId && followUp.partnerId ? partnerById.get(followUp.partnerId)?.organization : undefined)}</Text>
                     <Text style={styles.touchLogNote}>Due {describeDue(followUp.dueOn, followUp.dueTime, new Date())}{followUp.waitingOn ? ` · Waiting on ${followUp.waitingOn}` : ''}</Text>
                   </View>
                   {teamWorkspace ? (
@@ -252,10 +256,8 @@ export function CaseDetailModal({ app }: { app: AppModel }) {
                     key={`quoted-${record.quotedAmount ?? 'none'}`}
                     defaultValue={record.quotedAmount != null ? String(record.quotedAmount) : ''}
                     onChangeText={(text) => notePendingCaseField(record.id, 'quoted', text)}
-                    onEndEditing={() => {
-                      const text = takePendingCaseField(record.id, 'quoted');
-                      if (text !== undefined) commitCaseQuoted(record, text);
-                    }}
+                    onBlur={() => flushPendingCaseFields()}
+                    onEndEditing={() => flushPendingCaseFields()}
                     keyboardType="number-pad"
                     placeholder="$0"
                     placeholderTextColor="#99A6A1"
@@ -268,10 +270,8 @@ export function CaseDetailModal({ app }: { app: AppModel }) {
                     key={`paid-${record.paidAmount}`}
                     defaultValue={record.paidAmount ? String(record.paidAmount) : ''}
                     onChangeText={(text) => notePendingCaseField(record.id, 'paid', text)}
-                    onEndEditing={() => {
-                      const text = takePendingCaseField(record.id, 'paid');
-                      if (text !== undefined) commitCasePaid(record, text);
-                    }}
+                    onBlur={() => flushPendingCaseFields()}
+                    onEndEditing={() => flushPendingCaseFields()}
                     keyboardType="number-pad"
                     placeholder="$0"
                     placeholderTextColor="#99A6A1"
@@ -423,14 +423,14 @@ export function CaseDetailModal({ app }: { app: AppModel }) {
 
             <View style={[styles.infoCard, { marginTop: 12 }]}>
               <Text style={styles.infoTitle}>Summary</Text>
+              {/* Saved when the field is left. Blur as well as end-editing: a browser never sends onEndEditing, so on the web nothing
+                  saved it until the file closed. On iOS both arrive; the second finds nothing left to save. The same for Quoted and Paid. */}
               <TextInput
                 key={`${record.id}:${record.summary}`}
                 defaultValue={record.summary}
                 onChangeText={(text) => notePendingCaseField(record.id, 'summary', text)}
-                onEndEditing={() => {
-                  const text = takePendingCaseField(record.id, 'summary');
-                  if (text !== undefined) commitCaseSummary(record, text);
-                }}
+                onBlur={() => flushPendingCaseFields()}
+                onEndEditing={() => flushPendingCaseFields()}
                 placeholder="The situation in a few lines — who, what, where things stand."
                 placeholderTextColor="#99A6A1"
                 multiline
@@ -557,7 +557,7 @@ export function CaseDetailModal({ app }: { app: AppModel }) {
               </View>
             ) : <Text style={styles.caseEmptyNote}>No documents yet — a photo of the insurance card is usually the first one.</Text>}
 
-          </ScrollView>
+          </RememberedScrollView>
         </KeyboardAvoidingView>
         {outreach?.origin === 'case' ? OutreachSheetView({ app }) : null}
       </SafeAreaView>

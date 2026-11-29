@@ -1,6 +1,7 @@
 import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TouchableOpacity, View } from 'react-native';
 import { openStepCount } from '../../lib/today';
 import { CASE_STATUSES } from '../constants';
+import { doneCardLine } from '../../lib/today';
 import { styles } from '../styles';
 import { COLORS } from '../theme';
 import { AppIcon } from '../components/AppIcon';
@@ -84,7 +85,7 @@ export function DoneSheet({ app }: { app: AppModel }) {
               <>
             <View style={styles.prePromptIcon}><AppIcon name="checkmark-done" size={24} color={COLORS.forest} /></View>
             <Text style={styles.prePromptTitle}>Done — what's next?</Text>
-            <Text style={styles.prePromptText}>{doneCard.title}{doneCard.context.caseTitle ? ` — ${doneCard.context.caseTitle}` : doneCard.context.partnerName ? ` — ${doneCard.context.partnerName}` : ''}</Text>
+            <Text style={styles.prePromptText}>{doneCardLine(doneCard.title, doneCard.context.caseTitle || doneCard.context.partnerName)}</Text>
             <TouchableOpacity style={styles.primaryButton} onPress={() => openDoneNextStepFlow(doneCard)}>
               <Text style={styles.primaryButtonText}>Next step…</Text>
             </TouchableOpacity>

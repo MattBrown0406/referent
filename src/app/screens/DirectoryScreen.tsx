@@ -1,5 +1,5 @@
 import { FlatList, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { insuranceProvidersForState, partnerTypes } from '../../data';
+import { countOf, partnerTypes, plansPartnersTake } from '../../data';
 import { contactFilesAvailable, deviceContactsAvailable } from '../../lib/partner-import-api';
 import { partnerIsSample } from '../../lib/sample-data';
 import { styles } from '../styles';
@@ -25,8 +25,8 @@ export function DirectoryScreen({ app }: { app: AppModel }) {
       {renderHeader(app, 'Directory')}
       {renderRefreshNotice({ app })}
       <View style={styles.directoryTitleRow}>
-        <View style={styles.directoryTitleCopy}><Text style={styles.screenTitle}>Your network</Text><Text style={styles.screenSubtitle}>{realPartners.length} people and programs{realPartners.length < partners.length ? ', not counting samples' : ''}</Text></View>
-        <TouchableOpacity style={styles.addButton} onPress={openNewPartner}><AppIcon name="add" size={22} color={COLORS.white} /><Text style={styles.addButtonText}>Add</Text></TouchableOpacity>
+        <View style={styles.directoryTitleCopy}><Text style={styles.screenTitle}>Your network</Text><Text style={styles.screenSubtitle}>{countOf(realPartners.length, 'person or program', 'people and programs')}{realPartners.length < partners.length ? ', not counting samples' : ''}</Text></View>
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Add a person or program to your network" style={styles.addButton} onPress={openNewPartner}><AppIcon name="add" size={22} color={COLORS.white} /><Text style={styles.addButtonText}>Add</Text></TouchableOpacity>
       </View>
       <TouchableOpacity
         accessibilityRole="button"
@@ -80,7 +80,7 @@ export function DirectoryScreen({ app }: { app: AppModel }) {
           value={directoryPlan}
           icon="shield-checkmark-outline"
           onChange={setDirectoryPlan}
-          options={[{ label: 'Any plan', value: '' }, ...insuranceProvidersForState('ANY').filter((plan) => plan !== 'Cash pay').map((plan) => ({ label: plan, value: plan }))]}
+          options={[{ label: 'Any plan', value: '' }, ...plansPartnersTake(partners).map((plan) => ({ label: plan, value: plan }))]}
         />
       </View>
       {directoryPlan ? (
@@ -89,7 +89,7 @@ export function DirectoryScreen({ app }: { app: AppModel }) {
           <Text style={styles.inputCaption}>{directoryPlanStatuses ? 'In-network as each program reports it, from your partner records and linked directory listings. Confirm with a VOB before placement.' : 'Checking the directory…'}</Text>
         </View>
       ) : null}
-      <View style={styles.directoryCountRow}><Text style={styles.directoryCount}>{directoryPartners.length} RESULTS</Text><AppIcon name="options-outline" size={18} color={COLORS.gray} /></View>
+      <View style={styles.directoryCountRow}><Text style={styles.directoryCount}>{countOf(directoryPartners.length, 'RESULT', 'RESULTS')}</Text><AppIcon name="options-outline" size={18} color={COLORS.gray} /></View>
     </>
   );
   return (

@@ -18,7 +18,8 @@ export function CaseNextStepModal(app: AppModel, record: CaseRecord) {
             <Text style={styles.modalHeaderTitle}>Schedule next step</Text>
             <TouchableOpacity accessibilityRole="button" style={styles.modalHeaderAction} onPress={() => saveCaseNextStep(record)}><Text style={styles.saveText}>Save</Text></TouchableOpacity>
           </View>
-          <ScrollView contentContainerStyle={styles.formContent} keyboardShouldPersistTaps="handled">
+          {/* Its own scroll view (the key): it shares one native sheet with the case file, and without a key it would open scrolled to wherever the case file was. */}
+          <ScrollView key="case-next-step" contentContainerStyle={styles.formContent} keyboardShouldPersistTaps="handled">
             <Text style={styles.formIntro}>Set the next action for {record.title}. It will appear on Today when due.</Text>
             {StepFormFields({ app })}
             <TouchableOpacity accessibilityRole="button" style={styles.primaryButton} onPress={() => saveCaseNextStep(record)}>
