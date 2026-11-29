@@ -2,10 +2,10 @@
 
 Approved by Matt Brown, 2026-11-28. Migration
 `supabase/migrations/20261128140000_sample_workspace.sql`; pgTAP
-`supabase/tests/sample_workspace_test.sql` (82 tests); node
+`supabase/tests/sample_workspace_test.sql` (87 tests); node
 `scripts/sample-workspace-test.mjs` (in `npm test`).
 
-A practice that signs up in the app opens to a few fictional cases, partner
+A practice that signs up in a build with this feature opens to a few fictional cases, partner
 programs, follow-ups, a referral with an outcome, a saved match and one
 family's benefits, each marked **Sample**, so the app is seen working in the
 first minute. One tap, **Remove sample data**, removes them all. Sample data
@@ -13,10 +13,19 @@ counts in no statistic, never reaches the shared Directory, another
 workspace, an email or a push, and cannot be sent to a real program or
 family.
 
-Nothing in this document is applied automatically. Matt applies the migration
-by hand (see Deploy). The UI pieces exist as standalone components and are
-**not yet on any screen**: `App.tsx` was being split into modules while this
-was built, so the last step is the WIRING section below.
+The database half goes live when this merges to main, which is before the
+new iPhone build reaches anyone. That is safe: **seeding is opt-in by the
+client** (see Who is seeded), so builds already out (1.2, 1.4.0) keep
+getting an empty workspace.
+
+The UI pieces exist as standalone components and are **not yet on any
+screen**: `App.tsx` was being split into modules while this was built, so
+the last step is the WIRING section below. **The WIRING has to be in the
+same build as the sign-up marker**, and the marker is already in the Create
+account form on this branch (`signUpMetadata`, `src/lib/auth-flows.ts`). Do
+not cut an iPhone build or redeploy the web app from this code until the
+WIRING is done, or new practices get sample rows with no badge and no Remove
+button.
 
 ## What a new practice sees
 
@@ -74,18 +83,47 @@ Because of rule 4, deleting a sample row can never take a real row with it.
 
 ## Who is seeded
 
-`handle_new_user()` (the sign-up trigger that creates the workspace) calls
-`seed_sample_workspace(org, user)` when the sign-up **carries a practice
-name**. That is what the app's Create account form sends
-(`practice_name` in the sign-up data, `src/lib/LoginScreen.tsx`).
+Seeding is **opt-in by the client**. `handle_new_user()` (the sign-up
+trigger that creates the workspace) calls `seed_sample_workspace(org, user)`
+only when the sign-up data carries **both**:
 
-| Sign-up | Seeded? |
-| --- | --- |
-| Create account in the app (phone or web) | Yes |
-| A user made in the Supabase dashboard, such as the App Review demo account | No |
-| A program's Center Portal sign-up (no practice name) | No |
-| Every workspace that exists today | No. The migration seeds nothing. |
-| A member removed from a team (gets a new empty workspace) | No |
+- `sample_workspace: 1` (the marker), and
+- a practice name.
+
+The Create account form sends both through `signUpMetadata(practice, name)`
+in `src/lib/auth-flows.ts` (`src/lib/LoginScreen.tsx` is the one sign-up
+form, used on the phone and on the web). Builds from before this feature
+send the two names alone.
+
+| Sign-up | Sends | Seeded? |
+| --- | --- | --- |
+| Create account in a build with this feature (phone or web) | names + marker | Yes |
+| Create account in an older build (1.2 live, 1.4.0 in review) | names, no marker | **No.** An empty workspace, as today. |
+| A user made in the Supabase dashboard, such as the App Review demo account | nothing | No |
+| A program's Center Portal sign-up | nothing | No |
+| The marker with no practice name, or a marker that is not 1 | | No |
+| Every workspace that exists today | | No. The migration seeds nothing. |
+| A member removed from a team (gets a new empty workspace) | | No |
+
+Why a marker and not the app version: an older build has no Sample badge and
+no Remove sample data button, so seeding it would leave fictional rows the
+practice cannot tell from real ones or remove in one tap. The marker says
+"this client can show and remove them".
+
+**The marker and the UI travel together.**
+
+- On the phone the marker is in the same JavaScript bundle as the badge, the
+  banner and the guards. A bundle is installed whole (from the App Store or
+  as an over-the-air update), so a phone cannot have the marker from one
+  bundle and screens from an older one.
+- The web app (app.referralfit.com) is one deploy of that same bundle. Until
+  it is redeployed it sends no marker and its sign-ups open empty. From the
+  redeploy on it sends the marker and has the UI.
+- So the one way to break this is to ship the marker without the WIRING. See
+  the note at the top and the Deploy section.
+
+Anyone can type the marker into a hand-made sign-up request. All that gets
+them is sample rows in their own new workspace.
 
 `seed_sample_workspace` also refuses a workspace that was seeded before (even
 after its samples were removed), one that already holds any program, case,
@@ -343,13 +381,14 @@ the scorecards: those read `isSample` inside `src/lib`.
 
 ## Deploy
 
-1. **Database.** Paste the whole of
-   `supabase/migrations/20261128140000_sample_workspace.sql` into the
-   Supabase SQL editor and Run. It is one `BEGIN ... COMMIT`, ASCII only,
-   no backslashes, every statement under 3,700 characters, safe to run
-   twice. It adds five columns, two workspace dates and the functions and
-   triggers above. It changes no existing row and seeds no workspace.
-2. Record it:
+1. **Database.** The migration is applied when the branch merges to main.
+   It is one `BEGIN ... COMMIT`, ASCII only, no backslashes, every statement
+   under 3,700 characters, safe to run twice. It adds five columns, two
+   workspace dates and the functions and triggers above. It changes no
+   existing row and seeds no workspace. It is safe to go live before the new
+   build: until a client sends the marker, every sign-up opens empty exactly
+   as before.
+2. If it is ever pasted into the SQL editor by hand instead, record it:
 
    ```sql
    INSERT INTO supabase_migrations.schema_migrations (version, name)
@@ -375,19 +414,24 @@ the scorecards: those read `isSample` inside `src/lib`.
    ```
 
 4. **No Edge Function changes.** Nothing to deploy there.
-5. **The app.** The database half is safe to apply before the app ships: an
-   older build ignores the column, and its sign-ups are seeded all the same
-   (they would see the sample rows without badges, with "(sample)" in each
-   program's name, and no Remove button). So apply the migration **with**
-   the build that has the WIRING done, not before.
-6. On a device: create a throwaway account. Expect 5 cases, 8 programs and
-   Today with two due and one overdue. Tap Remove sample data. Expect an
-   empty workspace. Then delete the account.
+5. **The app.** Order does not matter for the database: older builds send
+   no marker and are not seeded. What matters is inside the app: **finish
+   the WIRING before the next iPhone build and before the web app is
+   redeployed**, because this code already sends the marker. If a build has
+   to go out before the WIRING is done, take `sample_workspace` out of
+   `signUpMetadata` for that build (one line) and put it back with the UI.
+6. After the migration is live, with a build already in the store: create a
+   throwaway account. Expect an **empty** workspace (no marker). Delete it.
+7. With the new build: create a throwaway account. Expect 5 cases, 8
+   programs and Today with two due and one overdue, each with the Sample
+   badge. Tap Remove sample data. Expect an empty workspace. Then delete
+   the account.
 
 ## Decisions for Matt
 
-1. **Who is seeded.** Only a sign-up from the app's Create account form.
-   Every practice that exists today stays as it is.
+1. **Who is seeded.** Only a sign-up from a build that has this feature
+   (it sends a marker). Older builds and every practice that exists today
+   stay as they are.
 2. **Who can remove.** Any member of the workspace, not only the owner.
 3. **No way back.** Once removed, the samples do not return. There is no
    "show the samples again".
@@ -408,7 +452,8 @@ the scorecards: those read `isSample` inside `src/lib`.
 
 ## Not covered
 
-- The badge, banner and guards are not on a screen yet (WIRING).
+- The badge, banner and guards are not on a screen yet (WIRING), while the
+  Create account form already sends the marker. The two must ship together.
 - The Center Portal and the website do not show sample rows at all.
 - A saved copy of a removed sample case's timeline stays in the device's
   storage until the account's caches are next cleared. Nothing shows it.

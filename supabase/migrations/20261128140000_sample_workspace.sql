@@ -26,10 +26,13 @@
 --      test (so the network statistics), speed to lead, the morning summary
 --      and the overdue push.
 --
--- Who is seeded: a sign-up that carries a practice name, which is what the
--- app's Create account form sends. A user made in the Supabase dashboard
--- (the App Review demo account), a Center Portal sign-up and every existing
--- workspace are not seeded.
+-- Who is seeded: a sign-up that asks for it. The Create account form of a
+-- build that has the sample workspace UI sends sample_workspace: 1 with the
+-- practice name, and only a sign-up with both is seeded. Not seeded: a
+-- sign-up from an older build (it sends no marker and has no badge or Remove
+-- button to show), a user made in the Supabase dashboard (the App Review
+-- demo account), a Center Portal sign-up and every existing workspace. So
+-- this migration can go live before the new build reaches anyone.
 --
 -- Re-creates eight existing functions with one change each (see section 7).
 -- Additive and re-runnable. Transit-safe: ASCII only, no backslashes, every
@@ -685,8 +688,11 @@ GRANT EXECUTE ON FUNCTION public.remove_sample_data() TO authenticated;
 -- ===========================================================================
 
 -- Same as 20260929174333 plus the last step: a sign-up that names its
--- practice (the app's Create account form) gets the sample rows. A failure
--- there is a warning and never stops the sign-up.
+-- practice and carries sample_workspace: 1 gets the sample rows. The app
+-- sends that marker from the build that has the Sample badge and "Remove
+-- sample data" (signUpMetadata in src/lib/auth-flows.ts). An older build
+-- sends the names alone and gets an empty workspace, as before. A failure
+-- in seeding is a warning and never stops the sign-up.
 CREATE OR REPLACE FUNCTION public.handle_new_user()
 RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER
@@ -697,6 +703,7 @@ DECLARE
   v_meta jsonb := coalesce(NEW.raw_user_meta_data, '{}'::jsonb);
   v_practice text := left(nullif(btrim(coalesce(v_meta->>'practice_name', '')), ''), 120);
   v_display text := left(nullif(btrim(coalesce(v_meta->>'display_name', '')), ''), 80);
+  v_wants_samples boolean := coalesce(v_meta->>'sample_workspace', '') = '1';
 BEGIN
   INSERT INTO public.orgs (name, created_by)
   VALUES (coalesce(v_practice, 'My Practice'), NEW.id)
@@ -710,7 +717,7 @@ BEGIN
       'Member'
     )
   );
-  IF v_practice IS NOT NULL THEN
+  IF v_practice IS NOT NULL AND v_wants_samples THEN
     BEGIN
       PERFORM public.seed_sample_workspace(v_org, NEW.id);
     EXCEPTION WHEN OTHERS THEN

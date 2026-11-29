@@ -21,6 +21,7 @@ import {
   normalizeEmail,
   PASSWORD_REQUIREMENTS,
   passwordProblem,
+  signUpMetadata,
 } from './auth-flows';
 import { currentWebOrigin, recordAuthFlowStart } from './auth-link-guard';
 import { openPrivacyPolicy, openTermsOfUse } from './privacy';
@@ -137,12 +138,12 @@ export default function LoginScreen({ onSignedIn }: Props) {
     await recordAuthFlowStart('signup', normalizedEmail);
     // handle_new_user() (supabase/migrations/20260929174333_self_serve_accounts.sql)
     // reads practice_name and display_name from raw_user_meta_data to create the
-    // workspace and the owner membership.
+    // workspace and the owner membership (signUpMetadata, auth-flows.ts).
     const { data, error: authError } = await supabase.auth.signUp({
       email: normalizedEmail,
       password,
       options: {
-        data: { practice_name: practice, display_name: name },
+        data: signUpMetadata(practice, name),
         emailRedirectTo: authRedirectUrl('confirmed', currentWebOrigin()),
       },
     });

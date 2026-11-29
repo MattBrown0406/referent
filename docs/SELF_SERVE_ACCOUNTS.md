@@ -124,10 +124,14 @@ account from the Workspace screen and confirm sign-in with it fails.
 your name, email, password (8+ characters), confirm password →
 `supabase.auth.signUp` with `practice_name` and `display_name` in the user
 metadata. `handle_new_user()` turns that into the workspace name and the
-owner's display name. Password is never logged or echoed. Since
-20261128140000 a sign-up that carries a practice name is also given the
-sample workspace (a few fictional cases and programs, each marked Sample,
-removed with one tap): see [SAMPLE_WORKSPACE.md](SAMPLE_WORKSPACE.md).
+owner's display name. Password is never logged or echoed.
+
+Since 20261128140000 the form also sends `sample_workspace: 1`
+(`signUpMetadata` in `src/lib/auth-flows.ts`). A sign-up that carries that
+marker and a practice name is given the sample workspace: a few fictional
+cases and programs, each marked Sample, removed with one tap. A build from
+before that sends no marker and opens to an empty workspace, as it always
+did. See [SAMPLE_WORKSPACE.md](SAMPLE_WORKSPACE.md).
 
 **Forgot password**: `supabase.auth.resetPasswordForEmail(email, { redirectTo:
 authRedirectUrl('recovery', currentWebOrigin()) })` — `referralfit://auth/recovery`

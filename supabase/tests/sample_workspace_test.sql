@@ -4,20 +4,27 @@
 -- This file is never pasted into production.
 
 BEGIN;
-SELECT plan(82);
+SELECT plan(87);
 
--- Actors
---   s1  signs up in the app (practice name)   -> workspace S, seeded
+-- Actors. "The new build" sends sample_workspace: 1 with the practice name
+-- (signUpMetadata in src/lib/auth-flows.ts).
+--   s1  signs up in the new build             -> workspace S, seeded
 --   s2  a teammate, moved into S as a member
---   t1  signs up in the app                   -> workspace T, seeded
---   d1  made in the dashboard (no practice)   -> workspace D, not seeded
---   j1  signs up in the app, then joins D with an invite
---   x1  signs up in the app, then deletes the account
+--   t1  signs up in the new build             -> workspace T, seeded
+--   d1  made in the dashboard (no metadata)   -> workspace D, not seeded
+--   j1  signs up in the new build, then joins D with an invite
+--   x1  signs up in the new build, then deletes the account
+--   o1  signs up in an older build (practice name, no marker) -> not seeded
+--   k1  sends the marker with no practice name                -> not seeded
+--   z1  sends a practice name and a marker that is not 1      -> not seeded
 INSERT INTO auth.users (id, email, raw_user_meta_data) VALUES
-  ('51000000-0000-0000-0000-0000000000d5', 'sw-s1@example.test', '{"practice_name":"Sample Test Practice","display_name":"Sam"}'),
-  ('53000000-0000-0000-0000-0000000000d5', 'sw-t1@example.test', '{"practice_name":"Other Practice","display_name":"Tess"}'),
-  ('55000000-0000-0000-0000-0000000000d5', 'sw-j1@example.test', '{"practice_name":"Joiner Practice","display_name":"Jo"}'),
-  ('56000000-0000-0000-0000-0000000000d5', 'sw-x1@example.test', '{"practice_name":"Leaving Practice","display_name":"Lee"}');
+  ('51000000-0000-0000-0000-0000000000d5', 'sw-s1@example.test', '{"practice_name":"Sample Test Practice","display_name":"Sam","sample_workspace":1}'),
+  ('53000000-0000-0000-0000-0000000000d5', 'sw-t1@example.test', '{"practice_name":"Other Practice","display_name":"Tess","sample_workspace":1}'),
+  ('55000000-0000-0000-0000-0000000000d5', 'sw-j1@example.test', '{"practice_name":"Joiner Practice","display_name":"Jo","sample_workspace":1}'),
+  ('56000000-0000-0000-0000-0000000000d5', 'sw-x1@example.test', '{"practice_name":"Leaving Practice","display_name":"Lee","sample_workspace":1}'),
+  ('57000000-0000-0000-0000-0000000000d5', 'sw-o1@example.test', '{"practice_name":"Older Build Practice","display_name":"Ola"}'),
+  ('58000000-0000-0000-0000-0000000000d5', 'sw-k1@example.test', '{"sample_workspace":1}'),
+  ('59000000-0000-0000-0000-0000000000d5', 'sw-z1@example.test', '{"practice_name":"Other Marker Practice","display_name":"Zed","sample_workspace":0}');
 INSERT INTO auth.users (id, email) VALUES
   ('52000000-0000-0000-0000-0000000000d5', 'sw-s2@example.test'),
   ('54000000-0000-0000-0000-0000000000d5', 'sw-d1@example.test');
@@ -28,6 +35,9 @@ SELECT set_config('test.org_d', org_id::text, true) FROM public.org_members WHER
 SELECT set_config('test.org_j', org_id::text, true) FROM public.org_members WHERE user_id = '55000000-0000-0000-0000-0000000000d5';
 SELECT set_config('test.org_x', org_id::text, true) FROM public.org_members WHERE user_id = '56000000-0000-0000-0000-0000000000d5';
 SELECT set_config('test.org_s2', org_id::text, true) FROM public.org_members WHERE user_id = '52000000-0000-0000-0000-0000000000d5';
+SELECT set_config('test.org_o', org_id::text, true) FROM public.org_members WHERE user_id = '57000000-0000-0000-0000-0000000000d5';
+SELECT set_config('test.org_k', org_id::text, true) FROM public.org_members WHERE user_id = '58000000-0000-0000-0000-0000000000d5';
+SELECT set_config('test.org_z', org_id::text, true) FROM public.org_members WHERE user_id = '59000000-0000-0000-0000-0000000000d5';
 SELECT set_config('test.today', ((now() AT TIME ZONE 'America/Denver')::date)::text, true);
 
 -- ===========================================================================
@@ -60,7 +70,7 @@ SELECT is(
 
 SELECT is(
   (SELECT (count(*) FILTER (WHERE is_sample))::text || ' of ' || count(*) FROM public.partners WHERE org_id = current_setting('test.org_s')::uuid),
-  '8 of 8', 'an app sign-up gets eight sample programs');
+  '8 of 8', 'a sign-up that asks for the sample workspace gets eight sample programs');
 SELECT is(
   (SELECT string_agg(status, ',' ORDER BY status) FROM public.cases WHERE org_id = current_setting('test.org_s')::uuid AND is_sample),
   'consult,deciding,inquiry,intervention,placed', 'five sample cases at five stages');
@@ -109,10 +119,37 @@ SELECT is(
   (SELECT count(*)::int FROM public.partners WHERE org_id = current_setting('test.org_d')::uuid)
   + (SELECT count(*)::int FROM public.cases WHERE org_id = current_setting('test.org_d')::uuid)
   + (SELECT count(*)::int FROM public.follow_ups WHERE org_id = current_setting('test.org_d')::uuid),
-  0, 'a user made without a practice name (dashboard, Center Portal, the App Review account) is not seeded');
+  0, 'a user made with no sign-up data (dashboard, Center Portal, the App Review account) is not seeded');
 SELECT is(
   (SELECT sample_seeded_at FROM public.orgs WHERE id = current_setting('test.org_d')::uuid),
   NULL, '...and its workspace is not marked as seeded');
+
+-- The marker decides. An older build names its practice and sends no marker:
+-- it has no badge and no Remove button, so it must open empty as before.
+SELECT is(
+  (SELECT count(*)::int FROM public.partners WHERE org_id = current_setting('test.org_o')::uuid)
+  + (SELECT count(*)::int FROM public.cases WHERE org_id = current_setting('test.org_o')::uuid)
+  + (SELECT count(*)::int FROM public.referrals WHERE org_id = current_setting('test.org_o')::uuid)
+  + (SELECT count(*)::int FROM public.match_profiles WHERE org_id = current_setting('test.org_o')::uuid)
+  + (SELECT count(*)::int FROM public.follow_ups WHERE org_id = current_setting('test.org_o')::uuid),
+  0, 'a sign-up from an older build (practice name, no marker) gets an empty workspace');
+SELECT is(
+  (SELECT name || '|' || (sample_seeded_at IS NULL)::text FROM public.orgs WHERE id = current_setting('test.org_o')::uuid),
+  'Older Build Practice|true', '...named as it asked, and not marked as seeded');
+SELECT is(
+  (SELECT count(*)::int FROM public.partners WHERE org_id = current_setting('test.org_k')::uuid)
+  + (SELECT count(*)::int FROM public.cases WHERE org_id = current_setting('test.org_k')::uuid)
+  + (SELECT count(*)::int FROM public.orgs WHERE id = current_setting('test.org_k')::uuid AND sample_seeded_at IS NOT NULL),
+  0, 'the marker with no practice name seeds nothing');
+SELECT is(
+  (SELECT count(*)::int FROM public.partners WHERE org_id = current_setting('test.org_z')::uuid)
+  + (SELECT count(*)::int FROM public.cases WHERE org_id = current_setting('test.org_z')::uuid)
+  + (SELECT count(*)::int FROM public.orgs WHERE id = current_setting('test.org_z')::uuid AND sample_seeded_at IS NOT NULL),
+  0, 'a marker that is not 1 seeds nothing');
+SELECT is(
+  (SELECT count(*)::int FROM public.orgs WHERE sample_seeded_at IS NOT NULL
+      AND id IN (SELECT org_id FROM public.org_members WHERE user_id::text LIKE '5_000000-0000-0000-0000-0000000000d5')),
+  4, 'of the nine sign-ups here, exactly the four that sent both are seeded');
 
 SELECT is(public.seed_sample_workspace(current_setting('test.org_s')::uuid, '51000000-0000-0000-0000-0000000000d5'),
   false, 'seeding a seeded workspace again does nothing');

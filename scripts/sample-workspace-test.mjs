@@ -302,7 +302,25 @@ ok('every website is at example.com', sites.length >= 6 && sites.every((site) =>
 const programs = migration.match(/'[^']*(Recovery|Center|IOP|Sober Living|Counseling|Services|Program)[^']*\(sample\)'/g) || [];
 ok('every sample program says (sample) in its name', programs.length >= 8);
 ok('no sample case is a captured lead, so none can start a new-lead push', !/INSERT INTO public\.cases \([^)]*lead_captured_at/.test(migration));
-ok('only the sign-up of a named practice is seeded', /IF v_practice IS NOT NULL THEN\s+BEGIN\s+PERFORM public\.seed_sample_workspace\(v_org, NEW\.id\);\s+EXCEPTION WHEN OTHERS THEN/.test(migration));
+ok('only a sign-up that sends the marker and names its practice is seeded',
+  /v_wants_samples boolean := coalesce\(v_meta->>'sample_workspace', ''\) = '1';/.test(migration)
+  && /IF v_practice IS NOT NULL AND v_wants_samples THEN\s+BEGIN\s+PERFORM public\.seed_sample_workspace\(v_org, NEW\.id\);\s+EXCEPTION WHEN OTHERS THEN/.test(migration));
+check('seed_sample_workspace is called from the sign-up trigger and nowhere else', (migration.match(/PERFORM public\.seed_sample_workspace\(/g) || []).length, 1);
+
+// ─── The sign-up asks for it ────────────────────────────────────────────────
+// Sign-ups from a build without the Sample badge and "Remove sample data"
+// must open empty, so the server seeds only a sign-up that carries the
+// marker, and the marker is sent from the same bundle as that UI.
+transpile('src/lib/auth-flows.ts', 'lib/auth-flows.js');
+const flows = require(path.join(tmpDir, 'lib', 'auth-flows.js'));
+check('Create account sends the two names and sample_workspace: 1', flows.signUpMetadata('Bend Family Interventions', 'Matt'),
+  { practice_name: 'Bend Family Interventions', display_name: 'Matt', sample_workspace: 1 });
+check('the marker is the value the server compares with', [flows.SAMPLE_WORKSPACE_MARKER, String(flows.SAMPLE_WORKSPACE_MARKER)], [1, '1']);
+const login = read('src/lib/LoginScreen.tsx');
+ok('the one sign-up call (phone and web share LoginScreen) sends signUpMetadata',
+  (login.match(/supabase\.auth\.signUp\(/g) || []).length === 1 && /data: signUpMetadata\(practice, name\),/.test(login));
+ok('no other sign-up in src sends its own metadata', !/practice_name\s*:/.test(read('App.tsx')) && !/sample_workspace/.test(read('App.tsx')));
+ok('the Center Portal sign-up (programs) sends no marker', !/sample_workspace/.test(read('portal/src/App.tsx')));
 ok('joining another practice removes the samples first', /org_move_workspace_rows[\s\S]{0,200}BEGIN\s+PERFORM public\.sample_delete_rows\(p_from\);/.test(migration));
 ok('the App Review seed script is untouched by sample rows: it never sets is_sample', !/is_sample/.test(read('supabase/preflight/app_review_demo_account.sql')));
 
