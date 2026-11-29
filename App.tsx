@@ -1,4 +1,3 @@
-import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StatusBar } from 'expo-status-bar';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -17,7 +16,6 @@ import {
   SafeAreaView,
   ScrollView,
   Share,
-  StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
@@ -27,7 +25,6 @@ import type { Session } from '@supabase/supabase-js';
 import {
   ClientPopulation,
   clientPopulations,
-  FinancialRelationship,
   financialRelationshipLabel,
   financialRelationshipOptions,
   formatMoney,
@@ -73,7 +70,15 @@ import {
 } from './src/lib/matching';
 import { bedForFromPopulation, bedsCadenceLine, bedsLine, type BedFor } from './src/lib/beds';
 import { supabase } from './src/lib/supabase';
-import { checkLinkToken, confirmSessionStillValid, currentAuthSessionIdentity, forceLocalSignOut, isAuthNetworkError, offlineSessionFallback, resolveLaunchSession } from './src/lib/auth-session';
+import {
+  checkLinkToken,
+  confirmSessionStillValid,
+  currentAuthSessionIdentity,
+  forceLocalSignOut,
+  isAuthNetworkError,
+  offlineSessionFallback,
+  resolveLaunchSession,
+} from './src/lib/auth-session';
 import { describeError, LeadTakenError, OfflineError, RejectedWritesError } from './src/lib/errors';
 import { beginOverlay, overlayOpen, overlaysOpened } from './src/lib/overlay';
 import LoginScreen from './src/lib/LoginScreen';
@@ -88,7 +93,16 @@ import MatchExplanationSheet from './src/lib/MatchExplanationSheet';
 import FamilyAssessmentSheet from './src/lib/FamilyAssessmentSheet';
 import type { LevelOfCareSeed } from './src/lib/LevelOfCareSheet';
 import { cardFill, cardReadingLine, type CardDifference, type CardReading } from './src/lib/card-reading';
-import { countNewRecordings, FIELDY, finishWebConnect, recorderOnWeb, recordersHere, RECORDERS, removeBrowserRecorderSignIns, type RecorderId } from './src/lib/fieldy-api';
+import {
+  countNewRecordings,
+  FIELDY,
+  finishWebConnect,
+  recorderOnWeb,
+  recordersHere,
+  RECORDERS,
+  removeBrowserRecorderSignIns,
+  type RecorderId,
+} from './src/lib/fieldy-api';
 import { aiKeysSupported, getAnthropicKey, onAnthropicKeyChange, removeBrowserAnthropicKeys } from './src/lib/outreach-api';
 import {
   caseRecipients,
@@ -108,32 +122,51 @@ import {
 import WorkspaceScreen from './src/lib/WorkspaceScreen';
 import ResetPasswordScreen from './src/lib/ResetPasswordScreen';
 import { decideAuthLink, jwtEmail, linkEmailAllowed, parseAuthRedirect, retryWhileOffline } from './src/lib/auth-flows';
-import { clearAuthFlowStart, clearAuthLinkFromAddressBar, currentWebOrigin, pruneAuthFlowEmails, readAuthFlowEmails, readAuthFlowStarts } from './src/lib/auth-link-guard';
-import { DEFAULT_LEAD_SETTINGS, fetchCurrentOrgId, fetchLeadSettings, fetchWorkspaceMembers, memberDisplayName, type LeadSettings, type OrgMember } from './src/lib/org';
+import {
+  clearAuthFlowStart,
+  clearAuthLinkFromAddressBar,
+  currentWebOrigin,
+  pruneAuthFlowEmails,
+  readAuthFlowEmails,
+  readAuthFlowStarts,
+} from './src/lib/auth-link-guard';
+import {
+  DEFAULT_LEAD_SETTINGS,
+  fetchCurrentOrgId,
+  fetchLeadSettings,
+  fetchWorkspaceMembers,
+  memberDisplayName,
+  type LeadSettings,
+  type OrgMember,
+} from './src/lib/org';
 import { refreshPushRegistration, unregisterThisDevice } from './src/lib/push';
 import { fetchEntitlements, NO_ENTITLEMENTS, type EntitlementState } from './src/lib/entitlements';
 import GlobalDirectoryScreen from './src/lib/GlobalDirectoryScreen';
-import { fetchListingBeds, fetchOrgDirectoryProfile, submitPartnerToDirectory, upsertOrgDirectoryProfile, type ListingBedsStatus, type OrgDirectoryProfile } from './src/lib/directory';
-import { directoryCostLabel, directoryMissingFields, directoryMissingFieldsMessage, isIndividualProfessional, PRIVATE_PAY_ONLY } from './src/lib/directory-submission';
-import CaseIntegrationPanel from './src/lib/CaseIntegrationPanel';
 import {
-  type BusinessData,
-  fetchBusinessData,
-  LEAD_SOURCES,
-  parseWholeDollars,
-  WHOLE_DOLLARS_HINT,
-} from './src/lib/business';
+  fetchListingBeds,
+  fetchOrgDirectoryProfile,
+  submitPartnerToDirectory,
+  upsertOrgDirectoryProfile,
+  type ListingBedsStatus,
+  type OrgDirectoryProfile,
+} from './src/lib/directory';
+import {
+  directoryCostLabel,
+  directoryMissingFields,
+  directoryMissingFieldsMessage,
+  isIndividualProfessional,
+  PRIVATE_PAY_ONLY,
+} from './src/lib/directory-submission';
+import CaseIntegrationPanel from './src/lib/CaseIntegrationPanel';
+import { type BusinessData, fetchBusinessData, LEAD_SOURCES, parseWholeDollars, WHOLE_DOLLARS_HINT } from './src/lib/business';
 import { billsOutOfNetwork, checkInSchedule, formatDays, formatRate } from './src/lib/outcomes';
 import {
   type CaseBenefits,
   EMPTY_NETWORK_BENEFITS,
   EMPTY_VOB_COSTS,
   type PartnerPlanStatus,
-  type PlanCosts,
   type SubscriberRelationship,
-  type VobCosts,
   type VobRequest,
-  type VobStatus,
   VOB_STATUSES,
   SUBSCRIBER_RELATIONSHIPS,
   changedVobCostsPatch,
@@ -151,7 +184,14 @@ import {
   vobCostsToPatch,
   vobStatusLabel,
 } from './src/lib/insurance';
-import { DEFAULT_STAY_DAYS, familyCostCardLine, familyCostForProgram, familyCostPacketLines, perProgramNetwork, type FamilyCostEstimate } from './src/lib/family-cost';
+import {
+  DEFAULT_STAY_DAYS,
+  familyCostCardLine,
+  familyCostForProgram,
+  familyCostPacketLines,
+  perProgramNetwork,
+  type FamilyCostEstimate,
+} from './src/lib/family-cost';
 import {
   NETWORK_BENEFIT_FIELDS,
   TRISTATE_OPTIONS,
@@ -161,19 +201,24 @@ import {
   planCostsDraft,
   vobCostsDraft,
   type NetworkBenefitsDraft,
-  type PlanCostsDraft,
-  type VobCostsDraft,
 } from './src/lib/family-cost-form';
 import FamilyCostPanel from './src/lib/FamilyCostPanel';
 import CredentialsCard, { ShieldChip, credentialProgramForPartner, credentialsForPartner, useCredentialIndex } from './src/lib/CredentialsCard';
-import { credentialWatchItems, credentialWatchSubtitle, licenseConcernAlert, licenseOverrideNote, programIntegrity, type LicenseConcern, type ProgramIntegrity } from './src/lib/integrity';
+import {
+  credentialWatchItems,
+  credentialWatchSubtitle,
+  licenseConcernAlert,
+  licenseOverrideNote,
+  programIntegrity,
+  type LicenseConcern,
+  type ProgramIntegrity,
+} from './src/lib/integrity';
 import PlacementRequestSheet, { clearUnansweredSendKeys, type PlacementSheetRequest } from './src/lib/PlacementRequestSheet';
 import { openCallOrText } from './src/lib/phone-actions';
-import { IS_WEB, useWideWeb, WEB_PAGE, WEB_SHEET, WEB_SHEET_OVERLAY } from './src/lib/web-layout';
+import { IS_WEB, useWideWeb } from './src/lib/web-layout';
 import PlacementCompare, { type CompareChoice } from './src/lib/PlacementCompare';
 import HandoffsSheet from './src/lib/HandoffsSheet';
-import {
-  clearPlacementAnswerLinks, usePlacementRequests } from './src/lib/placement-api';
+import { clearPlacementAnswerLinks, usePlacementRequests } from './src/lib/placement-api';
 import { latestRequestForMatch, placementTodayItems, requestProgress, type PlacementRequest, type PlacementRequestView } from './src/lib/placement-requests';
 import LevelOfCareSheet from './src/lib/LevelOfCareSheet';
 import LevelOfCareCard, { AssessedLevelNote } from './src/lib/LevelOfCareCard';
@@ -259,7 +304,6 @@ import {
   openStepCount,
   filterTodaySections,
   type TodayScope,
-  followUpToCard,
   formatWaiting,
   minutesWaiting,
   newLeadCards,
@@ -279,17 +323,8 @@ import {
   pendingLeadLabel,
   pendingLeadsKey,
   serializePendingLeads,
-  type PendingLead,
 } from './src/lib/pending-leads';
-import {
-  buildFitReasons,
-  buildPacket,
-  labelLooksLikeFullName,
-  PacketAudience,
-  PacketFitInput,
-  packetFitInput,
-  withDisclosure,
-} from './src/lib/packet';
+import { buildFitReasons, buildPacket, labelLooksLikeFullName, PacketAudience, PacketFitInput, packetFitInput, withDisclosure } from './src/lib/packet';
 import * as ImagePicker from 'expo-image-picker';
 import { MAX_CACHED_EVENTS_PER_FILE } from './src/lib/case-cache';
 import {
@@ -318,7 +353,6 @@ import {
   isOpenCase,
   logCaseEvent,
   newDocumentId,
-  newUuid,
   PaymentStatus,
   recordCasePayment,
   removeCaseFile,
@@ -334,762 +368,75 @@ import {
   updateVobStatus,
   uploadCaseFile,
 } from './src/lib/cases';
-
-type Tab = 'home' | 'match' | 'cases' | 'directory' | 'referrals';
-// The ids a failed New lead / New case keeps for its retry, and what to say.
-type CreateRetry = {
-  ids: { caseId: string; contactId: string; followUpId: string };
-  message: string;
-  retryable: boolean;
-};
-// A lead's retry is also kept on this device (src/lib/pending-leads.ts), so
-// it survives the app being ended before it saves.
-type LeadRetry = PendingLead;
-type CaseRetry = CreateRetry & { form: CaseFormState };
-type IconName = React.ComponentProps<typeof Ionicons>['name'];
-
-const COLORS = {
-  ink: '#16352E',
-  inkSoft: '#38564F',
-  forest: '#1F5A49',
-  sage: '#9EB7A2',
-  mint: '#DCEAE0',
-  mintPale: '#EDF4EF',
-  cream: '#F6F4EE',
-  white: '#FFFFFF',
-  coral: '#D9795F',
-  coralPale: '#F7E7E1',
-  gold: '#D7AD58',
-  gray: '#73827D',
-  line: '#DDE4DF',
-  blue: '#507C86',
-};
-
-const notificationPromptKey = (userId: string) => `referralfit-notification-prompt-v2:${userId.toLowerCase()}`;
-const notificationScheduleKey = (userId: string) => `referralfit-notification-scheduling-v2:${userId.toLowerCase()}`;
-const partnerSnoozeKey = (userId: string) => `referralfit-partner-snooze-v2:${userId.toLowerCase()}`;
-const welcomeKey = (userId: string) => `referralfit-welcome-v1:${userId.toLowerCase()}`;
-
-// Every table's PK is a Postgres `uuid` column, so client-generated ids MUST be
-// valid UUIDs — a prefixed string like `p-1785096121092-t1etoz4` is rejected with
-// "invalid input syntax for type uuid" on sync. The prefix argument is kept so
-// call sites read the same, but it is intentionally unused.
-function makeId(_prefix?: string) {
-  return newUuid();
-}
-
-// A foreground return within this window of the last refresh that reached the
-// server is skipped; pull-to-refresh always runs.
-const FOREGROUND_REFRESH_MIN_INTERVAL_MS = 30_000;
-// A server read set aside because something was saved while it was in
-// flight is tried again this long after, once no save is running; a few
-// times in a row at most.
-const CATCH_UP_REFRESH_MS = 2_000;
-const CATCH_UP_REFRESH_TRIES = 3;
-
-// The Match form's fields in one comparable string (App's appliedMatchFormRef).
-function matchFormSignature(values: unknown[]): string {
-  return JSON.stringify(values);
-}
-
-function matchFormValuesFor(match: ReferralMatch | null): unknown[] {
-  return [
-    match?.id || null, match?.clientLabel || '', match?.levelOfCare || 'Any type', match?.state || 'ANY',
-    match?.insurance || 'Cash pay', match?.networkPreferences?.length ? match.networkPreferences : ['In-network'],
-    match?.maxBudget ? String(match.maxBudget) : '', match?.therapies || [],
-    match ? (match.mustHaveTherapies ?? defaultMustHaveNeeds(match.therapies)) : [],
-    match?.population || 'Any', match?.locationPreference || 'No preference',
-  ];
-}
-// Long enough for an iOS sheet's dismissal to finish before the next presents.
-const SHEET_SWAP_MS = 600;
-// Rows a long list shows before "Show more" (closed cases, referral history).
-const LIST_ROWS_SHOWN = 100;
-// Cards each Today section shows before "Show more": every card carries its
-// own call / text / done actions, and Today is the screen every launch opens.
-const TODAY_ROWS_SHOWN = 25;
-type TodayListSection = 'overdue' | 'needsNextStep' | 'today' | 'partnersDue';
-
-// Where the case list / open case file on screen came from. 'cache' is the
-// saved offline copy (read-only until the server is reached again);
-// 'unavailable' means no connection and no saved copy. userId pins the copy
-// to the account it belongs to so it is never persisted under another one.
-type CachedCopyState = { userId: string; source: 'remote' | 'cache' | 'unavailable'; savedAt: string; truncated: boolean };
-
-// ─── Case files (v3) ────────────────────────────────────────────────────────
-
-const CASE_STATUSES: CaseStatus[] = ['inquiry', 'consult', 'deciding', 'engaged', 'intervention', 'placed', 'aftercare', 'closed', 'lost'];
-const PAYMENT_STATUSES: PaymentStatus[] = ['none', 'quoted', 'deposit', 'paid', 'partial', 'refunded'];
-
-// Color-coded by stage: early (inquiry/consult) sage, working (deciding/
-// engaged/intervention) blue, landed (placed/aftercare) forest, ended coral.
-const CASE_STATUS_COLORS: Record<CaseStatus, { bg: string; fg: string }> = {
-  inquiry: { bg: '#E9EFE6', fg: '#5A7261' },
-  consult: { bg: '#E9EFE6', fg: '#5A7261' },
-  deciding: { bg: '#E2EBEE', fg: '#3D6470' },
-  engaged: { bg: '#E2EBEE', fg: '#3D6470' },
-  intervention: { bg: '#E2EBEE', fg: '#3D6470' },
-  placed: { bg: '#DCEAE0', fg: '#1F5A49' },
-  aftercare: { bg: '#DCEAE0', fg: '#1F5A49' },
-  closed: { bg: '#F1EEEA', fg: '#73827D' },
-  lost: { bg: '#F7E7E1', fg: '#B0603F' },
-};
-
-type CaseFormState = {
-  title: string;
-  status: CaseStatus;
-  summary: string;
-  leadSource: string;
-  leadSourceDetail: string;
-  contactName: string;
-  contactRelationship: string;
-  contactPhone: string;
-  contactEmail: string;
-};
-
-function makeEmptyCaseForm(): CaseFormState {
-  return {
-    title: '',
-    status: 'inquiry',
-    summary: '',
-    leadSource: 'Unspecified',
-    leadSourceDetail: '',
-    contactName: '',
-    contactRelationship: '',
-    contactPhone: '',
-    contactEmail: '',
-  };
-}
-
-type CaseContactFormState = {
-  id: string | null; // null = adding a new contact
-  name: string;
-  relationship: string;
-  phone: string;
-  email: string;
-  note: string;
-  isPrimary: boolean;
-};
-
-function makeEmptyCaseContactForm(): CaseContactFormState {
-  return { id: null, name: '', relationship: '', phone: '', email: '', note: '', isPrimary: false };
-}
-
-type CaseEditFormState = {
-  title: string;
-  summary: string;
-};
-
-type CaseBusinessFormState = {
-  leadSource: string;
-  leadSourceDetail: string;
-  lostReason: string;
-};
-
-type CasePaymentFormState = {
-  eventId: string;
-  amount: string;
-  note: string;
-};
-
-// Insurance workflow (migration 20261001170000). The plan editor keeps the
-// last four of the member id only: memberIdLast4() trims whatever is typed
-// before it is held in state, so the full id never sits in memory either.
-type CaseBenefitsFormState = {
-  carrier: string;
-  planName: string;
-  memberIdLast4: string;
-  subscriberRelationship: SubscriberRelationship;
-  costs: PlanCostsDraft; // deductible, out-of-pocket, coinsurance as typed (family-cost-form.ts)
-  // The cost sharing the editor opened with: only amounts changed from it
-  // are saved, so a teammate's update meanwhile is never sent back over.
-  openedCosts: PlanCosts | null;
-  // Opened from "Read the card into Benefits" (src/lib/card-reading.ts):
-  // which fields the card filled, and where the card reads something other
-  // than what the case already had (kept, and shown beside the reading).
-  fromCard?: { filled: string[]; differences: CardDifference[]; cardCarrier: string; note: string };
-};
-
-type VobRequestFormState = {
-  caseId: string;
-  partnerId: string | null;
-  programName: string; // free text when no partner is chosen
-  note: string;
-};
-
-type VobAnswerFormState = {
-  requestId: string;
-  status: VobStatus;
-  answeredBy: string;
-  note: string;
-  quoted: string; // whole dollars as typed
-  costs: VobCostsDraft; // daily rates, copay, pre-authorization as typed
-  openedCosts: VobCosts; // what the form opened with: only changed rates are saved
-};
-
-// "2:14 PM" in the device's local time.
-function clockTime(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-  let hour = date.getHours();
-  const minute = String(date.getMinutes()).padStart(2, '0');
-  const suffix = hour >= 12 ? 'PM' : 'AM';
-  hour = hour % 12;
-  if (hour === 0) hour = 12;
-  return `${hour}:${minute} ${suffix}`;
-}
-
-function relativeActivity(iso: string): string {
-  const then = new Date(iso).getTime();
-  if (Number.isNaN(then)) return '';
-  const diff = Date.now() - then;
-  if (diff < 60_000) return 'just now';
-  const hours = Math.floor(diff / 3_600_000);
-  if (hours < 1) return `${Math.max(1, Math.floor(diff / 60_000))}m ago`;
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  if (days < 30) return `${days}d ago`;
-  const months = Math.floor(days / 30);
-  return `${months}mo ago`;
-}
-
-function caseEventIcon(kind: CaseEventKind): IconName {
-  switch (kind) {
-    case 'call': return 'call';
-    case 'text': return 'chatbubble';
-    case 'email': return 'mail';
-    case 'meeting': return 'people';
-    case 'voice_note': return 'mic';
-    case 'status_change': return 'flag';
-    case 'payment': return 'card';
-    case 'referral': return 'paper-plane';
-    case 'document': return 'document';
-    case 'system': return 'cog';
-    default: return 'create';
-  }
-}
-
-function documentIcon(mimeType: string): IconName {
-  if (mimeType.startsWith('image/')) return 'image';
-  if (mimeType === 'application/pdf') return 'document-text';
-  return 'document';
-}
-
-function todayKindIcon(card: TodayCard): IconName {
-  switch (card.kind) {
-    case 'first_call': return 'call-outline';
-    case 'promised_call': return 'call';
-    case 'consult': return 'calendar';
-    case 'waiting_on': return 'hourglass-outline';
-    case 'touch': return 'hand-left-outline';
-    case 'check_in': return 'clipboard-outline';
-    case 'referral_handshake': return 'paper-plane-outline';
-    case 'cadence': return 'repeat';
-    case 'no_next_step': return 'alert-circle-outline';
-    default: return 'return-up-back';
-  }
-}
-
-type PartnerForm = {
-  name: string;
-  organization: string;
-  types: Partner['type'][];
-  city: string;
-  state: string;
-  phone: string;
-  email: string;
-  website: string;
-  monthlyCost: string;
-  insurance: string[];
-  insuranceNetworks: Partial<Record<string, InsuranceNetworkPreference[]>>;
-  // The program takes no insurance. Stored as the 'Cash pay' insurance entry.
-  privatePayOnly: boolean;
-  therapies: string[];
-  note: string;
-  touchCadence: string;
-  // Disclosed to families and shown on cards; never part of the ranking.
-  financialRelationship: FinancialRelationship;
-  financialRelationshipNote: string;
-};
-
-// The device-local calendar day of a timestamp (an evening entry in the US is
-// still today, not tomorrow as a UTC slice would make it).
-function localDayOf(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso.slice(0, 10);
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-}
-
-function localDateStamp() {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
-function currentDateLabel() {
-  return new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric' })
-    .format(new Date())
-    .toUpperCase();
-}
-
-function makeEmptyPartnerForm(): PartnerForm {
-  return {
-  name: '',
-  organization: '',
-  types: ['Inpatient'],
-  city: '',
-  state: '',
-  phone: '',
-  email: '',
-  website: '',
-  monthlyCost: '',
-  insurance: [],
-  insuranceNetworks: {},
-  privatePayOnly: false,
-  therapies: [],
-  note: '',
-  touchCadence: '',
-  financialRelationship: 'none',
-  financialRelationshipNote: '',
-  };
-}
-
-// The workspace's own directory listing: the partner form's public fields
-// (no cadence or private note) plus a public description.
-type OrgProfileForm = {
-  name: string;
-  organization: string;
-  types: Partner['type'][];
-  city: string;
-  state: string;
-  phone: string;
-  email: string;
-  website: string;
-  monthlyCost: string;
-  insurance: string[];
-  insuranceNetworks: Partial<Record<string, InsuranceNetworkPreference[]>>;
-  therapies: string[];
-  description: string;
-};
-
-function makeEmptyOrgProfileForm(): OrgProfileForm {
-  return {
-    name: '',
-    organization: '',
-    types: ['Interventionist'],
-    city: '',
-    state: '',
-    phone: '',
-    email: '',
-    website: '',
-    monthlyCost: '',
-    insurance: [],
-    insuranceNetworks: {},
-    therapies: [],
-    description: '',
-  };
-}
-
-function orgProfileFormFromListing(profile: OrgDirectoryProfile): OrgProfileForm {
-  return {
-    name: profile.name,
-    organization: profile.organization,
-    types: profile.types.length ? profile.types : ['Interventionist'],
-    city: profile.city,
-    state: profile.state,
-    phone: profile.phone,
-    email: profile.email,
-    website: profile.website || '',
-    monthlyCost: profile.monthlyCost ? String(profile.monthlyCost) : '',
-    insurance: profile.insurance,
-    insuranceNetworks: profile.insuranceNetworks,
-    therapies: profile.therapies,
-    description: profile.description,
-  };
-}
-
-// typesForPartner, monthlyCostForPartner and networkCapabilitiesForPartner
-// live in src/lib/matching.ts so the ranking and the UI read one definition.
-function partnerTypeLabel(partner: Partner) {
-  return typesForPartner(partner).join(' · ');
-}
-
-// Neutral activity line for partner cards and profiles: when, how many
-// received, how many sent. No tallies of who owes whom.
-function partnerActivityLine(partner: Partner, lastReferralOn?: string): string {
-  const parts = [
-    lastReferralOn ? `Last referral ${shortDate(lastReferralOn)}` : 'No referrals yet',
-    `${partner.inbound} received`,
-    `${partner.outbound} sent`,
-  ];
-  return parts.join(' · ');
-}
-
-function partnerShareMessage(partner: Partner) {
-  return [
-    partner.organization,
-    `Contact: ${partner.name}`,
-    partner.phone ? `Phone: ${partner.phone}` : '',
-    partner.website ? `Website: ${partner.website}` : '',
-  ].filter(Boolean).join('\n');
-}
-
-// A create that failed on the way (no signal, a timeout), not one the server
-// refused: worth retrying as is, with the same ids (the server treats a
-// same-id retry that already landed as a success). The data layer says so
-// with OfflineError; anything else is a refusal.
-function isRetryable(error: unknown): boolean {
-  return error instanceof OfflineError || isServerUnreachable(error);
-}
-
-// Outcomes offered on the referral form. Assigning from a match leaves out
-// "Placed": that answer is recorded through the admit check
-// (record_placement_outcome), which also sets the 7/30/90-day check-ins.
-const LOG_REFERRAL_OUTCOMES: Referral['outcome'][] = ['Introduced', 'Consulted', 'Placed', 'Pending'];
-const ASSIGN_REFERRAL_OUTCOMES: Referral['outcome'][] = ['Introduced', 'Consulted', 'Pending'];
-
-function addDaysStamp(days: number) {
-  const date = new Date();
-  date.setDate(date.getDate() + days);
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
-async function withTimeout<T>(operation: Promise<T>, timeoutMs: number, label: string): Promise<T> {
-  let timeoutId: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timeoutId = setTimeout(() => reject(new Error(`${label} after ${timeoutMs / 1000} seconds.`)), timeoutMs);
-  });
-  try {
-    return await Promise.race([operation, timeout]);
-  } finally {
-    if (timeoutId) clearTimeout(timeoutId);
-  }
-}
-
-const emptyReferral = {
-  direction: 'Inbound' as ReferralDirection,
-  partnerId: '',
-  clientLabel: '',
-  outcome: 'Introduced' as Referral['outcome'],
-  note: '',
-};
-
-function AppIcon({ name, size = 20, color = COLORS.ink }: { name: IconName; size?: number; color?: string }) {
-  return <Ionicons name={name} size={size} color={color} />;
-}
-
-function Pill({
-  label,
-  active = false,
-  disabled = false,
-  onPress,
-  icon,
-}: {
-  label: string;
-  active?: boolean;
-  disabled?: boolean;
-  onPress?: () => void;
-  icon?: IconName;
-}) {
-  return (
-    <TouchableOpacity
-      accessibilityRole="button"
-      accessibilityState={{ selected: active, disabled }}
-      activeOpacity={0.75}
-      disabled={disabled}
-      onPress={onPress}
-      style={[styles.pill, active && styles.pillActive, disabled && { opacity: 0.5 }]}
-    >
-      {icon ? <AppIcon name={icon} size={14} color={active ? COLORS.white : COLORS.inkSoft} /> : null}
-      <Text style={[styles.pillText, active && styles.pillTextActive]}>{label}</Text>
-    </TouchableOpacity>
-  );
-}
-
-function DropdownField({
-  label,
-  value,
-  options,
-  onChange,
-  icon,
-}: {
-  label: string;
-  value: string;
-  options: { label: string; value: string; detail?: string }[];
-  onChange: (value: string) => void;
-  icon: IconName;
-}) {
-  const [open, setOpen] = useState(false);
-  useEffect(() => (open ? beginOverlay() : undefined), [open]);
-  const selected = options.find((option) => option.value === value) || options[0];
-  return (
-    <View style={styles.dropdownField}>
-      <Text style={styles.fieldLabel}>{label}</Text>
-      <TouchableOpacity
-        accessibilityLabel={`${label}: ${selected?.label || value}`}
-        accessibilityRole="button"
-        activeOpacity={0.8}
-        onPress={() => setOpen(true)}
-        style={styles.dropdownButton}
-      >
-        <View style={styles.dropdownLeading}><AppIcon name={icon} size={18} color={COLORS.forest} /></View>
-        <Text numberOfLines={1} style={styles.dropdownValue}>{selected?.label || value}</Text>
-        <AppIcon name="chevron-down" size={18} color={COLORS.gray} />
-      </TouchableOpacity>
-      <Modal transparent visible={open} animationType="fade" onRequestClose={() => setOpen(false)}>
-        <Pressable style={styles.dropdownOverlay} onPress={() => setOpen(false)}>
-          <Pressable style={styles.dropdownSheet} onPress={(event) => event.stopPropagation()}>
-            <View style={styles.dropdownSheetHandle} />
-            <View style={styles.dropdownSheetHeader}>
-              <View>
-                <Text style={styles.dropdownSheetEyebrow}>SELECT</Text>
-                <Text style={styles.dropdownSheetTitle}>{label}</Text>
-              </View>
-              <TouchableOpacity accessibilityLabel={`Close ${label}`} onPress={() => setOpen(false)} style={styles.closeButton}><AppIcon name="close" size={21} /></TouchableOpacity>
-            </View>
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.dropdownOptions}>
-              {options.map((option) => {
-                const active = option.value === value;
-                return (
-                  <TouchableOpacity
-                    key={option.value}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: active }}
-                    onPress={() => { onChange(option.value); setOpen(false); }}
-                    style={[styles.dropdownOption, active && styles.dropdownOptionActive]}
-                  >
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.dropdownOptionText, active && styles.dropdownOptionTextActive]}>{option.label}</Text>
-                      {option.detail ? <Text style={styles.dropdownOptionDetail}>{option.detail}</Text> : null}
-                    </View>
-                    {active ? <AppIcon name="checkmark-circle" size={20} color={COLORS.forest} /> : null}
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-          </Pressable>
-        </Pressable>
-      </Modal>
-    </View>
-  );
-}
-
-function MultiSelectDropdown({
-  label,
-  values,
-  options,
-  onChange,
-  icon,
-  emptyLabel = 'Any therapeutic need',
-  selectedNoun = 'needs',
-}: {
-  label: string;
-  values: string[];
-  options: string[];
-  onChange: (values: string[]) => void;
-  icon: IconName;
-  emptyLabel?: string;
-  selectedNoun?: string;
-}) {
-  const [open, setOpen] = useState(false);
-  useEffect(() => (open ? beginOverlay() : undefined), [open]);
-  const [draftValues, setDraftValues] = useState<string[]>(values);
-  const summary = values.length === 0
-    ? emptyLabel
-    : values.length === 1
-      ? values[0]
-      : `${values.length} ${selectedNoun} selected`;
-  const toggle = (option: string) => setDraftValues((current) => current.includes(option)
-    ? current.filter((item) => item !== option)
-    : [...current, option]);
-  const applySelections = () => {
-    onChange(draftValues);
-    setOpen(false);
-  };
-
-  return (
-    <View style={styles.dropdownField}>
-      <Text style={styles.fieldLabel}>{label}</Text>
-      <TouchableOpacity
-        accessibilityLabel={`${label}: ${summary}`}
-        accessibilityRole="button"
-        activeOpacity={0.8}
-        onPress={() => { setDraftValues(values); setOpen(true); }}
-        style={styles.dropdownButton}
-      >
-        <View style={styles.dropdownLeading}><AppIcon name={icon} size={18} color={COLORS.forest} /></View>
-        <Text numberOfLines={1} style={styles.dropdownValue}>{summary}</Text>
-        {values.length ? <View style={styles.multiSelectCount}><Text style={styles.multiSelectCountText}>{values.length}</Text></View> : null}
-        <AppIcon name="chevron-down" size={18} color={COLORS.gray} />
-      </TouchableOpacity>
-      <Modal transparent visible={open} animationType="fade" onRequestClose={() => setOpen(false)}>
-        <Pressable style={styles.dropdownOverlay} onPress={() => setOpen(false)}>
-          <Pressable style={styles.dropdownSheet} onPress={(event) => event.stopPropagation()}>
-            <View style={styles.dropdownSheetHandle} />
-            <View style={styles.dropdownSheetHeader}>
-              <View>
-                <Text style={styles.dropdownSheetEyebrow}>SELECT MULTIPLE</Text>
-                <Text style={styles.dropdownSheetTitle}>{label}</Text>
-              </View>
-              <TouchableOpacity onPress={applySelections} style={styles.multiSelectDone}><Text style={styles.multiSelectDoneText}>Done</Text></TouchableOpacity>
-            </View>
-            <View style={styles.multiSelectActions}>
-              <Text style={styles.multiSelectSelectionText}>{draftValues.length ? `${draftValues.length} selected` : 'No filters selected'}</Text>
-              {draftValues.length ? <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Clear all ${label} selections`} style={styles.multiSelectClearButton} onPress={() => setDraftValues([])}><Text style={styles.multiSelectClear}>Clear all</Text></TouchableOpacity> : null}
-            </View>
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.dropdownOptions}>
-              {options.map((option) => {
-                const active = draftValues.includes(option);
-                return (
-                  <TouchableOpacity key={option} accessibilityRole="checkbox" accessibilityState={{ checked: active }} onPress={() => toggle(option)} style={[styles.dropdownOption, active && styles.dropdownOptionActive]}>
-                    <Text style={[styles.dropdownOptionText, styles.multiSelectOptionText, active && styles.dropdownOptionTextActive]}>{option}</Text>
-                    <AppIcon name={active ? 'checkbox' : 'square-outline'} size={21} color={active ? COLORS.forest : COLORS.gray} />
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-          </Pressable>
-        </Pressable>
-      </Modal>
-    </View>
-  );
-}
-
-function SectionTitle({ title, action, onPress }: { title: string; action?: string; onPress?: () => void }) {
-  return (
-    <View style={styles.sectionTitleRow}>
-      <Text style={styles.sectionTitle}>{title}</Text>
-      {action ? (
-        <TouchableOpacity onPress={onPress} style={styles.textAction}>
-          <Text style={styles.textActionLabel}>{action}</Text>
-          <AppIcon name="chevron-forward" size={14} color={COLORS.forest} />
-        </TouchableOpacity>
-      ) : null}
-    </View>
-  );
-}
-
-function Initials({ name, size = 48 }: { name: string; size?: number }) {
-  const letters = name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0])
-    .join('')
-    .toUpperCase();
-  return (
-    <View style={[styles.initials, { width: size, height: size, borderRadius: size / 2 }]}>
-      <Text style={[styles.initialsText, { fontSize: size * 0.32 }]}>{letters || 'R'}</Text>
-    </View>
-  );
-}
-
-function PartnerCard({
-  partner,
-  onPress,
-  onShare,
-  compact = false,
-  lastReferralOn,
-  integrity,
-}: {
-  partner: Partner;
-  onPress: () => void;
-  onShare?: () => void;
-  compact?: boolean;
-  lastReferralOn?: string;
-  // Credentials on file (Program Integrity Watch); undefined hides the chip.
-  integrity?: ProgramIntegrity;
-}) {
-  const insurancePlanCount = partner.insurance.filter((plan) => plan !== 'Cash pay').length;
-  return (
-    <View style={[styles.partnerCard, compact && styles.partnerCardCompact]}>
-      <TouchableOpacity activeOpacity={0.84} onPress={onPress}>
-        <View style={styles.partnerCardTop}>
-          <Initials name={partner.organization} size={compact ? 44 : 50} />
-          <View style={styles.partnerCardIdentity}>
-            <Text style={styles.partnerOrg} numberOfLines={1}>{partner.organization}</Text>
-            <Text style={styles.partnerName} numberOfLines={1}>{partner.name}</Text>
-          </View>
-          {partner.favorite ? <AppIcon name="heart" size={18} color={COLORS.coral} /> : <AppIcon name="chevron-forward" size={18} color={COLORS.gray} />}
-        </View>
-        <View style={styles.metaRow}>
-          <View style={[styles.typeBadge, styles.partnerTypeBadge]}><Text numberOfLines={1} style={styles.typeBadgeText}>{partnerTypeLabel(partner)}</Text></View>
-          <Text numberOfLines={1} style={styles.metaText}>{partner.city}, {partner.state}</Text>
-        </View>
-        {!compact ? (
-          <View style={styles.tagRow}>
-            {partner.therapies.slice(0, 3).map((therapy) => <View key={therapy} style={styles.miniTag}><Text style={styles.miniTagText}>{therapy}</Text></View>)}
-            {partner.therapies.length > 3 ? <Text style={styles.moreTags}>+{partner.therapies.length - 3}</Text> : null}
-          </View>
-        ) : null}
-      </TouchableOpacity>
-      {!compact ? (
-        <View style={styles.partnerFooter}>
-            <View style={{ flex: 1, flexShrink: 1 }}>
-              <Text style={styles.partnerFooterText}>{insurancePlanCount ? `${insurancePlanCount} insurance ${insurancePlanCount === 1 ? 'plan' : 'plans'}` : 'Cash pay only'} · {partnerActivityLine(partner, lastReferralOn)}</Text>
-              {hasFinancialRelationship(partner) ? (
-                <View style={[styles.disclosureBadge, { alignSelf: 'flex-start', marginTop: 6 }]}><AppIcon name="information-circle-outline" size={12} color={COLORS.coral} /><Text style={styles.disclosureBadgeText}>Disclosed relationship · {financialRelationshipLabel(partner.financialRelationship)}</Text></View>
-              ) : null}
-              {integrity ? <View style={styles.credentialChipRow}><ShieldChip integrity={integrity} /></View> : null}
-            </View>
-            {onShare ? (
-              <TouchableOpacity accessibilityLabel={`Share ${partner.organization}`} accessibilityRole="button" onPress={onShare} style={styles.cardShareButton}>
-                <AppIcon name="share-outline" size={17} color={COLORS.forest} />
-              </TouchableOpacity>
-            ) : null}
-        </View>
-      ) : null}
-    </View>
-  );
-}
-
-function EmptyState({ icon, title, body }: { icon: IconName; title: string; body: string }) {
-  return (
-    <View style={styles.emptyState}>
-      <View style={styles.emptyIcon}><AppIcon name={icon} size={25} color={COLORS.forest} /></View>
-      <Text style={styles.emptyTitle}>{title}</Text>
-      <Text style={styles.emptyBody}>{body}</Text>
-    </View>
-  );
-}
-
-type TimePeriod = 'AM' | 'PM';
-
-function formatTwelveHourInput(value: string): string {
-  const digits = value.replace(/\D/g, '').slice(0, 4);
-  if (digits.length <= 2) return digits;
-  const hourLength = digits.length === 3 && !digits.startsWith('0') ? 1 : 2;
-  return `${digits.slice(0, hourLength)}:${digits.slice(hourLength)}`;
-}
-
-function storedTimeToTwelveHour(value?: string): { time: string; timePeriod: TimePeriod } {
-  const match = /^(\d{1,2}):(\d{2})$/.exec(value || '');
-  if (!match) return { time: '', timePeriod: 'AM' };
-  const hour = Number(match[1]);
-  const minute = Number(match[2]);
-  if (hour > 23 || minute > 59) return { time: '', timePeriod: 'AM' };
-  return {
-    time: `${hour % 12 || 12}:${String(minute).padStart(2, '0')}`,
-    timePeriod: hour >= 12 ? 'PM' : 'AM',
-  };
-}
-
-function twelveHourToStoredTime(value: string, period: TimePeriod): string | null {
-  const digits = value.replace(/\D/g, '');
-  if (!digits) return null;
-  const hourDigits = digits.length <= 2 ? digits : digits.slice(0, digits.length - 2);
-  const minuteDigits = digits.length <= 2 ? '00' : digits.slice(-2);
-  const hour = Number(hourDigits);
-  const minute = Number(minuteDigits);
-  if (!Number.isInteger(hour) || hour < 1 || hour > 12 || !Number.isInteger(minute) || minute > 59) return null;
-  const hour24 = (hour % 12) + (period === 'PM' ? 12 : 0);
-  return `${String(hour24).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
-}
+import type {
+  Tab,
+  CaseBenefitsFormState,
+  VobRequestFormState,
+  VobAnswerFormState,
+  CachedCopyState,
+  TodayListSection,
+  CaseContactFormState,
+  CaseEditFormState,
+  CaseBusinessFormState,
+  CasePaymentFormState,
+  OrgProfileForm,
+  TimePeriod,
+  PartnerForm,
+  LeadRetry,
+  CaseRetry,
+} from './src/app/types';
+import {
+  LIST_ROWS_SHOWN,
+  TODAY_ROWS_SHOWN,
+  emptyReferral,
+  welcomeKey,
+  notificationScheduleKey,
+  notificationPromptKey,
+  CATCH_UP_REFRESH_TRIES,
+  CATCH_UP_REFRESH_MS,
+  FOREGROUND_REFRESH_MIN_INTERVAL_MS,
+  SHEET_SWAP_MS,
+  partnerSnoozeKey,
+  CASE_STATUS_COLORS,
+  CASE_STATUSES,
+  PAYMENT_STATUSES,
+  ASSIGN_REFERRAL_OUTCOMES,
+  LOG_REFERRAL_OUTCOMES,
+} from './src/app/constants';
+import {
+  makeEmptyCaseForm,
+  makeEmptyOrgProfileForm,
+  makeEmptyPartnerForm,
+  matchFormSignature,
+  matchFormValuesFor,
+  makeEmptyCaseContactForm,
+  orgProfileFormFromListing,
+} from './src/app/helpers/forms';
+import {
+  localDateStamp,
+  addDaysStamp,
+  clockTime,
+  relativeActivity,
+  twelveHourToStoredTime,
+  storedTimeToTwelveHour,
+  currentDateLabel,
+  localDayOf,
+  formatTwelveHourInput,
+} from './src/app/helpers/dates';
+import { withTimeout, makeId, isRetryable } from './src/app/helpers/async';
+import { partnerTypeLabel, partnerShareMessage, partnerActivityLine } from './src/app/helpers/partners';
+import { styles } from './src/app/styles';
+import { COLORS, type IconName } from './src/app/theme';
+import { AppIcon } from './src/app/components/AppIcon';
+import { todayKindIcon, caseEventIcon, documentIcon } from './src/app/helpers/icons';
+import { EmptyState } from './src/app/components/EmptyState';
+import { SectionTitle } from './src/app/components/SectionTitle';
+import { Initials } from './src/app/components/Initials';
+import { FormField } from './src/app/components/FormField';
+import { DropdownField } from './src/app/components/DropdownField';
+import { Pill } from './src/app/components/Pill';
+import { MultiSelectDropdown } from './src/app/components/MultiSelectDropdown';
+import { PartnerCard } from './src/app/components/PartnerCard';
 
 export default function App() {
   // A wide browser window: sidebar instead of the bottom tabs (web-layout.ts).
@@ -11071,505 +10418,3 @@ export default function App() {
     </SafeAreaView>
   );
 }
-
-function FormField({ label, value, onChangeText, placeholder, keyboardType, multiline, inputRef }: { label: string; value: string; onChangeText: (value: string) => void; placeholder: string; keyboardType?: 'default' | 'email-address' | 'phone-pad' | 'number-pad' | 'url'; multiline?: boolean; inputRef?: React.Ref<TextInput> }) {
-  return (
-    <View style={styles.formField}>
-      <Text style={styles.fieldLabel}>{label}</Text>
-      <TextInput
-        ref={inputRef}
-        value={value}
-        onChangeText={onChangeText}
-        placeholder={placeholder}
-        placeholderTextColor="#99A6A1"
-        keyboardType={keyboardType}
-        multiline={multiline}
-        autoCapitalize={keyboardType === 'email-address' || keyboardType === 'url' ? 'none' : 'sentences'}
-        style={[styles.formInput, multiline && styles.multilineInput]}
-      />
-    </View>
-  );
-}
-
-const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: COLORS.cream },
-  appShell: { flex: 1, alignSelf: 'center', width: '100%', maxWidth: 520, backgroundColor: COLORS.cream, overflow: 'hidden' },
-  screen: { flex: 1 },
-  desktopShell: { flex: 1, flexDirection: 'row', backgroundColor: COLORS.cream },
-  desktopMain: { flex: 1, alignItems: 'center' },
-  desktopScreen: { flex: 1, width: '100%', maxWidth: 860 },
-  sideNav: { width: 228, backgroundColor: COLORS.white, borderRightWidth: 1, borderRightColor: COLORS.line, paddingTop: 18, paddingBottom: 16, paddingHorizontal: 12, gap: 2 },
-  sideBrand: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 10, marginBottom: 18 },
-  sideItem: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 10 },
-  sideItemActive: { backgroundColor: COLORS.mint },
-  sideItemHover: { backgroundColor: COLORS.mintPale },
-  sideLabel: { color: COLORS.inkSoft, fontSize: 15, fontWeight: '600' },
-  sideLabelActive: { color: COLORS.forest, fontWeight: '800' },
-  scrollContent: { paddingHorizontal: 16, paddingTop: Platform.OS === 'android' ? 18 : 8, paddingBottom: 28 },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingVertical: 10, marginBottom: 22 },
-  headerActions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 6, flexShrink: 1 },
-  headerIconButton: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 12 },
-  brandRow: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  brandMark: { width: 36, height: 36, borderRadius: 12 },
-  brandName: { fontSize: 19, fontWeight: '800', color: COLORS.ink, letterSpacing: -0.4 },
-  welcomeRow: { marginBottom: 22 },
-  eyebrow: { color: COLORS.gray, fontSize: 11, fontWeight: '800', letterSpacing: 1.25, marginBottom: 7 },
-  heroTitle: { fontSize: 29, lineHeight: 35, color: COLORS.ink, fontWeight: '800', letterSpacing: -0.9 },
-  heroSubtitle: { fontSize: 15, color: COLORS.gray, marginTop: 5 },
-  statRow: { flexDirection: 'row', gap: 12, marginBottom: 28 },
-  statCard: { flex: 1, backgroundColor: COLORS.white, borderRadius: 20, padding: 17, borderWidth: 1, borderColor: '#E6E9E4' },
-  statNumber: { fontSize: 28, fontWeight: '800', color: COLORS.ink, letterSpacing: -0.8 },
-  statLabel: { fontSize: 12, color: COLORS.inkSoft, fontWeight: '700', marginTop: 1 },
-  statDetail: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 11 },
-  statDetailText: { fontSize: 10, color: COLORS.gray, fontWeight: '600' },
-  sectionTitleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, marginTop: 2 },
-  sectionTitle: { color: COLORS.ink, fontSize: 18, fontWeight: '800', letterSpacing: -0.35 },
-  textAction: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 2, paddingVertical: 4 },
-  textActionLabel: { color: COLORS.forest, fontSize: 12, fontWeight: '800' },
-  returnCard: { backgroundColor: COLORS.white, borderRadius: 22, padding: 16, borderWidth: 1, borderColor: '#E5E8E3', marginBottom: 27 },
-  returnIntro: { flexDirection: 'row', gap: 12, paddingBottom: 14, borderBottomWidth: 1, borderBottomColor: COLORS.line },
-  returnIcon: { width: 38, height: 38, borderRadius: 12, backgroundColor: COLORS.coralPale, alignItems: 'center', justifyContent: 'center' },
-  returnTitle: { color: COLORS.ink, fontSize: 13, lineHeight: 18, fontWeight: '800' },
-  returnBody: { color: COLORS.gray, fontSize: 11, lineHeight: 16, marginTop: 4 },
-  returnPartner: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#EDF0ED' },
-  returnPartnerName: { color: COLORS.ink, fontSize: 13, fontWeight: '700' },
-  returnPartnerType: { color: COLORS.gray, fontSize: 11, marginTop: 2 },
-  activityCard: { backgroundColor: COLORS.white, borderRadius: 22, paddingHorizontal: 16, borderWidth: 1, borderColor: '#E5E8E3' },
-  activityRow: { flexDirection: 'row', alignItems: 'center', gap: 11, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: '#EDF0ED' },
-  directionIcon: { width: 34, height: 34, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
-  inboundIcon: { backgroundColor: COLORS.mint },
-  outboundIcon: { backgroundColor: '#E2EBEE' },
-  activityTitle: { color: COLORS.ink, fontSize: 13, fontWeight: '700' },
-  activityBody: { color: COLORS.gray, fontSize: 11, marginTop: 3 },
-  activityDate: { color: COLORS.gray, fontSize: 10 },
-  activityOutcome: { color: COLORS.forest, fontSize: 10, fontWeight: '800', marginTop: 4 },
-  screenIntro: { marginBottom: 20 },
-  screenTitle: { color: COLORS.ink, fontSize: 28, lineHeight: 34, fontWeight: '800', letterSpacing: -0.8 },
-  screenSubtitle: { color: COLORS.gray, fontSize: 14, lineHeight: 20, marginTop: 5, maxWidth: 390 },
-  savedMatchesSection: { marginBottom: 18 },
-  savedMatchesHeader: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 },
-  savedMatchesSubtitle: { color: COLORS.gray, fontSize: 10, lineHeight: 14, marginTop: 3 },
-  newMatchButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: COLORS.forest, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 9 },
-  newMatchButtonText: { color: COLORS.white, fontSize: 11, fontWeight: '800' },
-  savedMatchList: { gap: 9, paddingRight: 20 },
-  savedMatchCard: { width: 225, backgroundColor: COLORS.white, borderWidth: 1, borderColor: COLORS.line, borderRadius: 17, padding: 12 },
-  savedMatchCardActive: { borderColor: COLORS.forest, borderWidth: 2, backgroundColor: COLORS.mintPale },
-  savedMatchSelectButton: { minHeight: 72 },
-  savedMatchTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  savedMatchIcon: { width: 28, height: 28, borderRadius: 9, backgroundColor: COLORS.mint, alignItems: 'center', justifyContent: 'center' },
-  savedMatchIconComplete: { backgroundColor: COLORS.forest },
-  savedMatchName: { flex: 1, color: COLORS.ink, fontSize: 13, fontWeight: '800' },
-  savedMatchMeta: { color: COLORS.gray, fontSize: 10, marginTop: 9 },
-  savedMatchStatus: { minHeight: 28, color: COLORS.coral, fontSize: 10, lineHeight: 14, fontWeight: '700', marginTop: 5 },
-  savedMatchStatusComplete: { color: COLORS.forest },
-  savedMatchActions: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
-  savedMatchRemoveButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, paddingHorizontal: 7 },
-  savedMatchRemoveButtonText: { color: COLORS.coral, fontSize: 10, fontWeight: '800' },
-  noSavedMatches: { color: COLORS.gray, fontSize: 11, lineHeight: 16, backgroundColor: COLORS.white, borderRadius: 15, borderWidth: 1, borderColor: COLORS.line, padding: 13 },
-  filterCard: { backgroundColor: COLORS.white, borderRadius: 24, padding: 18, borderWidth: 1, borderColor: '#E5E8E3', marginBottom: 26 },
-  matchEditorHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 16 },
-  matchEditorTitle: { color: COLORS.ink, fontSize: 16, fontWeight: '800' },
-  matchEditorStatus: { color: COLORS.gray, fontSize: 10, marginTop: 3 },
-  saveMatchButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: COLORS.mint, borderRadius: 13, paddingHorizontal: 11, paddingVertical: 9 },
-  saveMatchButtonText: { color: COLORS.forest, fontSize: 10, fontWeight: '800' },
-  fieldLabel: { color: COLORS.gray, fontSize: 10, fontWeight: '800', letterSpacing: 1.05, marginBottom: 9, marginTop: 5 },
-  dropdownField: { marginBottom: 15 },
-  dropdownButton: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 11, backgroundColor: COLORS.mintPale, borderWidth: 1, borderColor: COLORS.line, borderRadius: 15, paddingHorizontal: 12 },
-  dropdownLeading: { width: 34, height: 34, borderRadius: 10, backgroundColor: COLORS.white, alignItems: 'center', justifyContent: 'center' },
-  dropdownValue: { flex: 1, flexShrink: 1, color: COLORS.ink, fontSize: 13, fontWeight: '700' },
-  dropdownOverlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(11, 32, 27, 0.42)', paddingBottom: Platform.OS === 'ios' ? 16 : 0, ...WEB_SHEET_OVERLAY },
-  dropdownSheet: { maxHeight: '82%', backgroundColor: COLORS.cream, borderTopLeftRadius: 26, borderTopRightRadius: 26, paddingBottom: Platform.OS === 'ios' ? 26 : 22, shadowColor: COLORS.ink, shadowOpacity: 0.18, shadowRadius: 20, shadowOffset: { width: 0, height: -5 }, elevation: 12, ...WEB_SHEET },
-  dropdownSheetHandle: { width: 42, height: 5, borderRadius: 3, backgroundColor: '#C4CEC9', alignSelf: 'center', marginTop: 9 },
-  dropdownSheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingVertical: 15, borderBottomWidth: 1, borderBottomColor: COLORS.line },
-  dropdownSheetEyebrow: { color: COLORS.gray, fontSize: 9, fontWeight: '800', letterSpacing: 1.1, marginBottom: 3 },
-  dropdownSheetTitle: { color: COLORS.ink, fontSize: 18, fontWeight: '800' },
-  dropdownOptions: { padding: 12, paddingBottom: 28 },
-  dropdownOption: { minHeight: 50, flexDirection: 'row', alignItems: 'center', borderRadius: 13, paddingHorizontal: 13, paddingVertical: 9, marginBottom: 4 },
-  dropdownOptionActive: { backgroundColor: COLORS.mint },
-  dropdownOptionText: { color: COLORS.inkSoft, fontSize: 13, fontWeight: '700', flexShrink: 1 },
-  dropdownOptionTextActive: { color: COLORS.forest, fontWeight: '800' },
-  dropdownOptionDetail: { color: COLORS.gray, fontSize: 9, marginTop: 2 },
-  multiSelectCount: { minWidth: 23, height: 23, borderRadius: 12, backgroundColor: COLORS.forest, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
-  multiSelectCountText: { color: COLORS.white, fontSize: 10, fontWeight: '800' },
-  multiSelectDone: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.forest, borderRadius: 12, paddingHorizontal: 13, paddingVertical: 8 },
-  multiSelectDoneText: { color: COLORS.white, fontSize: 11, fontWeight: '800' },
-  multiSelectActions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingTop: 13 },
-  multiSelectSelectionText: { color: COLORS.gray, fontSize: 10, fontWeight: '700' },
-  multiSelectClearButton: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', marginVertical: -12 },
-  multiSelectClear: { color: COLORS.coral, fontSize: 10, fontWeight: '800' },
-  multiSelectOptionText: { flex: 1 },
-  insuranceHint: { color: COLORS.gray, fontSize: 10, lineHeight: 15, marginTop: -8, marginBottom: 14, paddingHorizontal: 2 },
-  networkPreferenceRow: { flexDirection: 'row', gap: 9, marginBottom: 7 },
-  networkPreferenceOption: { flex: 1, minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 14, borderWidth: 1, borderColor: COLORS.line, backgroundColor: COLORS.mintPale, paddingHorizontal: 12 },
-  networkPreferenceOptionSelected: { borderColor: COLORS.sage, backgroundColor: COLORS.mint },
-  networkPreferenceText: { flex: 1, color: COLORS.inkSoft, fontSize: 11, fontWeight: '700' },
-  networkPreferenceTextSelected: { color: COLORS.forest, fontWeight: '800' },
-  networkPreferenceHint: { color: COLORS.gray, fontSize: 10, lineHeight: 15, marginBottom: 14, paddingHorizontal: 2 },
-  wrapPills: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  pill: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 9, backgroundColor: COLORS.mintPale, borderWidth: 1, borderColor: COLORS.line },
-  pillActive: { backgroundColor: COLORS.forest, borderColor: COLORS.forest },
-  pillText: { color: COLORS.inkSoft, fontSize: 12, fontWeight: '700' },
-  pillTextActive: { color: COLORS.white },
-  budgetRow: { flexDirection: 'row', alignItems: 'center', gap: 11, backgroundColor: COLORS.mintPale, borderRadius: 15, padding: 12, marginBottom: 18 },
-  budgetIcon: { width: 36, height: 36, borderRadius: 11, backgroundColor: COLORS.white, alignItems: 'center', justifyContent: 'center' },
-  inputCaption: { color: COLORS.gray, fontSize: 10, fontWeight: '700' },
-  inlineInput: { color: COLORS.ink, fontSize: 14, fontWeight: '700', paddingVertical: 2 },
-  budgetValue: { color: COLORS.forest, fontSize: 14, fontWeight: '800' },
-  resultsHeading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
-  resultsCount: { color: COLORS.gray, fontSize: 11, marginTop: 2 },
-  rankBadge: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: COLORS.mint, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 14 },
-  rankBadgeText: { color: COLORS.forest, fontSize: 10, fontWeight: '800' },
-  matchCard: { backgroundColor: COLORS.white, borderRadius: 22, padding: 15, marginBottom: 12, borderWidth: 1, borderColor: '#E2E7E3' },
-  bestMatchCard: { borderColor: COLORS.sage, borderWidth: 1.5 },
-  matchCardContent: { flexDirection: 'row' },
-  matchRank: { width: 28, height: 28, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.forest, marginRight: 11 },
-  matchRankText: { color: COLORS.white, fontSize: 12, fontWeight: '800' },
-  matchMain: { flex: 1 },
-  matchTopLine: { flexDirection: 'row', alignItems: 'flex-start' },
-  matchOrg: { color: COLORS.ink, fontSize: 15, fontWeight: '800' },
-  matchLocation: { color: COLORS.gray, fontSize: 11, marginTop: 3 },
-  scoreBlock: { alignItems: 'flex-end', marginLeft: 7 },
-  scoreNumber: { color: COLORS.forest, fontSize: 18, fontWeight: '900' },
-  scoreLabel: { color: COLORS.gray, fontSize: 8, fontWeight: '800', letterSpacing: 0.8 },
-  matchReason: { flexDirection: 'row', gap: 6, alignItems: 'flex-start', marginTop: 12, backgroundColor: COLORS.mintPale, borderRadius: 11, padding: 9 },
-  matchReasonText: { flex: 1, color: COLORS.inkSoft, fontSize: 11, lineHeight: 15, fontWeight: '600' },
-  matchDetails: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 10 },
-  matchDetailText: { color: COLORS.gray, fontSize: 10, fontWeight: '600' },
-  matchInsuranceText: { flex: 1, flexShrink: 1, marginRight: 8 },
-  matchPriceText: { flexShrink: 0, color: COLORS.gray, fontSize: 10, fontWeight: '600', textAlign: 'right' },
-  matchFlags: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 9 },
-  credentialChipRow: { flexDirection: 'row', marginTop: 7 },
-  askProgramsButton: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: COLORS.white, borderRadius: 18, borderWidth: 1, borderColor: COLORS.forest, padding: 14, marginBottom: 14 },
-  askProgramsTitle: { color: COLORS.forest, fontSize: 14, fontWeight: '800' },
-  askProgramsBody: { color: COLORS.inkSoft, fontSize: 12, lineHeight: 17, marginTop: 2 },
-  placementTodayFirstRow: { borderTopWidth: 0 },
-  placementTodayNew: { color: COLORS.forest, fontSize: 12, fontWeight: '800', marginTop: 2 },
-  credentialWatchCard: { backgroundColor: COLORS.white, borderRadius: 18, borderWidth: 1, borderColor: COLORS.line, padding: 14, gap: 4 },
-  credentialWatchIntro: { color: COLORS.inkSoft, fontSize: 12, lineHeight: 17, marginBottom: 4 },
-  credentialWatchRow: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8, borderTopWidth: 1, borderTopColor: '#EEF0EE' },
-  credentialWatchName: { color: COLORS.ink, fontSize: 13, fontWeight: '800' },
-  credentialWatchLine: { color: COLORS.inkSoft, fontSize: 12, marginTop: 2 },
-  credentialWatchLineExpired: { color: COLORS.coral, fontSize: 12, fontWeight: '700', marginTop: 2 },
-  bedLineOpen: { color: COLORS.forest, fontSize: 11, fontWeight: '700', marginTop: 7 },
-  bedLineUnconfirmed: { color: COLORS.gray, fontSize: 11, fontWeight: '700', marginTop: 7 },
-  familyCostLine: { color: COLORS.inkSoft, fontSize: 11, fontWeight: '700', marginTop: 7 },
-  verifyBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#F3F3EF', borderRadius: 10, paddingHorizontal: 7, paddingVertical: 5 },
-  verifyBadgeText: { color: COLORS.inkSoft, fontSize: 9, fontWeight: '800' },
-  disclosureBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: COLORS.coralPale, borderRadius: 10, paddingHorizontal: 7, paddingVertical: 5, flexShrink: 1 },
-  disclosureBadgeText: { color: COLORS.coral, fontSize: 9, fontWeight: '800', flexShrink: 1 },
-  matchFieldHint: { color: COLORS.gray, fontSize: 10, lineHeight: 15, marginTop: 8, marginBottom: 14, paddingHorizontal: 2 },
-  mustHaveBlock: { marginTop: -4, marginBottom: 12 },
-  placementReasonBlock: { marginTop: 4, marginBottom: 16 },
-  placementReasonHint: { color: COLORS.gray, fontSize: 11, lineHeight: 16, marginTop: -4, marginBottom: 10 },
-  assignReferralButton: { minHeight: 44, minWidth: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, backgroundColor: COLORS.forest, borderRadius: 13, marginTop: 13, paddingHorizontal: 12, overflow: 'hidden' },
-  // The client's name can be long: shrink and end with an ellipsis inside the button.
-  assignReferralButtonText: { color: COLORS.white, fontSize: 11, fontWeight: '800', flexShrink: 1, minWidth: 0 },
-  directoryTitleRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginBottom: 18 },
-  globalDirectoryBanner: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: '#EFF4FF', borderRadius: 12, paddingVertical: 12, paddingHorizontal: 14, marginBottom: 16 },
-  fieldyBanner: { backgroundColor: '#EDF4EF', borderWidth: 1, borderColor: '#BFD8C8' },
-  globalDirectoryCopy: { flex: 1 },
-  globalDirectoryTitle: { fontSize: 15, fontWeight: '700', color: '#175CD3' },
-  globalDirectorySubtitle: { fontSize: 12.5, color: '#667085', marginTop: 1 },
-  directoryTitleCopy: { flex: 1, minWidth: 0 },
-  addButton: { minHeight: 44, flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: COLORS.forest, borderRadius: 15, paddingHorizontal: 12, paddingVertical: 10 },
-  addButtonText: { color: COLORS.white, fontSize: 12, fontWeight: '800' },
-  caseHeaderActions: { flexShrink: 0, alignItems: 'stretch', gap: 6 },
-  businessButton: { minHeight: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, borderRadius: 12, borderWidth: 1, borderColor: COLORS.line, backgroundColor: COLORS.white, paddingHorizontal: 10 },
-  businessButtonText: { color: COLORS.forest, fontSize: 10, fontWeight: '800' },
-  roundAdd: { width: 44, height: 44, borderRadius: 15, backgroundColor: COLORS.forest, alignItems: 'center', justifyContent: 'center' },
-  searchBox: { flexDirection: 'row', alignItems: 'center', gap: 9, backgroundColor: COLORS.white, borderRadius: 16, paddingHorizontal: 14, height: 50, borderWidth: 1, borderColor: COLORS.line },
-  searchInput: { flex: 1, color: COLORS.ink, fontSize: 13, outlineStyle: 'none' } as any,
-  searchClearButton: { width: 44, height: 44, marginRight: -12, alignItems: 'center', justifyContent: 'center' },
-  directoryDropdown: { marginTop: 14 },
-  directoryCountRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 9, paddingHorizontal: 2 },
-  directoryCount: { color: COLORS.gray, fontSize: 10, fontWeight: '800', letterSpacing: 1 },
-  partnerCard: { backgroundColor: COLORS.white, borderRadius: 20, padding: 15, marginBottom: 12, borderWidth: 1, borderColor: '#E3E7E3' },
-  partnerCardCompact: { padding: 12 },
-  partnerCardTop: { flexDirection: 'row', alignItems: 'center', gap: 11 },
-  partnerCardIdentity: { flex: 1 },
-  partnerOrg: { color: COLORS.ink, fontSize: 15, fontWeight: '800' },
-  partnerName: { color: COLORS.gray, fontSize: 11, marginTop: 3 },
-  initials: { backgroundColor: COLORS.mint, alignItems: 'center', justifyContent: 'center' },
-  initialsText: { color: COLORS.forest, fontWeight: '900', letterSpacing: -0.5 },
-  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 9, marginTop: 12 },
-  typeBadge: { backgroundColor: COLORS.mintPale, borderRadius: 9, paddingHorizontal: 8, paddingVertical: 5 },
-  partnerTypeBadge: { flexShrink: 1, maxWidth: '74%' },
-  typeBadgeText: { color: COLORS.forest, fontSize: 10, fontWeight: '800' },
-  metaText: { color: COLORS.gray, fontSize: 11 },
-  tagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 12 },
-  miniTag: { borderRadius: 8, paddingHorizontal: 7, paddingVertical: 4, backgroundColor: '#F3F3EF' },
-  miniTagText: { color: COLORS.inkSoft, fontSize: 9, fontWeight: '600' },
-  moreTags: { color: COLORS.gray, fontSize: 10, alignSelf: 'center', fontWeight: '700' },
-  partnerFooter: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#EFF1EF' },
-  partnerFooterText: { flex: 1, flexShrink: 1, color: COLORS.gray, fontSize: 10, fontWeight: '600' },
-  cardShareButton: { width: 44, height: 44, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.mint },
-  emptyState: { alignItems: 'center', paddingVertical: 36, paddingHorizontal: 28 },
-  emptyIcon: { width: 52, height: 52, borderRadius: 18, backgroundColor: COLORS.mint, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
-  emptyTitle: { color: COLORS.ink, fontSize: 16, fontWeight: '800' },
-  emptyBody: { color: COLORS.gray, fontSize: 12, textAlign: 'center', lineHeight: 18, marginTop: 6 },
-  ledgerSummary: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', backgroundColor: COLORS.white, borderRadius: 22, paddingVertical: 19, borderWidth: 1, borderColor: COLORS.line, marginBottom: 12 },
-  ledgerMetric: { flex: 1, alignItems: 'center' },
-  ledgerIcon: { width: 34, height: 34, borderRadius: 11, alignItems: 'center', justifyContent: 'center', marginBottom: 7 },
-  ledgerNumber: { color: COLORS.ink, fontSize: 22, fontWeight: '800' },
-  ledgerLabel: { color: COLORS.gray, fontSize: 10, fontWeight: '600', marginTop: 2 },
-  ledgerDivider: { width: 1, height: 52, backgroundColor: COLORS.line },
-  quickLogRow: { flexDirection: 'row', gap: 10, marginBottom: 26 },
-  quickLogButton: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, borderRadius: 15, backgroundColor: COLORS.white, borderWidth: 1, borderColor: COLORS.line, paddingVertical: 12 },
-  quickLogText: { color: COLORS.inkSoft, fontSize: 12, fontWeight: '700' },
-  referralFilterRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginTop: 10, marginBottom: 10 },
-  referralFilterButton: { minHeight: 38, justifyContent: 'center', borderRadius: 11, borderWidth: 1, borderColor: COLORS.line, backgroundColor: COLORS.white, paddingHorizontal: 11 },
-  referralFilterButtonActive: { backgroundColor: COLORS.forest, borderColor: COLORS.forest },
-  referralFilterText: { color: COLORS.inkSoft, fontSize: 10, fontWeight: '800' },
-  referralFilterTextActive: { color: COLORS.white },
-  referralFilterCount: { flex: 1, minWidth: 70, color: COLORS.gray, fontSize: 9, textAlign: 'right', paddingRight: 2 },
-  referralList: { backgroundColor: COLORS.white, borderRadius: 22, paddingHorizontal: 15, borderWidth: 1, borderColor: COLORS.line, marginBottom: 27 },
-  referralRow: { flexDirection: 'row', gap: 11, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: '#EDF0ED' },
-  referralDirectionLine: { width: 3, borderRadius: 2 },
-  referralTop: { flexDirection: 'row', justifyContent: 'space-between' },
-  referralClient: { color: COLORS.ink, fontSize: 13, fontWeight: '800' },
-  referralDate: { color: COLORS.gray, fontSize: 10 },
-  referralPartner: { color: COLORS.gray, fontSize: 11, marginTop: 4 },
-  referralOutcome: { alignSelf: 'flex-start', backgroundColor: COLORS.mintPale, borderRadius: 8, paddingHorizontal: 7, paddingVertical: 4, marginTop: 8 },
-  referralOutcomeText: { color: COLORS.forest, fontSize: 9, fontWeight: '800' },
-  balanceRow: { marginBottom: 16 },
-  balanceNameRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 12, marginBottom: 7 },
-  balanceName: { flex: 1, color: COLORS.ink, fontSize: 12, fontWeight: '700' },
-  balanceNumbers: { color: COLORS.gray, fontSize: 10 },
-  bottomNav: { flexDirection: 'row', paddingTop: 8, paddingBottom: Platform.OS === 'ios' ? 7 : 10, backgroundColor: COLORS.white, borderTopWidth: 1, borderTopColor: COLORS.line, shadowColor: COLORS.ink, shadowOpacity: 0.06, shadowRadius: 10, shadowOffset: { width: 0, height: -4 } },
-  navItem: { flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', gap: 3 },
-  navIconWrap: { width: 40, height: 32, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
-  navIconActive: { backgroundColor: COLORS.forest },
-  navLabel: { color: COLORS.gray, fontSize: 9, fontWeight: '600' },
-  navLabelActive: { color: COLORS.forest, fontWeight: '800' },
-  modalPage: { flex: 1, backgroundColor: COLORS.cream, ...WEB_PAGE },
-  modalHandle: { width: 42, height: 5, borderRadius: 3, backgroundColor: '#C8D0CC', alignSelf: 'center', marginTop: 8 },
-  modalHeader: { minHeight: 58, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingHorizontal: 14, paddingVertical: 5, borderBottomWidth: 1, borderBottomColor: COLORS.line },
-  modalHeaderTitle: { flex: 1, flexShrink: 1, textAlign: 'center', color: COLORS.ink, fontSize: 15, fontWeight: '800' },
-  closeButton: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  modalHeaderAction: { minWidth: 44, minHeight: 44, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center' },
-  saveText: { color: COLORS.forest, fontSize: 14, fontWeight: '800' },
-  modalContent: { paddingHorizontal: 20, paddingBottom: 34 },
-  profileHero: { alignItems: 'center', paddingVertical: 24 },
-  profileOrg: { color: COLORS.ink, fontSize: 22, fontWeight: '800', letterSpacing: -0.5, marginTop: 12 },
-  profileName: { color: COLORS.gray, fontSize: 13, marginTop: 4 },
-  profileMeta: { flexDirection: 'row', gap: 9, alignItems: 'center', marginTop: 11 },
-  profileActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 18 },
-  profileAction: { flexGrow: 1, flexBasis: '30%', minWidth: 80, minHeight: 64, alignItems: 'center', justifyContent: 'center', gap: 5, backgroundColor: COLORS.white, borderRadius: 16, paddingHorizontal: 6, paddingVertical: 10, borderWidth: 1, borderColor: COLORS.line },
-  profileActionText: { color: COLORS.inkSoft, fontSize: 11, lineHeight: 15, textAlign: 'center', fontWeight: '700' },
-  profileBalanceCard: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: COLORS.coralPale, borderRadius: 18, padding: 16, marginBottom: 18 },
-  profileBalanceTitle: { color: COLORS.ink, fontSize: 14, fontWeight: '800' },
-  profileCounts: { alignItems: 'flex-end', gap: 3 },
-  profileCount: { color: COLORS.gray, fontSize: 11, fontWeight: '700' },
-  infoCard: { backgroundColor: COLORS.white, borderRadius: 20, padding: 16, borderWidth: 1, borderColor: COLORS.line },
-  infoTitle: { color: COLORS.ink, fontSize: 14, fontWeight: '800', marginBottom: 4 },
-  infoLine: { flexDirection: 'row', gap: 11, paddingVertical: 11, borderBottomWidth: 1, borderBottomColor: '#EEF0EE' },
-  infoLabel: { color: COLORS.gray, fontSize: 10, marginBottom: 3 },
-  infoValue: { color: COLORS.inkSoft, fontSize: 12, lineHeight: 17, fontWeight: '600' },
-  infoTitleStandalone: { color: COLORS.ink, fontSize: 14, fontWeight: '800', marginTop: 21 },
-  specialtyTag: { backgroundColor: COLORS.mint, borderRadius: 11, paddingHorizontal: 10, paddingVertical: 7 },
-  specialtyText: { color: COLORS.forest, fontSize: 10, fontWeight: '700' },
-  noteCard: { backgroundColor: COLORS.white, borderRadius: 17, padding: 15, marginTop: 9, borderWidth: 1, borderColor: COLORS.line },
-  noteText: { color: COLORS.inkSoft, fontSize: 12, lineHeight: 19 },
-  directoryStatusRow: { flexDirection: 'row', marginBottom: 9 },
-  directoryDeclinedBadge: { backgroundColor: COLORS.coralPale },
-  directoryDeclinedText: { color: COLORS.ink },
-  directoryHint: { marginTop: 8 },
-  directoryButtonBusy: { opacity: 0.7 },
-  contactCard: { marginTop: 18, backgroundColor: COLORS.white, borderRadius: 17, padding: 14, gap: 11, borderWidth: 1, borderColor: COLORS.line },
-  contactLine: { flexDirection: 'row', gap: 9, alignItems: 'center' },
-  contactText: { color: COLORS.inkSoft, fontSize: 12 },
-  formContent: { padding: 20, paddingBottom: 42 },
-  formIntro: { color: COLORS.gray, fontSize: 13, lineHeight: 19, marginBottom: 20 },
-  formField: { marginBottom: 15 },
-  formInput: { backgroundColor: COLORS.white, minHeight: 48, borderRadius: 14, borderWidth: 1, borderColor: COLORS.line, paddingHorizontal: 14, color: COLORS.ink, fontSize: 13, outlineStyle: 'none' } as any,
-  timeEntryRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
-  timeInputField: { flex: 1, minWidth: 0 },
-  timePeriodField: { width: 132 },
-  timePeriodRow: { flexDirection: 'row', gap: 6 },
-  multilineInput: { minHeight: 94, paddingTop: 13, textAlignVertical: 'top' },
-  formRow: { flexDirection: 'row', gap: 10 },
-  networkPlanRow: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: COLORS.mintPale, borderWidth: 1, borderColor: COLORS.line, borderRadius: 14, paddingHorizontal: 12, marginTop: -7, marginBottom: 15 },
-  networkPlanName: { flex: 1, color: COLORS.ink, fontSize: 12, fontWeight: '700' },
-  networkCheck: { minWidth: 54, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, borderRadius: 11, borderWidth: 1, borderColor: COLORS.line, backgroundColor: COLORS.white, paddingHorizontal: 8 },
-  networkCheckActive: { borderColor: COLORS.forest, backgroundColor: COLORS.mint },
-  networkCheckText: { color: COLORS.gray, fontSize: 11, fontWeight: '800' },
-  networkCheckTextActive: { color: COLORS.forest },
-  primaryButton: { backgroundColor: COLORS.forest, borderRadius: 16, minHeight: 52, alignItems: 'center', justifyContent: 'center', marginTop: 10 },
-  primaryButtonText: { color: COLORS.white, fontSize: 14, fontWeight: '800' },
-  matchedReferralBanner: { flexDirection: 'row', gap: 11, alignItems: 'center', backgroundColor: COLORS.mint, borderRadius: 17, padding: 14, marginBottom: 20 },
-  matchedReferralIcon: { width: 38, height: 38, borderRadius: 12, backgroundColor: COLORS.white, alignItems: 'center', justifyContent: 'center' },
-  matchedReferralTitle: { color: COLORS.ink, fontSize: 13, fontWeight: '800' },
-  matchedReferralBody: { color: COLORS.gray, fontSize: 10, lineHeight: 15, marginTop: 3 },
-  segmented: { flexDirection: 'row', backgroundColor: COLORS.mintPale, borderRadius: 15, padding: 4, marginBottom: 9 },
-  segment: { flex: 1, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center', paddingVertical: 10, borderRadius: 12 },
-  segmentActive: { backgroundColor: COLORS.forest },
-  segmentText: { color: COLORS.inkSoft, fontSize: 12, fontWeight: '700' },
-  segmentTextActive: { color: COLORS.white },
-  directionExplainer: { color: COLORS.gray, fontSize: 11, lineHeight: 16, marginBottom: 20 },
-  partnerPicker: { gap: 9, paddingBottom: 20 },
-  partnerPick: { width: 102, minHeight: 88, backgroundColor: COLORS.white, borderRadius: 16, alignItems: 'center', justifyContent: 'center', padding: 9, borderWidth: 1, borderColor: COLORS.line },
-  partnerPickActive: { borderColor: COLORS.forest, borderWidth: 2, backgroundColor: COLORS.mintPale },
-  partnerPickText: { color: COLORS.inkSoft, fontSize: 9, lineHeight: 12, textAlign: 'center', fontWeight: '600', marginTop: 6 },
-  partnerPickTextActive: { color: COLORS.forest, fontWeight: '800' },
-  privacyHint: { color: COLORS.gray, fontSize: 10, lineHeight: 15, marginTop: -6, marginBottom: 18 },
-  offlineBadge: { maxWidth: '58%', flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: COLORS.mintPale, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 5, borderWidth: 1, borderColor: COLORS.line },
-  offlineBadgeText: { flexShrink: 1, color: COLORS.gray, fontSize: 9, lineHeight: 12, fontWeight: '700' },
-  rejectedNotice: { backgroundColor: '#F7E7E1', borderColor: '#E9C5B8' },
-  cardReadNotice: { backgroundColor: COLORS.mintPale, borderRadius: 12, borderWidth: 1, borderColor: COLORS.sage, padding: 12, gap: 6, marginBottom: 16 },
-  cardReadTitle: { color: COLORS.forest, fontSize: 14, lineHeight: 19, fontWeight: '800' },
-  cardReadText: { color: COLORS.inkSoft, fontSize: 13, lineHeight: 18 },
-  cardReadDifference: { borderTopWidth: 1, borderTopColor: COLORS.line, paddingTop: 6, gap: 4 },
-  cardReadButton: { alignSelf: 'flex-start', minHeight: 40, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: COLORS.forest },
-  cardReadButtonText: { color: COLORS.forest, fontSize: 13, fontWeight: '800' },
-  textButtonCenter: { minHeight: 44, alignItems: 'center', justifyContent: 'center', marginTop: 8 },
-  refreshNotice: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: COLORS.mintPale, borderRadius: 12, borderWidth: 1, borderColor: COLORS.line, paddingHorizontal: 12, paddingVertical: 9, marginBottom: 12 },
-  refreshNoticeText: { flex: 1, color: COLORS.gray, fontSize: 12, lineHeight: 16, fontWeight: '600' },
-  cadenceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
-  touchLogList: { marginTop: 12, backgroundColor: COLORS.white, borderRadius: 17, paddingHorizontal: 14, borderWidth: 1, borderColor: COLORS.line },
-  touchLogRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 11, borderBottomWidth: 1, borderBottomColor: '#EEF0EE' },
-  touchLogIcon: { width: 28, height: 28, borderRadius: 9, backgroundColor: COLORS.mint, alignItems: 'center', justifyContent: 'center' },
-  touchLogTitle: { color: COLORS.ink, fontSize: 12, fontWeight: '700' },
-  touchLogNote: { color: COLORS.gray, fontSize: 10, marginTop: 2 },
-  touchLogDate: { color: COLORS.gray, fontSize: 10 },
-  prePromptBody: { padding: 20, paddingBottom: 26 },
-  keyboardSheetScroll: { flexShrink: 1 },
-  stepFormSheet: { height: '92%', maxHeight: '92%' },
-  stepFormScroll: { flex: 1 },
-  stepFormContent: { paddingBottom: 44 },
-  stepFormScrollHint: { color: COLORS.forest, fontSize: 12, fontWeight: '700', lineHeight: 18, marginTop: -8, marginBottom: 12 },
-  prePromptIcon: { width: 52, height: 52, borderRadius: 18, backgroundColor: COLORS.mint, alignItems: 'center', justifyContent: 'center', marginBottom: 14 },
-  prePromptTitle: { color: COLORS.ink, fontSize: 18, fontWeight: '800', letterSpacing: -0.35, marginBottom: 8 },
-  prePromptText: { color: COLORS.gray, fontSize: 13, lineHeight: 19, marginBottom: 20 },
-  prePromptNotNow: { alignItems: 'center', paddingVertical: 12 },
-  prePromptNotNowText: { color: COLORS.gray, fontSize: 12, fontWeight: '700' },
-  // Match Packet
-  matchActionRow: { flexDirection: 'row', gap: 8, marginTop: 13 },
-  matchActionFlex: { flex: 1, marginTop: 0 },
-  packetButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: COLORS.mint, borderRadius: 13, paddingHorizontal: 13, flexShrink: 0 },
-  packetButtonText: { color: COLORS.forest, fontSize: 11, fontWeight: '800' },
-  savedMatchPacketButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 9, backgroundColor: COLORS.mint, borderRadius: 10, paddingHorizontal: 9, paddingVertical: 6, alignSelf: 'flex-start' },
-  savedMatchPacketButtonText: { color: COLORS.forest, fontSize: 10, fontWeight: '800' },
-  savedMatchAnswersButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 6, backgroundColor: COLORS.mint, borderRadius: 10, paddingHorizontal: 9, paddingVertical: 6, alignSelf: 'flex-start' },
-  packetReminder: { color: COLORS.coral, fontSize: 10, lineHeight: 15, marginTop: -4, marginBottom: 14, fontWeight: '700' },
-  packetEditor: { minHeight: 260, paddingTop: 13, textAlignVertical: 'top', lineHeight: 19 },
-  packetShareHint: { color: COLORS.gray, fontSize: 10, lineHeight: 15, marginTop: 12, textAlign: 'center' },
-  // Follow-ups
-  followUpCard: { backgroundColor: COLORS.white, borderRadius: 22, paddingHorizontal: 16, borderWidth: 1, borderColor: '#E5E8E3', marginBottom: 27 },
-  followUpRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 11, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: '#EDF0ED' },
-  followUpIcon: { width: 34, height: 34, borderRadius: 11, backgroundColor: COLORS.coralPale, alignItems: 'center', justifyContent: 'center' },
-  followUpTitle: { color: COLORS.ink, fontSize: 13, fontWeight: '700' },
-  followUpMeta: { color: COLORS.gray, fontSize: 11, marginTop: 3 },
-  followUpActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 9 },
-  followUpActionDone: { minHeight: 44, justifyContent: 'center', backgroundColor: COLORS.forest, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 7 },
-  followUpActionDoneText: { color: COLORS.white, fontSize: 10, fontWeight: '800' },
-  followUpAction: { minHeight: 44, justifyContent: 'center', backgroundColor: COLORS.mintPale, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 7, borderWidth: 1, borderColor: COLORS.line },
-  followUpActionText: { color: COLORS.inkSoft, fontSize: 10, fontWeight: '700' },
-  // Outcome capture
-  outcomeNotYet: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 12, marginBottom: 10 },
-  outcomeNotYetText: { color: COLORS.blue, fontSize: 12, fontWeight: '700' },
-  starRow: { flexDirection: 'row', gap: 8, marginBottom: 18 },
-  starButton: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', padding: 4 },
-  // Case files
-  caseRevenueCard: { flexDirection: 'row', alignItems: 'stretch', backgroundColor: COLORS.white, borderRadius: 17, borderWidth: 1, borderColor: COLORS.line, marginBottom: 14, paddingVertical: 14, paddingHorizontal: 12 },
-  caseRevenueMetric: { flex: 1, minWidth: 0, paddingHorizontal: 6 },
-  caseRevenueLabel: { color: COLORS.gray, fontSize: 8, lineHeight: 11, fontWeight: '800', letterSpacing: 0.4 },
-  caseRevenueValue: { color: COLORS.forest, fontSize: 20, fontWeight: '900', marginTop: 4 },
-  caseRevenueDivider: { width: 1, backgroundColor: COLORS.line, marginHorizontal: 8 },
-  businessDetailRow: { flexDirection: 'row', gap: 12, marginTop: 6 },
-  businessDetailMetric: { flex: 1, minWidth: 0 },
-  businessDetailValue: { color: COLORS.inkSoft, fontSize: 11, lineHeight: 16, fontWeight: '700' },
-  businessLostReason: { color: COLORS.coral, fontSize: 10, lineHeight: 15, marginTop: 11 },
-  caseRow: { flexDirection: 'row', alignItems: 'center', gap: 11, paddingVertical: 13, borderBottomWidth: 1, borderBottomColor: '#EDF0ED' },
-  caseRowIcon: { width: 34, height: 34, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
-  caseRowTitle: { color: COLORS.ink, fontSize: 13, fontWeight: '700' },
-  caseRowMetaLine: { flexDirection: 'row', gap: 6, marginTop: 5 },
-  caseRowMeta: { color: COLORS.gray, fontSize: 10, marginTop: 5 },
-  caseChip: { flexDirection: 'row', alignItems: 'center', gap: 3, borderRadius: 8, paddingHorizontal: 7, paddingVertical: 4, alignSelf: 'flex-start' },
-  caseChipText: { fontSize: 9, fontWeight: '800' },
-  caseChipLarge: { minHeight: 44, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12, justifyContent: 'center' },
-  caseChipLargeText: { fontSize: 12, textTransform: 'capitalize' },
-  caseSearchHint: { color: COLORS.gray, fontSize: 12, lineHeight: 18, padding: 14 },
-  closedToggle: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 8, paddingHorizontal: 2, marginBottom: 8 },
-  closedToggleText: { color: COLORS.gray, fontSize: 12, fontWeight: '800' },
-  showMoreButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingVertical: 8, marginBottom: 14 },
-  showMoreText: { color: COLORS.forest, fontSize: 14, fontWeight: '700' },
-  caseSectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  caseSectionAction: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 3, paddingVertical: 6 },
-  caseSectionActions: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  caseSectionActionText: { color: COLORS.forest, fontSize: 12, fontWeight: '800' },
-  caseSectionHint: { color: COLORS.gray, fontSize: 9, lineHeight: 13, marginTop: 2, maxWidth: 250 },
-  caseNextStepRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 11, borderBottomWidth: 1, borderBottomColor: '#EDF0ED' },
-  caseEmptyNote: { color: COLORS.gray, fontSize: 11, lineHeight: 17, backgroundColor: COLORS.white, borderRadius: 15, borderWidth: 1, borderColor: COLORS.line, padding: 13, marginTop: 9 },
-  caseContactRow: { paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#EDF0ED' },
-  caseContactEditTarget: { minHeight: 44, justifyContent: 'center' },
-  caseContactNameLine: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  caseContactName: { color: COLORS.ink, fontSize: 13, fontWeight: '800' },
-  caseContactMeta: { color: COLORS.gray, fontSize: 10, marginTop: 3 },
-  caseContactActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 9 },
-  caseContactAction: { minWidth: 44, minHeight: 44, paddingHorizontal: 7, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 },
-  caseContactActionText: { color: COLORS.forest, fontSize: 10, fontWeight: '800' },
-  caseComposer: { backgroundColor: COLORS.white, borderRadius: 17, padding: 10, borderWidth: 1, borderColor: COLORS.line, marginTop: 9, marginBottom: 4 },
-  caseComposerKinds: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 9 },
-  caseKindPill: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 6, backgroundColor: COLORS.mintPale, borderWidth: 1, borderColor: COLORS.line },
-  caseKindPillActive: { backgroundColor: COLORS.forest, borderColor: COLORS.forest },
-  caseKindPillText: { color: COLORS.inkSoft, fontSize: 10, fontWeight: '700' },
-  caseKindPillTextActive: { color: COLORS.white },
-  caseComposerRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  caseComposerSend: { width: 44, height: 44, borderRadius: 14, backgroundColor: COLORS.forest, alignItems: 'center', justifyContent: 'center' },
-  casePaymentRow: { flexDirection: 'row', gap: 10, marginTop: 6 },
-  casePaymentPicker: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: COLORS.mintPale, borderRadius: 12, borderWidth: 1, borderColor: COLORS.line, paddingHorizontal: 10, minHeight: 44, marginTop: 4 },
-  casePaymentPickerText: { color: COLORS.ink, fontSize: 12, fontWeight: '700', textTransform: 'capitalize' },
-  caseAmountInput: { backgroundColor: COLORS.mintPale, borderRadius: 12, borderWidth: 1, borderColor: COLORS.line, paddingHorizontal: 10, minHeight: 44, marginTop: 4, color: COLORS.ink, fontSize: 12, fontWeight: '700' },
-  caseAddPaymentButton: { minHeight: 46, borderRadius: 13, backgroundColor: COLORS.forest, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, marginTop: 12 },
-  caseAddPaymentButtonText: { color: COLORS.white, fontSize: 12, fontWeight: '800' },
-  casePaymentHint: { color: COLORS.gray, fontSize: 9, lineHeight: 14, marginTop: 9 },
-  paymentTotalCard: { backgroundColor: COLORS.mintPale, borderRadius: 16, borderWidth: 1, borderColor: COLORS.line, padding: 16, marginBottom: 18 },
-  paymentTotalValue: { color: COLORS.forest, fontSize: 28, fontWeight: '900', marginTop: 4 },
-  paymentTotalPreview: { color: COLORS.inkSoft, fontSize: 12, fontWeight: '700', marginTop: 6 },
-  caseDocAddRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 9 },
-  caseDocGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 9, marginTop: 11 },
-  caseDocTile: { width: '31%', backgroundColor: COLORS.white, borderRadius: 14, borderWidth: 1, borderColor: COLORS.line, padding: 10 },
-  caseDocTileBody: { alignItems: 'center', gap: 6, minHeight: 74 },
-  caseDocLabel: { color: COLORS.ink, fontSize: 10, fontWeight: '700', textAlign: 'center' },
-  caseDocSize: { color: COLORS.gray, fontSize: 9 },
-  caseDocDelete: { position: 'absolute', top: -8, right: -8, width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  caseLinkedRow: { flexDirection: 'row', alignItems: 'center', gap: 11, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#EDF0ED' },
-  caseOpenInMatch: { color: COLORS.forest, fontSize: 11, fontWeight: '800' },
-  docViewOverlay: { flex: 1, backgroundColor: 'rgba(11, 32, 27, 0.94)' },
-  docViewHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 54, paddingBottom: 10 },
-  docViewTitle: { flex: 1, color: COLORS.white, fontSize: 15, fontWeight: '800' },
-  docViewImage: { flex: 1, marginBottom: 30 },
-  // Today Command Center
-  todaySection: { marginBottom: 16 },
-  todayScopeBlock: { marginBottom: 10 },
-  todaySectionHeader: { color: COLORS.gray, fontSize: 11, fontWeight: '800', letterSpacing: 1.1, marginBottom: 7, marginTop: 2 },
-  todaySectionHeaderOverdue: { color: COLORS.coral },
-  todayRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, backgroundColor: COLORS.white, borderRadius: 15, padding: 11, marginBottom: 7, borderWidth: 1, borderColor: '#E5E8E3' },
-  todayRowOverdue: { borderLeftWidth: 3, borderLeftColor: COLORS.coral },
-  todayKindIcon: { width: 30, height: 30, borderRadius: 9, backgroundColor: COLORS.mint, alignItems: 'center', justifyContent: 'center' },
-  todayKindIconOverdue: { backgroundColor: COLORS.coralPale },
-  todayRowBody: { flex: 1 },
-  todayRowTitle: { color: COLORS.ink, fontSize: 13, fontWeight: '700', lineHeight: 17 },
-  todayRowMeta: { color: COLORS.gray, fontSize: 10, marginTop: 2 },
-  todayOverdueBadge: { color: COLORS.coral, fontSize: 10, fontWeight: '800', marginTop: 3 },
-  todayLeadBadgeRow: { marginTop: 4, gap: 2 },
-  todayLeadClock: { color: COLORS.forest, fontSize: 11, fontWeight: '800' },
-  todayLeadClockLate: { color: COLORS.coral },
-  todayLeadDanger: { color: COLORS.coral, fontSize: 11, fontWeight: '800' },
-  todaySectionHeaderLead: { color: COLORS.forest },
-  heroRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
-  heroTitleGrow: { flex: 1 },
-  todayLeadCall: { minHeight: 44, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, backgroundColor: COLORS.mintPale, borderRadius: 12 },
-  todayLeadCallText: { fontSize: 14, fontWeight: '700', color: COLORS.forest },
-  todayActionRow: { flexWrap: 'wrap', flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 },
-  todayIconButton: { width: 44, height: 44, borderRadius: 12, backgroundColor: COLORS.mintPale, borderWidth: 1, borderColor: COLORS.line, alignItems: 'center', justifyContent: 'center' },
-  todayTakeButton: { marginTop: 8, flex: 0 },
-  todayDoneButton: { flex: 1, minHeight: 44, borderRadius: 12, backgroundColor: COLORS.forest, alignItems: 'center', justifyContent: 'center' },
-  todayDoneButtonText: { color: COLORS.white, fontSize: 11, fontWeight: '800' },
-  fab: { position: 'absolute', right: 18, bottom: 18, width: 54, height: 54, borderRadius: 19, backgroundColor: COLORS.forest, alignItems: 'center', justifyContent: 'center', shadowColor: COLORS.ink, shadowOpacity: 0.25, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 8 },
-  sheetSecondaryButton: { minHeight: 46, borderRadius: 14, backgroundColor: COLORS.mint, alignItems: 'center', justifyContent: 'center', marginTop: 10, paddingHorizontal: 12 },
-  sheetSecondaryButtonText: { color: COLORS.forest, fontSize: 12, fontWeight: '800', textAlign: 'center' },
-  contactPickRow: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: COLORS.white, borderRadius: 13, borderWidth: 1, borderColor: COLORS.line, padding: 12, marginBottom: 7 },
-  contactPickName: { color: COLORS.ink, fontSize: 13, fontWeight: '800' },
-  contactPickMeta: { color: COLORS.gray, fontSize: 10, marginTop: 2 },
-});

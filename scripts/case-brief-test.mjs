@@ -8,6 +8,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readAppSource } from './lib/app-source.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmpDir = path.join(repoRoot, 'node_modules', '.cache', 'case-brief-test');
@@ -118,7 +119,7 @@ check('the app offers it on the finished assessment and in the program’s packe
   const sheet = read('src/lib/FamilyAssessmentSheet.tsx');
   assert.match(sheet, /Case brief for programs/);
   assert.match(sheet, /shareBriefProblem\(body,/);
-  const app = read('App.tsx');
+  const app = readAppSource();
   assert.match(app, /async function addCaseBriefToPacket\(\)/);
   assert.match(app, /packetAudience === 'partner' && packetTarget\.match\.caseId/);
 });

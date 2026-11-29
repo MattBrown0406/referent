@@ -7,10 +7,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readAppSource } from './lib/app-source.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => readFileSync(path.join(repoRoot, file), 'utf8');
-const app = read('App.tsx');
+const app = readAppSource();
 const store = read('src/lib/store.ts');
 const cases = read('src/lib/cases.ts');
 const directory = read('src/lib/directory.ts');

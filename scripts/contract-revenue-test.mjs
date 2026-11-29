@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { readAppSource } from './lib/app-source.mjs';
 
 const [panel, dashboard, business, appSource, loginSource, appConfig, icon] = await Promise.all([
   readFile(new URL('../src/lib/CaseIntegrationPanel.tsx', import.meta.url), 'utf8'),
   readFile(new URL('../src/lib/BusinessDashboard.tsx', import.meta.url), 'utf8'),
   readFile(new URL('../src/lib/business.ts', import.meta.url), 'utf8'),
-  readFile(new URL('../App.tsx', import.meta.url), 'utf8'),
+  readAppSource(),
   readFile(new URL('../src/lib/LoginScreen.tsx', import.meta.url), 'utf8'),
   readFile(new URL('../app.json', import.meta.url), 'utf8').then(JSON.parse),
   readFile(new URL('../assets/icon-referent-symbiosis.png', import.meta.url)),

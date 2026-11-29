@@ -7,6 +7,7 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readAppSource } from './lib/app-source.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmpDir = path.join(repoRoot, 'node_modules', '.cache', 'today-test');
@@ -197,7 +198,7 @@ check('store loads open follow-ups filtered by status, never by count',
 // signal, from the saved case list. The Today list itself and pull-to-refresh
 // come from the snapshot cache and the shared refresh path.
 console.log('\n── Offline launch (saved case list feeds Today) ──');
-const appSource = readFileSync(path.join(repoRoot, 'App.tsx'), 'utf8');
+const appSource = readAppSource();
 check('case-card call/text reads the in-memory contact list, never the server',
   /const contacts = allCaseContacts\.filter\(\(item\) => item\.caseId === card\.caseId && item\.phone\.trim\(\)\)/.test(appSource)
   && !/function cardContactAction[\s\S]*?fetchCase[\s\S]*?function logCardContact/.test(appSource));

@@ -2,6 +2,7 @@
 // safe and usable in a browser. Runs in plain node.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { readAppSource } from './lib/app-source.mjs';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
@@ -24,7 +25,7 @@ assert.match(read('src/lib/web-share.ts'), /if \(Platform\.OS !== 'web' \|\| ins
 // A browser never logs a call or text it could not make.
 const phone = read('src/lib/phone-actions.ts');
 assert.match(phone, /if \(Platform\.OS === 'web'\) \{[\s\S]*?'I called' : 'I texted'/);
-const app = read('App.tsx');
+const app = readAppSource();
 assert.equal((app.match(/Linking\.openURL\(`?(tel|sms):/g) || []).length, 1, 'only the partner card opens tel: directly (behind IS_WEB)');
 assert.match(app, /else if \(IS_WEB\) Alert\.alert\(`Call \$\{selectedPartner\.organization\}`/);
 

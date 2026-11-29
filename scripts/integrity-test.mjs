@@ -24,6 +24,7 @@ import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readAppSource } from './lib/app-source.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmpDir = path.join(repoRoot, 'node_modules', '.cache', 'integrity-test');
@@ -489,7 +490,7 @@ function respond(body, { ok: isOk = true, status = 200 } = {}) {
   check('nothing to show without credentials', credentialWatchItems({ partners, referrals, integrityFor: () => null, today: TODAY }), []);
   check('the card says how many, plainly', credentialWatchSubtitle(items), "5 programs you referred to in the last 12 months. Check with them for the renewal, then add it in the program's Credentials.");
   check('one program', credentialWatchSubtitle(items.slice(0, 1)).startsWith('1 program you referred to'), true);
-  const app = readFileSync(path.join(repoRoot, 'App.tsx'), 'utf8');
+  const app = readAppSource();
   ok('Today renders one card for the list, not one per item', (app.match(/credentialWatchSubtitle\(credentialWatch\)/g) || []).length === 1 && app.includes('CREDENTIALS TO CHECK'));
 }
 
@@ -519,7 +520,7 @@ function respond(body, { ok: isOk = true, status = 200 } = {}) {
     ['Verified by ReferralFit', 'Checked by your practice', 'Pending ReferralFit review', 'Not checked yet']);
   check('expiry lines', [expiryLine({ kind: 'npi', expiresOn: null }, TODAY), expiryLine({ kind: 'state_license', expiresOn: '2026-11-05' }, TODAY), expiryLine({ kind: 'state_license', expiresOn: '2026-10-01' }, TODAY)],
     ['NPIs do not expire', 'Expires Nov 5, 2026 (in 1 day)', 'Expired Oct 1, 2026']);
-  const app = readFileSync(path.join(repoRoot, 'App.tsx'), 'utf8');
+  const app = readAppSource();
   ok('Assign & refer and Send packet both ask first (Alert, not a Modal)', /confirmLicenseConcern\(chosenPartner, 'refer'/.test(app) && (app.match(/confirmLicenseConcern\(partner, 'packet'/g) || []).length === 2 && /Alert\.alert\(prompt\.title, prompt\.message/.test(app));
   ok('the composer opens only after the Alert has gone (afterSheetCloses)', (app.match(/confirmLicenseConcern\(partner, 'packet', \(concern\) => afterSheetCloses\(/g) || []).length === 2);
 }
@@ -664,7 +665,7 @@ function respond(body, { ok: isOk = true, status = 200 } = {}) {
   ok('the index belongs to one account and one workspace', /export function credentialScopeKey\(userId: string \| undefined, workspaceKey: string \| number\): string \{\s*return `\$\{userId \|\| ''\}\|\$\{workspaceKey\}`;/.test(card));
   ok('the hook drops the last workspace\'s rows (scope-held state, not only on a user change)', /const state = held\.scope === scope \? held\.state : INITIAL_STATE;/.test(card)
     && /current\.scope === readScope && current\.state\.status === 'ready'/.test(card));
-  const app = readFileSync(path.join(repoRoot, 'App.tsx'), 'utf8');
+  const app = readAppSource();
   ok('App scopes credentials, placement requests and assessments to the workspace', app.includes('useCredentialIndex(session?.user?.id, linkedListingIds, credentialsNonce, workspaceEpoch)')
     && app.includes('usePlacementRequests(session?.user?.id, credentialsNonce, workspaceEpoch)')
     && /useCaseAssessments\(session\?\.user\?\.id, credentialsNonce, \[[^\]]+\], workspaceEpoch\)/.test(app));
@@ -705,7 +706,7 @@ function respond(body, { ok: isOk = true, status = 200 } = {}) {
   ok('the fixture puts unverified programs above verified ones, so credentials cannot be an input', chips.slice(0, 3).every((chip) => chip !== 'verified') && chips.slice(3).every((chip) => chip === 'verified'));
   const matchingSource = readFileSync(path.join(repoRoot, 'src/lib/matching.ts'), 'utf8');
   ok('matching.ts never reads credentials', !/integrity|credential|licen[cs]e|legitscript|accredit/i.test(matchingSource));
-  const app = readFileSync(path.join(repoRoot, 'App.tsx'), 'utf8');
+  const app = readAppSource();
   ok('App ranks with the same inputs as before', app.includes('() => rankPrograms(draftMatchProfile, partners, scorecards, bedOptions),'));
   check('the weights are unchanged', matching.scoringWeights(), { clinical: 50, cost: 25, location: 10, trackRecord: 15, priorCases: 5 });
   const directory = readFileSync(path.join(repoRoot, 'src/lib/GlobalDirectoryScreen.tsx'), 'utf8');

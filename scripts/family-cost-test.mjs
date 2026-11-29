@@ -19,6 +19,7 @@ import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readAppSource } from './lib/app-source.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmpDir = path.join(repoRoot, 'node_modules', '.cache', 'family-cost-test');
@@ -465,7 +466,7 @@ const vobRow = (over) => ({
   check('Cash pay with a plan on file: the cash estimate, never the plan\'s numbers', [cash.route, cash.known, cash.low], ['cash', true, 30000]);
   const packet = familyCostPacketLines({ insurance: 'Cigna', plan, planCarrier: 'Aetna', requests, partner, perProgram: 'in_network' });
   check('the family\'s packet: no plan-based number for another carrier', packet[1], '- With Cigna: not known yet');
-  const appSource = readFileSync(path.join(repoRoot, 'App.tsx'), 'utf8');
+  const appSource = readAppSource();
   ok('the match card and the packet pass the plan\'s carrier', /familyCostForProgram\(\{ insurance, plan, planCarrier: plan\?\.carrier \?\? '',/.test(appSource) && /planCarrier: benefitsByCase\[caseId\]\?\.carrier \?\? '',/.test(appSource));
   const panelSource = readFileSync(path.join(repoRoot, 'src/lib/FamilyCostPanel.tsx'), 'utf8');
   ok('the case file\'s panel passes it too', /planCarrier: plan \? plan\.carrier : undefined,/.test(panelSource));
@@ -626,7 +627,7 @@ const profile = {
   ok('the ranked order is not the estimate order', lows.some((low, i) => i > 0 && low < lows[i - 1]));
   const matchingSource = readFileSync(path.join(repoRoot, 'src/lib/matching.ts'), 'utf8');
   ok('matching.ts never imports the estimator', !matchingSource.includes('family-cost') && !/estimateFamilyCost|familyCostForProgram/.test(matchingSource));
-  const appSource = readFileSync(path.join(repoRoot, 'App.tsx'), 'utf8');
+  const appSource = readAppSource();
   ok('App ranks with the same inputs as before', appSource.includes('() => rankPrograms(draftMatchProfile, partners, scorecards, bedOptions),'));
   check('the weights are unchanged', matching.scoringWeights(), { clinical: 50, cost: 25, location: 10, trackRecord: 15, priorCases: 5 });
 }

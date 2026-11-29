@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readAppSource } from './lib/app-source.mjs';
 
 const source = await readFile(new URL('../src/lib/store.ts', import.meta.url), 'utf8');
 assert.match(source, /function sanitizeInsuranceNetworks\(value: unknown, insurance: string\[\]\)/);
@@ -80,7 +81,7 @@ for (const [name, text] of [['store', source], ['cases', casesSource], ['busines
     assert.doesNotMatch(line, /\.limit\(/, `${name}.ts must not cap a paged read of ${read[1]}`);
   }
 }
-for (const [name, text] of [['store', source], ['cases', casesSource], ['business', businessSource], ['App', await readFile(new URL('../App.tsx', import.meta.url), 'utf8')]]) {
+for (const [name, text] of [['store', source], ['cases', casesSource], ['business', businessSource], ['App', await readAppSource()]]) {
   assert.doesNotMatch(text, /fetchCaseData|CaseFileData|fetchCaseContacts/, `${name} must not load every case's timeline up front`);
 }
 
@@ -107,7 +108,7 @@ assert.match(source, /const pendingOps = await readPendingOps\(fence\);\s*const 
 // The case list and every case contact load workspace-wide (each case card
 // shows the family's primary name and phone without opening the file).
 // Timelines and documents load per case, on open, never for the whole workspace.
-const appSource = await readFile(new URL('../App.tsx', import.meta.url), 'utf8');
+const appSource = await readAppSource();
 assert.match(casesSource, /export async function fetchCaseList\(\): Promise<CaseList>/);
 assert.match(casesSource, /from\('case_contacts'\)\.select\('\*'\)\.eq\('org_id', orgId\)\.order\('created_at'/, 'case contacts must load for the whole workspace, not per case');
 assert.doesNotMatch(casesSource, /from\('case_contacts'\)\.select\('\*'\)\.eq\('org_id', orgId\)\.eq\('case_id'/, 'case contacts must not be lazy per case');

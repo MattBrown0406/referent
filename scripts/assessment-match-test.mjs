@@ -7,6 +7,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readAppSource } from './lib/app-source.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmpDir = path.join(repoRoot, 'node_modules', '.cache', 'assessment-match-test');
@@ -169,7 +170,7 @@ check('the level is only the rated one', () => {
 });
 
 check('the app wires it to the finished assessment and the Match form', () => {
-  const app = read('App.tsx');
+  const app = readAppSource();
   assert.match(app, /onMatch=\{\(answers\) => startMatchFromAssessment\(record, answers\)\}/);
   assert.match(app, /function startMatchFromAssessment\(record: CaseRecord, answers: Answers\)/);
   assert.match(app, /setMatchFromAnswers\(null\);/);

@@ -23,6 +23,7 @@ import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readAppSource } from './lib/app-source.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmpDir = path.join(repoRoot, 'node_modules', '.cache', 'placement-request-test');
@@ -247,7 +248,7 @@ ok('the note warning says what to leave out', /names/.test(rules.NOTE_WARNING) &
   ok('the sheet checks the note against the label (as the label), the case title and its contacts', /placementNoteNames\(\{ caseTitle: request\.caseTitle, contactNames: request\.contactNames \}\)/.test(sheet)
     && sheet.includes('preparePlacementRequest({ criteria: request.match, admitWindow, note, names, label: request.match.clientLabel })')
     && sheet.includes('placementNoteProblem(note, names, match.clientLabel)'));
-  const app = readFileSync(path.join(repoRoot, 'App.tsx'), 'utf8');
+  const app = readAppSource();
   ok('the app hands the sheet the case\'s contact names', /contactNames: saved\.caseId \? caseContactNames\(saved\.caseId\) : \[\],/.test(app));
 }
 
@@ -527,7 +528,7 @@ function query(result) {
   ok('a replay that returns a closed, cancelled, or expired request never says "Request sent"',
     /if \(!acceptingAnswers\(view\.request, new Date\(\)\)\) \{[\s\S]{0,300}keepSendKey\(match\.id, NEW_SEND_KEY\);[\s\S]{0,200}return;\s*\}\s*onSent\(view\);/.test(sheet));
   {
-    const app = readFileSync(path.join(repoRoot, 'App.tsx'), 'utf8');
+    const app = readAppSource();
     ok('kept ids are forgotten when the account or workspace changes',
       /const resetAccountState = useCallback\(\(\) => \{\s*clearUnansweredSendKeys\(\);/.test(app) && sheet.includes('export function clearUnansweredSendKeys(): void {'));
   }
@@ -653,7 +654,7 @@ function query(result) {
   const apiSource = readFileSync(path.join(repoRoot, 'src/lib/placement-api.ts'), 'utf8');
   ok('the API writes nothing but its own RPCs', !/\.(insert|update|upsert|delete)\(/.test(apiSource) && !/match_profiles|scorecard|placement_decisions/.test(apiSource));
   ok('the API never sends criteria of its own (the server reads the saved match)', /p_criteria: null/.test(apiSource));
-  const app = readFileSync(path.join(repoRoot, 'App.tsx'), 'utf8');
+  const app = readAppSource();
   ok('the match memo still ranks through matching.ts alone', /const matches = useMemo\(\s*\(\) => rankPrograms\(draftMatchProfile, partners, scorecards, bedOptions\),\s*\[draftMatchProfile, partners, scorecards, bedOptions\],/.test(app));
   ok('both placement sheets count as open sheets', /\|\| placementSheet \|\| placementCompareId(?: \|\| [A-Za-z]+)*,\s*\);/.test(app));
   ok('the answers screen opens after the send sheet has closed', /setPlacementSheet\(null\);\s*afterSheetCloses\(\(\) => setPlacementCompareId\(requestId\)\);/.test(app));

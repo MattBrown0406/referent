@@ -29,6 +29,7 @@ import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readAppSource } from './lib/app-source.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmpDir = path.join(repoRoot, 'node_modules', '.cache', 'level-of-care-test');
@@ -526,7 +527,7 @@ const fit = { networkStatus: 'In-network', verifyBenefits: false, requiredNeeds:
   const otherRules = { ...followed, recommendation: { level: 'Therapist', firstStep: null, support: null } };
   ok('a row saved under other rules keeps its words but no rebuilt rationale', !L.levelOfCarePacketLines(otherRules, 'Detox').some((line) => line.includes('(3 of 4)')));
 
-  const app = readFileSync(path.join(repoRoot, 'App.tsx'), 'utf8');
+  const app = readAppSource();
   ok('the app passes the rationale for the program copy only', /const rationaleLines = audience === 'partner' \? levelOfCarePacketLines\(caseAssessments\.currentFor\(packetTarget\.match\.caseId\), packetTarget\.match\.levelOfCare\) : \[\];/.test(app));
   ok('and builds the copy with it', /audience, costLines, rationaleLines\)\);/.test(app));
 }
@@ -554,7 +555,7 @@ const fit = { networkStatus: 'In-network', verifyBenefits: false, requiredNeeds:
   const byHand = matching.rankPrograms({ ...profile, levelOfCare: 'IOP / PHP' }, partners, {});
   const fromAssessment = matching.rankPrograms({ ...profile, levelOfCare: L.defaultChoice(L.recommend(ratingsOf('020000'))) }, partners, {});
   check('the same ranking and scores as choosing the level by hand', fromAssessment.map((item) => [item.partner.id, item.total]), byHand.map((item) => [item.partner.id, item.total]));
-  const app = readFileSync(path.join(repoRoot, 'App.tsx'), 'utf8');
+  const app = readAppSource();
   ok('the match memo still ranks through matching.ts alone', /const matches = useMemo\(\s*\(\) => rankPrograms\(draftMatchProfile, partners, scorecards, bedOptions\),\s*\[draftMatchProfile, partners, scorecards, bedOptions\],/.test(app));
   ok('"Find placement with this level" puts the chosen level on the match form (new or saved match)', (app.match(/if \(level\) setMatchType\(level\);/g) || []).length === 2 && /function startMatchForCase\(record: CaseRecord, level\?: PlacementLevel\)/.test(app));
   ok('the existing find-placement flow is reused, never duplicated', /onFindPlacement=\{\(level\) => startMatchForCase\(record, level\)\}/.test(app) && (app.match(/function startMatchForCase\(/g) || []).length === 1);
@@ -666,7 +667,7 @@ function query(result, seen) {
 {
   const sheet = readFileSync(path.join(repoRoot, 'src/lib/LevelOfCareSheet.tsx'), 'utf8');
   const card = readFileSync(path.join(repoRoot, 'src/lib/LevelOfCareCard.tsx'), 'utf8');
-  const app = readFileSync(path.join(repoRoot, 'App.tsx'), 'utf8');
+  const app = readAppSource();
   for (const [file, source] of [['LevelOfCareSheet.tsx', sheet], ['LevelOfCareCard.tsx', card]]) {
     ok(`${file} presents no Modal of its own`, !/<Modal\b/.test(source) && !/\bModal\b,/.test(source));
     ok(`${file} never uses the licensed name`, !/ASAM/i.test(source));

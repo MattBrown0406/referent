@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { readAppSource } from './lib/app-source.mjs';
 
-const source = await readFile(new URL('../App.tsx', import.meta.url), 'utf8');
+const source = await readAppSource();
 
 assert.match(source, /function mutationSlotAvailable\(label: string\): boolean/);
 assert.match(source, /async function saveCurrentReferralMatch\(\): Promise<ReferralMatch \| null>/);

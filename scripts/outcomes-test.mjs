@@ -12,6 +12,7 @@ import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readAppSource } from './lib/app-source.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmpDir = path.join(repoRoot, 'node_modules', '.cache', 'outcomes-test');
@@ -105,7 +106,7 @@ assert.deepEqual([formatStars(null), formatStars(4), formatStars(4.25)], ['—',
 // ─── (d) one server path ────────────────────────────────────────────────────
 
 const storeSource = readFileSync(path.join(repoRoot, 'src/lib/store.ts'), 'utf8');
-const appSource = readFileSync(path.join(repoRoot, 'App.tsx'), 'utf8');
+const appSource = readAppSource();
 assert.match(storeSource, /rpc\('record_placement_outcome'/, 'the store must record outcomes through record_placement_outcome');
 assert.equal((storeSource.match(/rpc\('record_placement_outcome'/g) || []).length, 2, 'the live write and the queue replay both call the RPC');
 assert.match(storeSource, /kind: 'referral\.record_outcome'/, 'the outcome write must be queueable offline');

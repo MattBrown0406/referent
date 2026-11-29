@@ -10,6 +10,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readAppSource } from './lib/app-source.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmpDir = path.join(repoRoot, 'node_modules', '.cache', 'fieldy-test');
@@ -264,7 +265,7 @@ check(() => {
 // ─── Wiring ────────────────────────────────────────────────────────────────
 const api = read('src/lib/fieldy-api.ts');
 const sheet = read('src/lib/DayReviewSheet.tsx');
-const app = read('App.tsx');
+const app = readAppSource();
 const appJson = JSON.parse(read('app.json'));
 check(() => {
   assert.match(api, /keychainAccessible: SecureStore\.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY/, 'the sign-in stays on this phone, never synced or backed up');
