@@ -44,7 +44,7 @@ import {
   normalizeAnswerDraft,
   placementRequestMessage,
   placementSummaryLines,
-  quotedRateLine,
+  quotedStayEstimate,
   requestProgress,
   requestStatusLine,
   sentOnStamp,
@@ -59,9 +59,9 @@ import {
   type PlacementRequest,
   type PlacementRequestView,
 } from './placement-requests';
-import { WEB_PAGE } from './web-layout';
+import { useWideWeb, WEB_PAGE } from './web-layout';
 
-// The answers, side by side: one row per program in the practice's own
+// The answers, side by side in a wide browser: one card per program in the practice's own
 // ranked order (rank: its place on the match screen when the request went
 // out, sent as p_ranks, so the numbers here are the ones the practitioner
 // saw there; never changed by an answer), with its status,
@@ -126,6 +126,7 @@ const STATUS_TONE: Record<string, { color: string; background: string }> = {
 export default function PlacementCompare({
   requestId, placement, partnersById, senderName, labelFor, integrityFor, familyCostLineFor, canChoose, onClose, onSwitch, onChoose,
 }: Props) {
+  const wideWeb = useWideWeb();
   const visible = Boolean(requestId);
   const [sort, setSort] = useState<CompareSort>('ranked');
   const [loading, setLoading] = useState(false);
@@ -140,6 +141,8 @@ export default function PlacementCompare({
   placementRef.current = placement;
 
   const view = requestId ? placement.state.requests.find((item) => item.request.id === requestId) || null : null;
+
+  const sideBySide = wideWeb && !log && (view?.recipients.length ?? 0) > 1;
 
   // The program whose answer link is being made right now (native only).
   const [preparingId, setPreparingId] = useState<string | null>(null);
@@ -336,32 +339,38 @@ export default function PlacementCompare({
     const integrity = partner ? integrityFor(partner.id) : undefined;
     const cost = partner ? familyCostLineFor(view, partner) : null;
     const answered = isAnswered(recipient);
-    const rate = quotedRateLine(recipient.dailyRate);
+    const estimate = quotedStayEstimate(recipient.dailyRate);
+    const missingAnswer = answered ? 'Not provided' : '—';
     const loggable = canLogAnswer(view.request, recipient);
     // The summary asks for an answer by the deadline: only while it is still ahead.
     const reachable = partner && recipient.channel === 'manual' && !answered && acceptingAnswers(view.request, now);
     return (
-      <View key={recipient.id} style={styles.row}>
+      <View key={recipient.id} style={[styles.row, sideBySide && styles.desktopCard]}>
         <View style={styles.rowTop}>
           <View style={styles.rankBadge}><Text style={styles.rankText}>{recipient.rank}</Text></View>
           <View style={styles.flex}>
-            <Text style={styles.programName} numberOfLines={2}>{partner?.organization || recipient.programName}</Text>
-            <Text style={styles.rowMeta}>{answerSourceLine(recipient)}</Text>
+            <Text style={[styles.programName, sideBySide && styles.comparisonName]} numberOfLines={2}>{partner?.organization || recipient.programName}</Text>
           </View>
           <View style={[styles.statusPill, { backgroundColor: tone.background }]}><Text style={[styles.statusText, { color: tone.color }]}>{STATUS_LABELS[status]}</Text></View>
         </View>
+        <View style={styles.answer}>
+          <View style={styles.answerGrid}>
+            <AnswerCell label="Bed" value={answered && recipient.bedAvailable ? BED_LABELS[recipient.bedAvailable] : missingAnswer} />
+            <AnswerCell label="Likely to accept" value={answered && recipient.likelyAccept ? ACCEPT_LABELS[recipient.likelyAccept] : missingAnswer} />
+          </View>
+          <View style={styles.answerGrid}>
+            <AnswerCell label="Earliest admit" value={answered && recipient.earliestAdmitOn ? formatStamp(recipient.earliestAdmitOn) : missingAnswer} />
+            <AnswerCell label="Quoted daily rate" value={answered && recipient.dailyRate ? `$${recipient.dailyRate.toLocaleString('en-US')}` : missingAnswer} />
+          </View>
+        </View>
+        <Text style={styles.rowMeta}>{answerSourceLine(recipient)}</Text>
         {integrity ? <View style={styles.chipRow}><ShieldChip integrity={integrity} /></View> : null}
         {answered ? (
-          <View style={styles.answer}>
-            <View style={styles.answerGrid}>
-              <AnswerCell label="Bed" value={recipient.bedAvailable ? BED_LABELS[recipient.bedAvailable] : 'Not said'} />
-              <AnswerCell label="Likely to accept" value={recipient.likelyAccept ? ACCEPT_LABELS[recipient.likelyAccept] : 'Not said'} />
-              <AnswerCell label="Earliest admit" value={recipient.earliestAdmitOn ? formatStamp(recipient.earliestAdmitOn) : 'Not said'} />
-            </View>
-            {rate ? <Text style={styles.costLine}>{rate}</Text> : null}
+          <>
+            {estimate ? <Text style={styles.costLine}>{estimate}</Text> : null}
             {recipient.costNote ? <Text style={styles.costLine}>Cost: {recipient.costNote}</Text> : null}
             {recipient.note ? <Text style={styles.programNote}>“{recipient.note}”</Text> : null}
-          </View>
+          </>
         ) : (
           <Text style={styles.waiting}>{waitingLine(recipient.channel, status)}</Text>
         )}
@@ -474,7 +483,7 @@ export default function PlacementCompare({
         </View>
         <Text style={styles.hint}>Numbers are each program's place in your match results when you asked. Answers never change it; sorting only reorders this list.</Text>
         {loading ? <ActivityIndicator style={styles.inlineLoading} color={COLORS.forest} /> : null}
-        {rows.map(renderRow)}
+        <View style={sideBySide && styles.desktopGrid}>{rows.map(renderRow)}</View>
         <Text style={styles.label}>WHAT YOU ASKED</Text>
         <View style={styles.summaryCard}>
           {placementSummaryLines(view.request.payload).map((line) => (
@@ -494,7 +503,7 @@ export default function PlacementCompare({
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={log?.saving ? () => undefined : onClose}>
-      <SafeAreaView style={styles.page}>
+      <SafeAreaView style={[styles.page, sideBySide && styles.desktopPage]}>
         <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <View style={styles.header}>
             <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close answers" disabled={Boolean(log?.saving)} onPress={onClose} style={styles.headerButton}>
@@ -531,6 +540,9 @@ function Choice({ label, selected, onPress }: { label: string; selected: boolean
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: COLORS.cream, ...WEB_PAGE },
+  desktopPage: { maxWidth: 1200 },
+  desktopGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' },
+  desktopCard: { width: '49.4%' },
   flex: { flex: 1 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: COLORS.line, backgroundColor: COLORS.white },
   headerTitle: { flex: 1, textAlign: 'center', fontSize: 17, fontWeight: '800', color: COLORS.ink },
@@ -556,13 +568,14 @@ const styles = StyleSheet.create({
   rankBadge: { width: 28, height: 28, borderRadius: 14, backgroundColor: COLORS.mint, alignItems: 'center', justifyContent: 'center' },
   rankText: { fontSize: 13, fontWeight: '900', color: COLORS.forest },
   programName: { fontSize: 15, fontWeight: '800', color: COLORS.ink },
-  rowMeta: { fontSize: 12, color: COLORS.gray, marginTop: 2 },
+  comparisonName: { minHeight: 40, lineHeight: 20 },
+  rowMeta: { fontSize: 12, color: COLORS.gray, marginTop: 8 },
   statusPill: { borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
   statusText: { fontSize: 11, fontWeight: '800' },
   chipRow: { flexDirection: 'row', marginTop: 8 },
-  answer: { marginTop: 10 },
-  answerGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  answerCell: { minWidth: 92, flexGrow: 1, padding: 8, borderRadius: 10, backgroundColor: COLORS.mintPale },
+  answer: { marginTop: 10, gap: 8 },
+  answerGrid: { flexDirection: 'row', gap: 8 },
+  answerCell: { flex: 1, padding: 8, borderRadius: 10, backgroundColor: COLORS.mintPale },
   answerLabel: { fontSize: 10, fontWeight: '800', letterSpacing: 0.5, color: COLORS.gray },
   answerValue: { fontSize: 13, fontWeight: '700', color: COLORS.ink, marginTop: 2 },
   costLine: { fontSize: 13, color: COLORS.inkSoft, marginTop: 8 },
