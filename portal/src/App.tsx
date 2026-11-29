@@ -6,7 +6,16 @@ import PlacementRequests from './PlacementRequests';
 import ProgramReferrals from './ProgramReferrals';
 import { supabase } from './supabase';
 import ClaimRequest from './ClaimRequest';
-import { CLAIM_CODE_STORAGE_KEY, claimCodeFromLocation } from './claim-rules';
+import {
+  CLAIM_CODE_STORAGE_KEY,
+  claimCodeFromLocation,
+  INVITE_TOKEN_STORAGE_KEY,
+  inviteHeadline,
+  inviteStatusNote,
+  inviteTokenFromLocation,
+  type ProgramInvite,
+  toProgramInvite,
+} from './claim-rules';
 
 // ReferralFit for Programs — the treatment-center side of the platform.
 // A center account claims its directory listing with an admin-issued code,
@@ -212,7 +221,22 @@ export default function App() {
       return fromLink || '';
     }
   });
-  const [authMode, setAuthMode] = useState<'signin' | 'signup'>(() => (pendingClaimCode ? 'signup' : 'signin'));
+  // A practice's invitation (/i#<token>), kept for this tab the same way. The
+  // link says who invited the program and which listing; it gives no right
+  // to the listing (ClaimRequest.tsx confirms the program by email).
+  const [inviteToken, setInviteToken] = useState<string>(() => {
+    const fromLink = inviteTokenFromLocation(window.location.pathname, window.location.hash);
+    try {
+      if (fromLink) window.sessionStorage.setItem(INVITE_TOKEN_STORAGE_KEY, fromLink);
+      return fromLink || window.sessionStorage.getItem(INVITE_TOKEN_STORAGE_KEY) || '';
+    } catch {
+      return fromLink || '';
+    }
+  });
+  const [invite, setInvite] = useState<ProgramInvite | null>(null);
+  // After a claim: bring the bed counts into view once the listing is loaded.
+  const [showBedsFirst, setShowBedsFirst] = useState(false);
+  const [authMode, setAuthMode] = useState<'signin' | 'signup'>(() => (pendingClaimCode || inviteToken ? 'signup' : 'signin'));
   // Signed in at some point in this tab (so a sign-out ends the invite), and
   // whether the invite's code was already put in the field once.
   const hadSessionRef = useRef(false);
@@ -331,10 +355,31 @@ export default function App() {
     try { window.sessionStorage.removeItem(CLAIM_CODE_STORAGE_KEY); } catch { /* storage unavailable */ }
   }, []);
 
+  const forgetInvite = useCallback(() => {
+    setInviteToken('');
+    setInvite(null);
+    try { window.sessionStorage.removeItem(INVITE_TOKEN_STORAGE_KEY); } catch { /* storage unavailable */ }
+  }, []);
+
+  // What the invitation says. Opening it changes nothing on the server.
+  useEffect(() => {
+    if (!inviteToken) return;
+    let current = true;
+    supabase.rpc('public_program_invite_open', { p_token: inviteToken }).then(({ data, error: openError }) => {
+      if (!current || openError) return;
+      const opened = toProgramInvite(data as Record<string, unknown> | null);
+      if (opened) { setInvite(opened); return; }
+      // Unknown or past its date: the search still works.
+      forgetInvite();
+      setNotice('That invitation link is no longer active. You can still find your program and ask to manage it.');
+    });
+    return () => { current = false; };
+  }, [inviteToken, forgetInvite]);
+
   useEffect(() => {
     if (session) { hadSessionRef.current = true; setPassword(''); void loadListing(); }
     else {
-      if (hadSessionRef.current) { forgetClaimCode(); prefilledRef.current = false; }
+      if (hadSessionRef.current) { forgetClaimCode(); forgetInvite(); prefilledRef.current = false; }
       // Nothing from the previous account (its held edit, its last notice,
       // the email and password it signed in with, a claim code it typed)
       // may show for the next one on a shared browser.
@@ -342,11 +387,18 @@ export default function App() {
       setHeldEdit(null); setNotice(''); setError('');
       setEmail(''); setPassword(''); setClaimCode(''); setBedsForm(toBedsForm(null));
     }
-  }, [session, loadListing, forgetClaimCode]);
+  }, [session, loadListing, forgetClaimCode, forgetInvite]);
 
   useEffect(() => {
-    if (/^\/claim\/?$/.test(window.location.pathname)) window.history.replaceState(null, '', '/');
+    // Keep a code or an invitation token out of the address bar and history.
+    if (/^\/(claim|i)\/?$/.test(window.location.pathname)) window.history.replaceState(null, '', '/');
   }, []);
+
+  useEffect(() => {
+    if (!showBedsFirst || !listing || listing === 'none') return;
+    setShowBedsFirst(false);
+    document.getElementById('beds')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [showBedsFirst, listing]);
 
   useEffect(() => {
     if (listing === 'none' && pendingClaimCode && !prefilledRef.current) {
@@ -355,7 +407,9 @@ export default function App() {
     }
     // An account that already manages a listing cannot use another code.
     if (listing && listing !== 'none' && pendingClaimCode) forgetClaimCode();
-  }, [listing, pendingClaimCode, forgetClaimCode]);
+    // Nor does it need its invitation any more.
+    if (listing && listing !== 'none' && inviteToken) forgetInvite();
+  }, [listing, pendingClaimCode, forgetClaimCode, inviteToken, forgetInvite]);
 
   async function submitAuth(event: React.FormEvent) {
     event.preventDefault();
@@ -534,6 +588,16 @@ export default function App() {
 
       {!session ? (
         <form className="card" onSubmit={submitAuth}>
+          {invite ? (
+            <div className="invite">
+              <strong>{inviteHeadline(invite)}</strong>
+              <p>
+                Claim your listing to keep your open beds, levels of care, insurance and admissions contacts current.
+                Practices see them when they look for a placement. It is free, and programs cannot pay for placement or ranking.
+              </p>
+              <p>{inviteStatusNote(invite) || 'Create your program account (or sign in) to start.'}</p>
+            </div>
+          ) : null}
           {pendingClaimCode ? (
             <div className="success">Your claim code is ready. Create your program account (or sign in), then tap Claim listing.</div>
           ) : null}
@@ -555,7 +619,17 @@ export default function App() {
         </form>
       ) : listing === 'none' ? (
         <>
-          {pendingClaimCode ? null : <ClaimRequest onError={setError} onNotice={setNotice} />}
+          {invite && inviteStatusNote(invite) ? <div className="invite"><strong>{inviteHeadline(invite)}</strong><p>{inviteStatusNote(invite)}</p></div> : null}
+          {pendingClaimCode ? null : (
+            <ClaimRequest
+              onError={setError}
+              onNotice={setNotice}
+              invite={invite}
+              inviteToken={inviteToken}
+              accountEmail={session.user.email || ''}
+              onClaimed={() => { forgetInvite(); setShowBedsFirst(true); void loadListing(); }}
+            />
+          )}
           <form className="card" onSubmit={submitClaim}>
             <h2>{pendingClaimCode ? 'Claim your listing' : 'Have a claim code?'}</h2>
             <p className="help">
@@ -591,7 +665,7 @@ export default function App() {
           <PlacementRequests onNotice={setNotice} onError={setError} />
           <ProgramReferrals onNotice={setNotice} onError={setError} />
           {carriesBeds(listing.types) ? (
-            <form className="card beds" onSubmit={saveBeds}>
+            <form className="card beds" id="beds" onSubmit={saveBeds}>
               <h2>Beds available today</h2>
               <p className="help">
                 Tell interventionists what is open right now, for men and for women. A count

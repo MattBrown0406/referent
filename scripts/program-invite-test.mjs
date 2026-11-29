@@ -1,0 +1,463 @@
+// Program invitations and claiming by email at the program's own domain
+// (migration 20261128130000_program_invites.sql, docs/PROGRAM_INVITES.md):
+// the app's card rules and calls, the portal's invitation and code rules,
+// the deny list held equal on both sides, and the migration's paste rules
+// and grants.
+// Run with: node scripts/program-invite-test.mjs
+
+import assert from 'node:assert/strict';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const tmpDir = path.join(repoRoot, 'node_modules', '.cache', 'program-invite-test');
+const require = createRequire(import.meta.url);
+const ts = require(path.join(repoRoot, 'node_modules', 'typescript'));
+const read = (rel) => readFileSync(path.join(repoRoot, rel), 'utf8');
+
+function transpileTo(relSrc, outName) {
+  const js = ts.transpileModule(read(relSrc), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
+  }).outputText;
+  const outPath = path.join(tmpDir, outName);
+  mkdirSync(path.dirname(outPath), { recursive: true });
+  writeFileSync(outPath, js);
+  return outPath;
+}
+
+let checks = 0;
+const check = (fn) => { fn(); checks += 1; };
+
+// ─── The app: card rules ────────────────────────────────────────────────────
+mkdirSync(path.join(tmpDir, 'lib'), { recursive: true });
+writeFileSync(path.join(tmpDir, 'lib', 'supabase.js'), "Object.defineProperty(exports, 'supabase', { get: () => globalThis.__inviteSupabase });");
+transpileTo('src/lib/errors.ts', 'lib/errors.js');
+const rules = require(transpileTo('src/lib/program-invites.ts', 'lib/program-invites.js'));
+const api = require(transpileTo('src/lib/program-invites-api.ts', 'lib/program-invites-api.js'));
+
+const NOW = new Date('2026-11-28T18:00:00Z');
+const state = (over = {}) => rules.mapInviteState({
+  is_program: true, practice_name: 'Brown Family Interventions', listing: 'unclaimed', listing_name: 'Juniper Ridge Recovery',
+  beds_updated_at: null, emailed_at: null, email_delivery: null, link_at: null, email: 'ok', next_email_at: null, ...over,
+});
+
+check(() => assert.equal(rules.mapInviteState(null), null));
+check(() => assert.equal(rules.mapInviteState({ listing: 'weird' }), null, 'an answer this build does not know is not shown'));
+check(() => assert.equal(state({ email: 'something_new' }).email, 'not_live', 'an unknown email answer never reads as ok'));
+check(() => assert.equal(state({ practice_name: 'My Practice' }).practiceName, 'A practice on ReferralFit'));
+check(() => assert.equal(state({ beds_updated_at: 'nope' }).bedsUpdatedAt, null));
+
+check(() => {
+  assert.equal(rules.partnerIsProgram(['Inpatient']), true);
+  assert.equal(rules.partnerIsProgram(['Sober Living', 'Therapist']), true, 'a program that also lists a professional type is a program');
+  assert.equal(rules.partnerIsProgram(['Interventionist']), false);
+  assert.equal(rules.partnerIsProgram(['Therapist', 'Interventionist']), false);
+  assert.equal(rules.partnerIsProgram([]), false, 'an untyped partner is not invited');
+  assert.equal(rules.partnerIsProgram(undefined), false);
+});
+
+check(() => {
+  assert.equal(rules.listingStatus(state({ listing: 'none' }), NOW).badge, 'Not in the shared directory');
+  assert.match(rules.listingStatus(state({ listing: 'none' }), NOW).detail, /^Submit this partner to the shared directory first/);
+  assert.equal(rules.listingStatus(state({ listing: 'pending' }), NOW).badge, 'Listing under review');
+  assert.equal(rules.listingStatus(state(), NOW).badge, 'Not claimed yet');
+  assert.match(rules.listingStatus(state(), NOW).detail, /it is free for programs/);
+  assert.equal(rules.listingStatus(state({ listing: 'archived' }), NOW).badge, 'Not currently listed');
+  const claimed = rules.listingStatus(state({ listing: 'claimed', beds_updated_at: '2026-11-25T18:00:00Z' }), NOW);
+  assert.equal(claimed.badge, 'Claimed by the program');
+  assert.equal(claimed.detail, 'The program keeps this listing current. Beds confirmed 3 days ago.');
+  assert.match(rules.listingStatus(state({ listing: 'claimed' }), NOW).detail, /has not confirmed its beds yet/);
+});
+
+check(() => {
+  assert.equal(rules.daysAgo('2026-11-28T09:00:00Z', NOW), 'today');
+  assert.equal(rules.daysAgo('2026-11-27T17:00:00Z', NOW), 'yesterday');
+  assert.equal(rules.daysAgo('2026-11-19T18:00:00Z', NOW), '9 days ago');
+  assert.equal(rules.daysAgo('nope', NOW), '');
+  assert.equal(rules.inviteDate('2026-11-28T18:00:00Z', NOW), 'November 28');
+  assert.equal(rules.inviteDate('2025-12-28T18:00:00Z', NOW), 'December 28, 2025');
+  assert.equal(rules.inviteDate(null, NOW), '');
+});
+
+check(() => {
+  assert.equal(rules.canInvite(state()), true);
+  assert.equal(rules.canEmailInvite(state()), true);
+  assert.equal(rules.canInvite(state({ listing: 'pending', email: 'not_live' })), true, 'a listing under review: the link');
+  assert.equal(rules.canEmailInvite(state({ listing: 'pending', email: 'not_live' })), false, 'but no email yet');
+  for (const listing of ['none', 'archived', 'claimed']) assert.equal(rules.canInvite(state({ listing })), false, listing);
+  assert.equal(rules.canInvite(state({ is_program: false })), false, 'never an interventionist or therapist');
+  for (const email of ['no_email', 'not_program_address', 'opted_out', 'wait', 'not_live']) {
+    assert.equal(rules.canEmailInvite(state({ email })), false, email);
+    assert.equal(rules.canInvite(state({ email })), true, `${email}: the link is still offered`);
+  }
+});
+
+check(() => {
+  assert.equal(rules.emailBlockedReason(state(), NOW), '');
+  assert.match(rules.emailBlockedReason(state({ email: 'no_email' }), NOW), /No email address on file .* Send them the link yourself/);
+  assert.match(rules.emailBlockedReason(state({ email: 'not_program_address' }), NOW), /only at the address on its listing or at its own website/);
+  assert.match(rules.emailBlockedReason(state({ email: 'opted_out' }), NOW), /does not take email from ReferralFit/);
+  assert.equal(rules.emailBlockedReason(state({ email: 'wait', next_email_at: '2026-12-28T18:00:00Z' }), NOW),
+    'You can email them again after December 28. You can send the link any time.');
+  assert.equal(rules.emailBlockedReason(state({ listing: 'pending', email: 'not_live' }), NOW), '', 'the status line already says why');
+});
+
+check(() => {
+  assert.equal(rules.inviteHistory(state(), NOW), '');
+  assert.equal(rules.inviteHistory(state({ emailed_at: '2026-11-28T17:00:00Z', email_delivery: 'sent' }), NOW), 'Invited by email on November 28.');
+  assert.equal(rules.inviteHistory(state({ emailed_at: '2026-11-28T17:00:00Z', email_delivery: 'waiting' }), NOW), 'The invitation email is on its way.');
+  assert.match(rules.inviteHistory(state({ emailed_at: '2026-11-28T17:00:00Z', email_delivery: 'failed' }), NOW), /could not be delivered/);
+  assert.equal(rules.inviteHistory(state({ link_at: '2026-11-20T17:00:00Z' }), NOW), 'You made an invitation link on November 20.');
+  assert.equal(rules.inviteHistory(state({ emailed_at: '2026-11-28T17:00:00Z', email_delivery: 'sent', link_at: '2026-11-20T17:00:00Z' }), NOW),
+    'Invited by email on November 28.', 'an older link is not repeated');
+  assert.equal(rules.inviteHistory(state({ listing: 'claimed', emailed_at: '2026-11-28T17:00:00Z', email_delivery: 'sent' }), NOW), 'They claimed it after your invitation.');
+  assert.equal(rules.inviteHistory(state({ listing: 'claimed' }), NOW), '');
+});
+
+check(() => {
+  assert.equal(rules.invitingPracticeName('  Brown   Family Interventions '), 'Brown Family Interventions');
+  for (const name of ['', 'My Practice', 'my practice', 'Deals at www.evil.example', 'x@y.example', 'https://evil.example', 'evil.com', 'a/b']) {
+    assert.equal(rules.invitingPracticeName(name), 'A practice on ReferralFit', name);
+  }
+});
+
+// The confirmation shows exactly what is sent: every sentence of it is in the email's own template.
+const emailSource = read('supabase/functions/email-dispatch/email.ts');
+for (const sentence of rules.INVITE_EMAIL_SENTENCES) {
+  check(() => assert.ok(emailSource.includes(sentence), `the email says: ${sentence}`));
+}
+check(() => {
+  const confirm = rules.inviteConfirm('Brown Family Interventions', 'Juniper Ridge Recovery', ' intake@juniperridge.example ');
+  assert.equal(confirm.title, 'Email this invitation to Juniper Ridge Recovery?');
+  assert.match(confirm.body, /^To: intake@juniperridge\.example\n/);
+  assert.match(confirm.body, /Brown Family Interventions invited you to manage your listing/);
+  assert.match(confirm.body, /Juniper Ridge Recovery is listed on ReferralFit/);
+  assert.match(confirm.body, /It is free\. Programs cannot pay for placement or ranking on ReferralFit\./);
+  assert.match(confirm.body, /says nothing about any client or family\.$/);
+  assert.doesNotMatch(confirm.body, /\$\{/, 'no placeholder is left in');
+});
+check(() => {
+  const T = 'a'.repeat(64);
+  assert.equal(rules.inviteLink(T), `https://portal.referralfit.com/i#${T}`);
+  assert.equal(rules.inviteLink('short'), null);
+  assert.equal(rules.inviteLink(null), null);
+  assert.match(read('src/lib/claim-requests.ts'), /PROGRAM_PORTAL_URL = 'https:\/\/portal\.referralfit\.com'/, 'the same portal as the claim code link');
+  const message = rules.inviteLinkMessage('Brown Family Interventions', 'Juniper Ridge Recovery', rules.inviteLink(T));
+  assert.match(message, /^Brown Family Interventions uses ReferralFit .* Juniper Ridge Recovery is listed there\./);
+  assert.match(message, /It is free, and programs cannot pay for placement\./);
+  assert.ok(message.endsWith(`https://portal.referralfit.com/i#${T}`));
+  assert.match(rules.inviteLinkMessage('My Practice', 'X', 'L'), /^We use ReferralFit/);
+  assert.doesNotMatch(message, /client|family's|case/i, 'nothing about a client');
+});
+
+// ─── The app: calls ─────────────────────────────────────────────────────────
+const calls = [];
+globalThis.__inviteSupabase = {
+  rpc: async (name, args) => {
+    calls.push([name, args]);
+    const mode = globalThis.__inviteMode;
+    if (mode === 'missing') return { data: null, error: { code: 'PGRST202', message: 'missing' }, status: 404 };
+    if (mode === 'no_partner') return { data: null, error: { code: 'P0002', message: 'Partner not found' }, status: 400 };
+    if (mode === 'limit') return { data: null, error: { code: '54000', message: 'You have emailed 10 invitations today. Try again tomorrow, or copy the link.' }, status: 400 };
+    if (name === 'program_invite_state') return { data: { is_program: true, listing: 'unclaimed', email: 'ok', listing_name: 'Juniper' }, error: null, status: 200 };
+    if (name === 'send_program_invite') {
+      return { data: args.p_send_email ? { id: 'i1', token: null, emailed: true, expires_at: 't' } : { id: 'i2', token: mode === 'bad_token' ? 'oops' : 'b'.repeat(64), emailed: false, expires_at: 't' }, error: null, status: 200 };
+    }
+    return { data: null, error: { message: 'unexpected' }, status: 500 };
+  },
+};
+const loaded = await api.fetchProgramInviteState('p1');
+check(() => assert.equal(loaded.listing, 'unclaimed'));
+check(() => assert.deepEqual(calls[0], ['program_invite_state', { p_partner_id: 'p1' }]));
+const emailed = await api.sendProgramInvite('p1', true);
+check(() => assert.deepEqual(emailed, { id: 'i1', emailed: true, link: null, expiresAt: 't' }, 'an emailed invitation returns no link: only the program sees it'));
+const linked = await api.sendProgramInvite('p1', false);
+check(() => assert.equal(linked.link, `https://portal.referralfit.com/i#${'b'.repeat(64)}`));
+check(() => assert.deepEqual(calls[2], ['send_program_invite', { p_partner_id: 'p1', p_send_email: false }]));
+globalThis.__inviteMode = 'bad_token';
+await assert.rejects(() => api.sendProgramInvite('p1', false), /could not be sent/); checks += 1;
+globalThis.__inviteMode = 'missing';
+assert.equal(await api.fetchProgramInviteState('p1'), null, 'an older server hides the card'); checks += 1;
+await assert.rejects(() => api.sendProgramInvite('p1', true), /not available yet/); checks += 1;
+globalThis.__inviteMode = 'no_partner';
+assert.equal(await api.fetchProgramInviteState('p1'), null, 'a partner not on the server yet shows nothing'); checks += 1;
+globalThis.__inviteMode = 'limit';
+await assert.rejects(() => api.sendProgramInvite('p1', true), /You have emailed 10 invitations today/, 'a limit reads in the server\'s own words'); checks += 1;
+await assert.rejects(() => api.fetchProgramInviteState('p1')); checks += 1;
+globalThis.__inviteMode = '';
+
+// ─── The app: the card ──────────────────────────────────────────────────────
+const card = read('src/lib/ProgramInviteCard.tsx');
+check(() => assert.match(card, /if \(!isProgram\) return null;/, 'nothing for an interventionist or therapist'));
+check(() => assert.match(card, /const confirm = inviteConfirm\(practiceName, programName, partner\.email\);\s*Alert\.alert\(confirm\.title, confirm\.body, \[/),
+  'an email goes only after a confirmation that shows what is sent');
+check(() => assert.match(card, /\{ text: 'Send invitation', onPress: \(\) => \{ void send\('email'\); \} \}/));
+check(() => assert.match(card, /Invite them to keep their listing current/));
+check(() => assert.match(card, /Get a link to send yourself/), 'the copy-link fallback');
+check(() => assert.match(card, /copyForSure\(linkMessage\)/), 'copy says whether it really copied');
+check(() => assert.match(card, /onInvited\?\.\(channel\);/), 'the usage count hook');
+check(() => assert.doesNotMatch(card, /from '\.\/(cases|store|matching)'/), 'the card reads no case, client or matching module');
+check(() => assert.doesNotMatch(read('src/lib/matching.ts'), /invite|claim/i, 'matching never reads invitations or claims'));
+check(() => {
+  const queue = read('src/lib/ClaimRequestQueue.tsx');
+  assert.match(queue, /Why it needs you/);
+  assert.match(queue, /Proved by a code sent to \{item\.verifiedEmail\}/);
+  const row = require(transpileTo('src/lib/claim-requests.ts', 'lib/claim-requests.js')).mapClaimRequest({
+    review_reason: 'free_mail', review_label: 'Their email is at a free or shared email service.', verified_email: '', invited_by: 'Brown Family Interventions',
+  });
+  assert.deepEqual([row.reviewReason, row.reviewLabel, row.verifiedEmail, row.invitedBy],
+    ['free_mail', 'Their email is at a free or shared email service.', '', 'Brown Family Interventions']);
+});
+
+// ─── The portal: rules ──────────────────────────────────────────────────────
+const portal = require(transpileTo('portal/src/claim-rules.ts', 'portal/claim-rules.js'));
+const TOKEN = 'c'.repeat(64);
+check(() => {
+  assert.equal(portal.inviteTokenFromLocation('/i', `#${TOKEN.toUpperCase()}`), TOKEN);
+  assert.equal(portal.inviteTokenFromLocation('/i/', `#${TOKEN}`), TOKEN);
+  assert.equal(portal.inviteTokenFromLocation('/', `#${TOKEN}`), null, 'only on /i');
+  assert.equal(portal.inviteTokenFromLocation('/claim', `#${TOKEN}`), null);
+  assert.equal(portal.inviteTokenFromLocation('/i', '#short'), null);
+  assert.equal(portal.claimCodeFromLocation('/i', `#${TOKEN}`), null, 'an invitation is never read as a claim code');
+  assert.equal(portal.stopTokenFrom(`#${TOKEN}`), TOKEN);
+  assert.equal(portal.stopTokenFrom('#nope'), null);
+});
+check(() => {
+  const invite = portal.toProgramInvite({ listing_id: 'g1', listing_name: 'Juniper Ridge Recovery', city: 'Bend', state: 'OR', website: 'juniperridge.example',
+    practice_name: 'Brown Family Interventions', status: 'open', expires_at: 't' });
+  assert.deepEqual(invite, { listingId: 'g1', listingName: 'Juniper Ridge Recovery', place: 'Bend, OR', website: 'juniperridge.example',
+    practiceName: 'Brown Family Interventions', status: 'open', expiresAt: 't' });
+  assert.equal(portal.inviteHeadline(invite), 'Brown Family Interventions invited you to manage the ReferralFit listing for Juniper Ridge Recovery');
+  assert.equal(portal.inviteStatusNote(invite), '');
+  assert.match(portal.inviteStatusNote({ ...invite, status: 'claimed' }), /already managed by an account at the program/);
+  assert.match(portal.inviteStatusNote({ ...invite, status: 'pending' }), /still reviewing .* open this link again/);
+  assert.match(portal.inviteStatusNote({ ...invite, status: 'unavailable' }), /not live right now/);
+  assert.equal(portal.toProgramInvite({ listing_id: 'g1', listing_name: 'X', status: 'new_word' }).status, 'unavailable');
+  assert.equal(portal.toProgramInvite(null), null);
+  assert.equal(portal.toProgramInvite({ listing_name: 'X' }), null);
+});
+
+// The deny list: the portal's copy equals the server's, name for name.
+const migration = read('supabase/migrations/20261128130000_program_invites.sql');
+const deniedSql = /CREATE OR REPLACE FUNCTION public\.program_claim_denied_domains\(\)[\s\S]*?SELECT ARRAY\[([\s\S]*?)\]::text\[\]/.exec(migration);
+const serverDenied = [...deniedSql[1].matchAll(/'([^']+)'/g)].map((match) => match[1]);
+check(() => assert.deepEqual(portal.CLAIM_DENIED_DOMAINS, serverDenied, 'the portal and the database deny the same domains'));
+check(() => assert.equal(new Set(serverDenied).size, serverDenied.length, 'no domain twice'));
+check(() => {
+  for (const domain of ['gmail.com', 'outlook.com', 'yahoo.com', 'icloud.com', 'proton.me', 'protonmail.com', 'aol.com', 'wixsite.com', 'squarespace.com',
+    'godaddysites.com', 'linktr.ee', 'facebook.com', 'hotmail.com', 'wordpress.com', 'instagram.com']) {
+    assert.ok(serverDenied.includes(domain), `${domain} is on the deny list`);
+  }
+  for (const domain of serverDenied) assert.match(domain, /^[a-z0-9-]+(\.[a-z0-9-]+)+$/, `${domain} is a lower-case registrable domain`);
+});
+check(() => {
+  const second = /parts\[n - 1\] = ANY \(ARRAY\[([\s\S]*?)\]\)/.exec(migration);
+  const serverSecond = [...second[1].matchAll(/'([^']+)'/g)].map((match) => match[1]);
+  const portalSecond = /const SECOND_LEVELS = \[([^\]]+)\]/.exec(read('portal/src/claim-rules.ts'));
+  assert.deepEqual([...portalSecond[1].matchAll(/'([^']+)'/g)].map((match) => match[1]), serverSecond, 'the same second-level labels on both sides');
+});
+// The same cases as supabase/tests/program_invites_test.sql, section A.
+check(() => {
+  assert.equal(portal.registrableDomain('Mail.JuniperRidge.example'), 'juniperridge.example');
+  assert.equal(portal.registrableDomain('www.example.co.uk'), 'example.co.uk');
+  for (const host of ['localhost', '10.0.0.1', 'co.uk', 'bad host.example', '']) assert.equal(portal.registrableDomain(host), '', host);
+  for (const host of ['juniper.wixsite.com', 'sites.google.com', 'gmail.com', 'behavioral.county.gov', 'nursing.state.edu', 'clinic.bend.or.us', '', 'localhost']) {
+    assert.equal(portal.domainDenied(host), true, host);
+  }
+  for (const host of ['juniperridge.example', 'www.example.co.uk', 'newleaf.or.us']) assert.equal(portal.domainDenied(host), false, host);
+  assert.equal(portal.emailDomain('  Ana@JuniperRidge.example '), 'juniperridge.example');
+  for (const bad of ['a@b', 'a b@c.example', 'a@b@c.example', '']) assert.equal(portal.emailDomain(bad), '', bad);
+  assert.equal(portal.websiteHost('Https://WWW.Example.com:8443/intake?x=1'), 'example.com');
+  assert.equal(portal.websiteHost('juniperridge.example/'), 'juniperridge.example');
+});
+check(() => {
+  assert.match(portal.workEmailHint('', 'juniperridge.example'), /reviews your request by hand/);
+  assert.equal(portal.workEmailHint('ana@', 'juniperridge.example'), 'Check the email address.');
+  assert.match(portal.workEmailHint('ana@gmail.com', 'juniperridge.example'), /personal or shared email address/);
+  assert.match(portal.workEmailHint('ana@other.example', 'https://www.juniperridge.example'), /not at juniperridge\.example, the website on the listing/);
+  assert.equal(portal.workEmailHint('ana@mail.juniperridge.example', 'https://www.juniperridge.example'), '', 'a subdomain of the program is fine');
+  assert.match(portal.workEmailHint('ana@bighospital.example', 'recovery.bighospital.example'), /not at recovery\.bighospital\.example/,
+    'a website that is itself a subdomain is matched only at that subdomain');
+  assert.equal(portal.emailAtWebsite('juniperridge.example', 'juniperridge.example'), true);
+  assert.equal(portal.emailAtWebsite('notjuniperridge.example', 'juniperridge.example'), false);
+  assert.equal(portal.emailAtWebsite('juniperridge.example', 'recovery.juniperridge.example'), false);
+  assert.equal(portal.emailAtWebsite('', 'juniperridge.example'), false);
+  assert.match(migration, /SELECT d <> '' AND h <> '' AND \(d = h OR right\(d, length\(h\) \+ 1\) = '\.' \|\| h\)/, 'the same rule as the database');
+  assert.equal(portal.workEmailHint('ana@anything.example', ''), '', 'no website known: the server decides');
+  assert.equal(portal.startingWorkEmail('ana@juniperridge.example'), 'ana@juniperridge.example');
+  assert.equal(portal.startingWorkEmail('ana@gmail.com'), '', 'a personal sign-in address is not offered as the work address');
+});
+check(() => {
+  const lead = 'We could not verify automatically: ReferralFit will review your request, usually within one business day, and email you.';
+  assert.equal(portal.reviewMessage('something_new'), lead);
+  for (const reason of ['no_work_email', 'free_mail', 'domain_mismatch', 'no_website', 'shared_website', 'website_changed_recently', 'workspace_claim_waiting',
+    'already_claimed', 'already_manages', 'address_opted_out', 'too_many_codes', 'listing_unavailable']) {
+    assert.ok(portal.reviewMessage(reason).startsWith(`${lead} `) && portal.reviewMessage(reason).length > lead.length + 10, reason);
+    assert.match(migration, new RegExp(`WHEN '${reason}' THEN`), `${reason} has a label for ReferralFit's queue too`);
+  }
+  assert.equal(portal.canRetryWithEmail('free_mail'), true);
+  assert.equal(portal.canRetryWithEmail('no_website'), false, 'another address would not help');
+  assert.match(portal.noCodeMessage('free_mail'), /^No code was sent/);
+});
+check(() => {
+  assert.deepEqual(portal.toClaimOutcome({ outcome: 'approved', request_id: 'r' }), { outcome: 'approved' });
+  assert.deepEqual(portal.toClaimOutcome({ outcome: 'code_sent', sent_to: 'a***@x.example', expires_at: 't' }), { outcome: 'code_sent', sentTo: 'a***@x.example', expiresAt: 't' });
+  assert.deepEqual(portal.toClaimOutcome({ outcome: 'review', reason: 'free_mail' }), { outcome: 'review', reason: 'free_mail', kept: false });
+  assert.deepEqual(portal.toClaimOutcome({ outcome: 'review', reason: 'free_mail', kept: true }), { outcome: 'review', reason: 'free_mail', kept: true });
+  assert.equal(portal.toClaimOutcome({ outcome: 'surprise' }), null);
+  assert.equal(portal.toClaimOutcome(null), null);
+  assert.deepEqual(portal.toCodeOutcome({ outcome: 'wrong', tries_left: 3 }), { outcome: 'wrong', triesLeft: 3 });
+  assert.deepEqual(portal.toCodeOutcome({ outcome: 'locked', tries_left: 0 }), { outcome: 'locked' });
+  assert.deepEqual(portal.toCodeOutcome({ outcome: 'review', reason: 'website_changed_recently' }), { outcome: 'review', reason: 'website_changed_recently' });
+  assert.equal(portal.codeMessage({ outcome: 'wrong', triesLeft: 1 }), 'That code is not right. 1 try left.');
+  assert.equal(portal.codeMessage({ outcome: 'wrong', triesLeft: 4 }), 'That code is not right. 4 tries left.');
+  assert.match(portal.codeMessage({ outcome: 'locked' }), /Send a new code/);
+  assert.match(portal.codeMessage({ outcome: 'expired' }), /Send a new code/);
+  assert.equal(portal.cleanCode(' 1234 5678 9'), '12345678');
+  assert.equal(portal.codeReady('1234 567'), false);
+  assert.equal(portal.codeReady('1234-5678'), true);
+});
+check(() => {
+  const progress = portal.toClaimProgress({ id: 'r1', listing_id: 'g1', listing_name: 'J', status: 'pending', decision_note: '', created_at: 't',
+    review_reason: 'code_not_confirmed', email_confirmed: false, code: { sent_to: 'a***@j.example', expires_at: 'e', tries_left: 4 } });
+  assert.deepEqual(progress.code, { sentTo: 'a***@j.example', expiresAt: 'e', triesLeft: 4 });
+  assert.equal(progress.reviewReason, 'code_not_confirmed');
+  assert.equal(portal.toClaimProgress({ id: 'r1', status: 'approved', code: null }).code, null);
+  assert.equal(portal.toClaimProgress(null), null);
+});
+
+// ─── The portal: pages ──────────────────────────────────────────────────────
+const portalApp = read('portal/src/App.tsx');
+const claimPage = read('portal/src/ClaimRequest.tsx');
+const stopPage = read('portal/src/ProgramEmailStop.tsx');
+const portalMain = read('portal/src/main.tsx');
+check(() => assert.match(portalApp, /inviteTokenFromLocation\(window\.location\.pathname, window\.location\.hash\)/, 'the token is read from the fragment'));
+check(() => assert.match(portalApp, /if \(\/\^\\\/\(claim\|i\)\\\/\?\$\/\.test\(window\.location\.pathname\)\) window\.history\.replaceState\(null, '', '\/'\);/),
+  'and leaves the address bar');
+check(() => assert.match(portalApp, /supabase\.rpc\('public_program_invite_open', \{ p_token: inviteToken \}\)/));
+check(() => assert.match(portalApp, /onClaimed=\{\(\) => \{ forgetInvite\(\); setShowBedsFirst\(true\); void loadListing\(\); \}\}/), 'after a claim: the listing, bed counts first');
+check(() => assert.match(portalApp, /<form className="card beds" id="beds" onSubmit=\{saveBeds\}>/));
+check(() => assert.match(portalApp, /document\.getElementById\('beds'\)\?\.scrollIntoView/));
+check(() => assert.match(claimPage, /supabase\.rpc\('start_program_claim', \{/));
+check(() => assert.match(claimPage, /p_invite_token: invite && chosen\.id === invite\.listingId && inviteToken \? inviteToken : null/), 'the token goes only with its own listing');
+check(() => assert.match(claimPage, /supabase\.rpc\('program_claim_check_code', \{ p_code: cleanCode\(code\) \}\)/));
+check(() => assert.match(claimPage, /supabase\.rpc\('program_claim_send_code', \{ p_work_email: workEmail\.trim\(\) \}\)/));
+check(() => assert.match(claimPage, /supabase\.rpc\('request_program_claim', request\)/), 'an older server still takes the request');
+check(() => assert.match(claimPage, /You now manage this listing\./));
+check(() => assert.match(read('portal/src/claim-rules.ts'), /We could not verify automatically: ReferralFit will review/));
+check(() => assert.match(claimPage, /autoComplete="one-time-code"/));
+check(() => assert.match(portalMain, /const isProgramEmailStop = \/\^\\\/s\\\/\?\$\/\.test\(window\.location\.pathname\);/));
+check(() => assert.match(stopPage, /onClick=\{\(\) => void stop\(\)\}/), 'stopping takes a press');
+check(() => assert.doesNotMatch(stopPage, /useEffect\([^]*?public_program_email_stop[^]*?\}, \[/), 'never on opening the page');
+check(() => assert.match(stopPage, /signedOutSupabase as supabase/), 'the stop page never sends a portal session');
+for (const [name, source] of [['portal/src/App.tsx', portalApp], ['portal/src/ClaimRequest.tsx', claimPage], ['portal/src/ProgramEmailStop.tsx', stopPage]]) {
+  check(() => assert.doesNotMatch(source, /console\.(log|warn|error|info)\(/, `${name}: nothing is logged (a token or a code could be)`));
+}
+
+// ─── The function: stop links and bounces ───────────────────────────────────
+const dispatcher = read('supabase/functions/email-dispatch/index.ts');
+check(() => assert.match(dispatcher, /rpc\('public_program_email_stop', \{ p_token: stop \}\)/));
+check(() => assert.match(dispatcher, /if \(!\(await verifyResendWebhook\(request\.headers, body, secret\)\)\) return jsonResponse\(\{ error: 'unauthorized' \}, 401\);/),
+  'a webhook without a good signature changes nothing');
+check(() => assert.match(dispatcher, /rpc\('program_email_bounced', \{ p_provider_id: report\.providerId, p_email: address, p_reason: report\.reason \}\)/));
+check(() => {
+  // What each log line passes besides its fixed words: an error code, never a token, an address or a body.
+  const logged = [...dispatcher.matchAll(/console\.[a-z]+\(([^\n]*)\);/g)].map((match) => match[1].replace(/'[^']*'/g, "''"));
+  assert.ok(logged.length >= 5, 'the log lines were found');
+  for (const args of logged) assert.doesNotMatch(args, /\b(stop|token|body|address|report|oneClick|row|rows|data|email|url)\b/, args);
+});
+check(() => assert.match(emailSource, /if \(!TOKEN_PATTERN\.test\(token\)\) throw new Error\('program email without a stop token'\);/),
+  'a program email never goes out without a way to stop it');
+
+// ─── The migration: paste rules ─────────────────────────────────────────────
+function topLevelStatements(sql) {
+  const statements = [];
+  let start = 0;
+  let index = 0;
+  let dollar = null;
+  const comments = [];
+  while (index < sql.length) {
+    if (dollar) {
+      if (sql.startsWith(dollar, index)) { index += dollar.length; dollar = null; } else index += 1;
+      continue;
+    }
+    const tag = /^\$[A-Za-z_]*\$/.exec(sql.slice(index, index + 20));
+    if (tag) { dollar = tag[0]; index += tag[0].length; continue; }
+    if (sql[index] === '-' && sql[index + 1] === '-') { const end = sql.indexOf('\n', index); comments.push(sql.slice(index, end < 0 ? sql.length : end)); index = end < 0 ? sql.length : end + 1; continue; }
+    if (sql[index] === "'") { index += 1; while (index < sql.length) { if (sql[index] === "'" && sql[index + 1] === "'") index += 2; else if (sql[index] === "'") { index += 1; break; } else index += 1; } continue; }
+    if (sql[index] === ';') { statements.push(sql.slice(start, index + 1)); start = index + 1; }
+    index += 1;
+  }
+  return { statements, tail: sql.slice(start).trim(), unterminated: dollar, comments };
+}
+{
+  const { statements, tail, unterminated, comments } = topLevelStatements(migration);
+  check(() => assert.ok(/^[\x00-\x7F]*$/.test(migration), 'ASCII only'));
+  check(() => assert.ok(!migration.includes('\\'), 'no backslash anywhere'));
+  check(() => assert.equal(unterminated, null, 'every dollar quote is closed'));
+  check(() => assert.equal(tail, '', 'nothing after the last statement'));
+  const longest = Math.max(...statements.map((statement) => statement.length));
+  check(() => assert.ok(longest < 3700, `every top-level statement is under 3,700 characters (longest ${longest})`));
+  check(() => assert.ok(statements[0].trim().endsWith('BEGIN;') && statements[statements.length - 1].trim().endsWith('COMMIT;'), 'one BEGIN/COMMIT'));
+  check(() => assert.equal(statements.filter((statement) => /^\s*(BEGIN|COMMIT);$/m.test(statement.replace(/--[^\n]*/g, ''))).length, 2, 'and only one'));
+  check(() => assert.deepEqual(comments.filter((comment) => comment.includes(';')), [], 'no semicolon in a top-level comment'));
+  // Safe to run twice.
+  check(() => assert.doesNotMatch(migration, /CREATE TABLE (?!IF NOT EXISTS)/, 'every table: IF NOT EXISTS'));
+  check(() => assert.doesNotMatch(migration, /CREATE (UNIQUE )?INDEX (?!IF NOT EXISTS)/, 'every index: IF NOT EXISTS'));
+  check(() => assert.doesNotMatch(migration, /ADD COLUMN (?!IF NOT EXISTS)/, 'every column: IF NOT EXISTS'));
+  check(() => assert.doesNotMatch(migration, /CREATE FUNCTION/, 'every function: CREATE OR REPLACE'));
+  for (const trigger of [...migration.matchAll(/CREATE TRIGGER (\w+)[\s\S]*? ON (public\.\w+)/g)]) {
+    check(() => assert.ok(migration.includes(`DROP TRIGGER IF EXISTS ${trigger[1]} ON ${trigger[2]};`), `${trigger[1]} is dropped before it is made`));
+  }
+  check(() => assert.match(migration, /ALTER TABLE public\.email_outbox DROP CONSTRAINT IF EXISTS email_outbox_kind_check;/));
+  check(() => assert.match(migration, /ON CONFLICT \(global_partner_id\) DO NOTHING;/, 'the backfill does not repeat'));
+
+  // Grants.
+  for (const table of ['listing_website_changes', 'program_email_suppressions', 'program_email_stop_tokens', 'program_invites', 'program_claim_codes']) {
+    check(() => assert.ok(migration.includes(`ALTER TABLE public.${table} ENABLE ROW LEVEL SECURITY;`), `${table}: row security`));
+    check(() => assert.ok(migration.includes(`REVOKE ALL ON public.${table} FROM PUBLIC, anon, authenticated, service_role;`), `${table}: no client grant`));
+    check(() => assert.doesNotMatch(migration, new RegExp(`GRANT [A-Z, ]+ ON (TABLE )?public\\.${table}`), `${table}: nothing granted back`));
+  }
+  for (const fn of ['program_invite_state(uuid)', 'send_program_invite(uuid, boolean)', 'start_program_claim(uuid, text, text, text, text, text, text)',
+    'program_claim_send_code(text)', 'program_claim_check_code(text)', 'my_program_claim_progress()', 'list_program_claim_requests()']) {
+    check(() => assert.ok(migration.includes(`REVOKE ALL ON FUNCTION public.${fn} FROM PUBLIC, anon;`), `${fn}: not anon`));
+    check(() => assert.ok(migration.includes(`GRANT EXECUTE ON FUNCTION public.${fn} TO authenticated;`), `${fn}: signed-in`));
+  }
+  check(() => assert.ok(migration.includes('GRANT EXECUTE ON FUNCTION public.public_program_invite_open(text) TO anon, authenticated;')));
+  check(() => assert.ok(migration.includes('GRANT EXECUTE ON FUNCTION public.public_program_email_stop(text) TO anon, authenticated, service_role;')));
+  check(() => assert.ok(migration.includes('GRANT EXECUTE ON FUNCTION public.program_email_bounced(text, text, text) TO service_role;')));
+  const functions = statements.filter((statement) => /CREATE OR REPLACE FUNCTION/.test(statement));
+  check(() => assert.ok(functions.length >= 40, `the functions were found (${functions.length})`));
+  for (const fn of functions) {
+    const name = /FUNCTION public\.(\w+)/.exec(fn)[1];
+    check(() => assert.match(fn, /SET search_path = (public|pg_catalog)\s/, `${name}: a fixed search_path`));
+    check(() => assert.ok(new RegExp(`(REVOKE ALL ON FUNCTION public\\.${name}\\(|GRANT EXECUTE ON FUNCTION public\\.${name}\\()`).test(migration), `${name}: its grants are stated`));
+  }
+  // The invitation carries the practice's name and the program's listing name, never a client.
+  for (const name of ['send_program_invite', 'program_mail_data', 'program_mail_problem', 'public_program_invite_open', 'program_invite_state', 'program_invite_practice_name']) {
+    const body = functions.find((fn) => new RegExp(`FUNCTION public\\.${name}\\(`).test(fn));
+    check(() => assert.ok(body, `${name} is in the migration`));
+    check(() => assert.doesNotMatch(body.replace(/--[^\n]*/g, ''), /public\.(cases|case_\w+|match_profiles|referrals|follow_ups|touches|placement_\w+|family_\w+)\b|client|note/i,
+      `${name} reads no case, client, family or note`));
+  }
+  check(() => assert.match(migration, /'practice_name', public\.program_invite_practice_name\(i\.org_id\),\s+'listing_name', public\.listing_display_name\(i\.global_partner_id\)\);/),
+    'the invitation email is made from the two names only');
+  // Tokens and codes are stored hashed.
+  check(() => assert.match(migration, /token_hash bytea UNIQUE,/));
+  check(() => assert.match(migration, /code_hash = extensions\.digest\(x\.id::text \|\| ':' \|\| v_code, 'sha256'\)/));
+  check(() => assert.doesNotMatch(migration, /\b(token|code|stop_token) text\b(?! :=)/, 'no column holds a token or a code in the clear'));
+  check(() => assert.match(migration, /NEW\.data := NEW\.data - 'link_token' - 'stop_token' - 'code' - 'to';/, 'the outbox forgets them once the email is sent or failed'));
+}
+
+// ─── Docs and the test chain ────────────────────────────────────────────────
+const docs = read('docs/PROGRAM_INVITES.md');
+check(() => assert.match(docs, /## WIRING/));
+check(() => assert.match(docs, /PartnerDetailModal/), 'the wiring names the partner profile in App.tsx');
+check(() => assert.match(docs, /countUse\('program_invited'\)/), 'and the usage count');
+check(() => assert.match(docs, /INSERT INTO supabase_migrations\.schema_migrations \(version, name\)\s+VALUES \('20261128130000', 'program_invites'\)/));
+check(() => assert.match(docs, /privacy/i));
+check(() => assert.match(read('package.json'), /node scripts\/program-invite-test\.mjs && node scripts\/offline-sync-test\.mjs/, 'in npm test, before offline-sync-test'));
+
+console.log(`program-invite-test: ${checks} checks passed`);

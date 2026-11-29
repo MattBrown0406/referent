@@ -10,6 +10,15 @@ domain:
 | `bed_reminder` | a program's center account | its beds were not confirmed in the last five days (counts read Unconfirmed at seven), at most every five days, sent at 16:00 UTC (9 AM Pacific) | on |
 | `claim_request` | every platform admin | a program asks to manage its listing (`20261108150000`) | always (account email, no unsubscribe) |
 | `claim_decision` | the program that asked | ReferralFit approves or declines its request | always (account email, no unsubscribe) |
+| `program_invite` | a program's own address (it may have no account) | a practice invites a partner program to claim its listing (`20261128130000`, `docs/PROGRAM_INVITES.md`) | on, with its own "Don't email me again" for that address |
+| `program_claim_code` | the address at the program a person gave | they ask to manage a listing and prove the address with a one-time code | on, with the same opt-out |
+
+The two program emails go to an address, not an account, so they do not use
+`email_preferences`. Each carries a stop token for that one address
+(`/s#<token>`, and one-click unsubscribe with `kind=program_mail`); an
+address that opts out, bounces for good or complains is never emailed again
+(`program_email_suppressions`, hashes only). Bounces and complaints arrive
+as a signed Resend webhook on this same function (`RESEND_WEBHOOK_SECRET`).
 
 Migration: `supabase/migrations/20261108120000_email_alerts.sql`.
 Function: `supabase/functions/email-dispatch` (Resend).
