@@ -10,7 +10,7 @@ import {
   View,
 } from 'react-native';
 
-import { formatMoney, type Referral } from '../data';
+import { countOf, formatMoney, type Referral } from '../data';
 import BenchmarksPanel from './BenchmarksPanel';
 import { INTAKE_LINK_ENABLED } from './intake-link';
 import type { CaseRecord } from './cases';
@@ -158,7 +158,7 @@ export default function BusinessDashboard({
             <View style={styles.metricCard}>
               <Text style={styles.metricLabel}>COLLECTED</Text>
               <Text style={styles.metricValue}>{formatMoney(metrics.collectedRevenue)}</Text>
-              <Text style={styles.metricDetail}>{metrics.casesCreated} new cases</Text>
+              <Text style={styles.metricDetail}>{countOf(metrics.casesCreated, 'new case')}</Text>
             </View>
             <View style={styles.metricCard}>
               <Text style={styles.metricLabel}>OUTSTANDING</Text>
@@ -168,7 +168,7 @@ export default function BusinessDashboard({
             <View style={styles.metricCard}>
               <Text style={styles.metricLabel}>QUOTED</Text>
               <Text style={styles.metricValue}>{formatMoney(metrics.quotedRevenue)}</Text>
-              <Text style={styles.metricDetail}>{metrics.activeCases} active cases</Text>
+              <Text style={styles.metricDetail}>{countOf(metrics.activeCases, 'active case')}</Text>
             </View>
             <View style={styles.metricCard}>
               <Text style={styles.metricLabel}>PLACEMENT RATE</Text>
@@ -208,7 +208,7 @@ export default function BusinessDashboard({
               <View key={step.key} style={[styles.funnelRow, index === metrics.funnel.length - 1 && styles.lastRow]}>
                 <View style={styles.funnelCopy}>
                   <Text style={styles.rowTitle}>{step.label}</Text>
-                  <Text style={styles.rowDetail}>{step.value} cases · {percent(step.rate)} of inquiries</Text>
+                  <Text style={styles.rowDetail}>{countOf(step.value, 'case')} · {percent(step.rate)} of inquiries</Text>
                 </View>
                 <View style={styles.funnelTrack}>
                   <View style={[styles.funnelFill, { width: `${Math.max(step.rate * 100, step.value ? 4 : 0)}%` }]} />
@@ -231,7 +231,7 @@ export default function BusinessDashboard({
                 <View style={styles.sourceCopy}>
                   <Text style={styles.rowTitle}>{source.source}</Text>
                   <Text style={styles.rowDetail}>
-                    {source.cases} cases · {source.placed} placed
+                    {countOf(source.cases, 'case')} · {source.placed} placed
                     {source.leads ? ` · ${source.leads} ${source.leads === 1 ? 'lead' : 'leads'}, ${source.leadsWithinTarget} within target` : ''}
                   </Text>
                 </View>

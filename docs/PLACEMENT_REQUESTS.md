@@ -195,21 +195,30 @@ by the center and the credentials survive the merge.
 
 ## Where it shows
 
-- **Match results:** "Ask programs" under "Recommended matches". It saves
+- **Match results:** "Ask programs" under "Recommended matches", on the
+  Match screen opened from a case ("Find programs"; Match is not a tab since
+  2026-11-28, `CASE_HUB.md`). A Quick match with no case picks its case
+  first. It saves
   the match (as Send packet does), then opens one sheet: pick up to 8 of the
   ranked programs (checkboxes, the credentials chip, and whether each
   answers in ReferralFit), choose the response window (4 / 24 / 48 hours)
   and when the client could be admitted, add an optional note, review the
   exact summary programs will see, and send. For programs that answer by
   hand, the sheet then offers Text / Email of the same summary.
-- **Answers screen:** from the saved match card ("Answers 3/5") and from
-  Today. One row per program in ranked order: status, bed, likely to accept,
+- **Answers screen:** from the case file's Placement card ("Programs asked ·
+  Answers 3 of 5"; closing the answers brings the case file back), from the
+  card at the top of that case's Match screen ("Program answers 3/5"), from
+  Today, and from a notification tap. Home's "Placements in progress" shows
+  the same count on the case's row. One row per program in ranked order: status, bed, likely to accept,
   earliest admit, the quoted daily rate (with what 30 days would be before
   insurance) or cost note, the program's note, the credentials chip, and the
   family-cost estimate when the case's benefits make one possible (the
   practitioner's own; never shown to a program). "Log answer" for programs
-  that answered by phone or text; "Choose this program" closes the screen
-  and starts the usual Send packet or Assign & refer for that partner.
+  that answered by phone or text; "Choose this program" closes the screen,
+  opens the Match screen for the request's case, and starts the usual Send
+  packet or Assign & refer for that partner. A request whose saved match
+  has no case (made before matches belonged to a case) asks for the case
+  first.
   "We found a placement" closes the request; "Cancel request" cancels it.
 - **Today:** one card, "Placement request: 3 of 5 programs answered", while
   a request is open and before its deadline, and for answers that arrived

@@ -1,11 +1,16 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { readAppSource } from './lib/app-source.mjs';
 
-const source = await readFile(new URL('../App.tsx', import.meta.url), 'utf8');
+const source = await readAppSource();
 
 assert.match(source, /function mutationSlotAvailable\(label: string\): boolean/);
-assert.match(source, /async function saveCurrentReferralMatch\(\): Promise<ReferralMatch \| null>/);
+// overNewer: the practitioner has said to save this version over one changed elsewhere (case-hub-test covers the question).
+assert.match(source, /async function saveCurrentReferralMatch\(attachCaseId\?: string, overNewer = false\): Promise<ReferralMatch \| null>/);
+// Case hub: a match is always saved to a case (one write, save_match_with_case), never on its own.
+assert.match(source, /const saved = await settleOptimisticWrite\(\s*\(\) => saveMatchWithCase\(referralMatch, linkedCaseId, activeUserId\),/, 'a match is saved with its case');
+assert.doesNotMatch(source, /createMatchProfile\(|updateMatchProfile\(/, 'the app never saves a match that has no case');
 assert.match(source, /const saved = await settleOptimisticWrite\(/);
 assert.match(source, /const referralMatch = await saveCurrentReferralMatch\(\)/);
 assert.match(source, /const matchProfile = await currentOrSavedMatch\(\)/);
@@ -17,7 +22,9 @@ assert.match(source, /accessibilityRole="radio"\s*accessibilityState=\{\{ select
 assert.match(source, /function removeReferralMatch\(item: ReferralMatch\)/, 'active referral matches must be removable');
 assert.match(source, /deleteMatchProfile\(item\.id, activeUserId\)/, 'removing an active match must persist the deletion');
 assert.match(source, /Existing case and referral records will not be deleted\./, 'the removal confirmation must explain what is and is not deleted');
-assert.match(source, /accessibilityLabel=\{`Remove \$\{item\.clientLabel\} from active referral matches`\}/, 'each active match must expose a clear accessible remove action');
+// Case hub: the saved match is removed from its Match screen, and a match with no case from Home's list.
+assert.match(source, /accessibilityLabel=\{`Remove the saved match for \$\{activeMatch\.clientLabel\}`\} accessibilityRole="button" style=\{styles\.savedMatchRemoveButton\} onPress=\{\(\) => removeReferralMatch\(activeMatch\)\}/, 'the saved match on the Match screen must expose a clear accessible remove action');
+assert.match(source, /accessibilityLabel=\{`Remove \$\{item\.clientLabel\} from matches without a case`\} accessibilityRole="button" style=\{styles\.savedMatchRemoveButton\} onPress=\{\(\) => removeReferralMatch\(item\)\}/, 'each match without a case must expose a clear accessible remove action');
 assert.match(source, /const stillCurrent = \(\) => active[\s\S]*activeUserIdRef\.current === userId/);
 // One cost field (no cash min/max). Its wording follows the partner's types:
 // "MONTHLY CASH COST" for programs, "TYPICAL FEE" for an interventionist or
@@ -64,12 +71,12 @@ assert.match(source, /updateCaseDetailsWithEvent\(activeCase\.id, event\.id, det
 assert.match(source, /accessibilityLabel="Edit case name and summary"/, 'case detail must expose an obvious edit action');
 assert.match(
   source,
-  /function CaseDetailModal\(\) \{[\s\S]{0,700}if \(caseEditForm\) return EditCaseModal\(\);[\s\S]{0,160}if \(casePaymentForm\) return AddCasePaymentModal\(\);[\s\S]{0,160}if \(caseContactForm\) return CaseContactModal\(\);/,
+  /function CaseDetailModal\(\{ app \}: \{ app: AppModel \}\) \{\s*const \{[^}]*\} = app;[\s\S]{0,700}if \(caseEditForm\) return EditCaseModal\(\{ app \}\);[\s\S]{0,160}if \(casePaymentForm\) return AddCasePaymentModal\(\{ app \}\);[\s\S]{0,160}if \(caseContactForm\) return CaseContactModal\(\{ app \}\);/,
   'case editors must replace the open case sheet instead of attempting to present a second sibling iOS modal',
 );
 assert.doesNotMatch(
   source,
-  /\{CaseDetailModal\(\)\}[\s\S]{0,400}\{EditCaseModal\(\)\}/,
+  /\{CaseDetailModal\(\{ app \}\)\}[\s\S]{0,400}\{EditCaseModal\(\{ app \}\)\}/,
   'case editors must not be mounted as sibling native modals while the case sheet is visible',
 );
 assert.match(source, /function addCasePayment\(\)/, 'cases must accept additional payments');
@@ -77,7 +84,7 @@ assert.match(source, /recordCasePayment\(activeCase\.id, event\.id, amount, note
 assert.match(source, /function selectCasePaymentStatus\(record: CaseRecord, status: PaymentStatus\)/, 'payment status selection must validate server invariants before writing');
 assert.match(source, /saveCasePayment\(record, \{ paymentStatus: 'quoted', quotedAmount \}\)/, 'choosing quoted without an amount must save the entered quote and status atomically');
 assert.match(source, /Enter a quote to mark the case quoted automatically\./, 'the payment UI must explain that entering a quote derives quoted status');
-assert.match(source, /function CaseNextStepModal\(record: CaseRecord\)/, 'case files must provide an in-place next-step scheduler');
+assert.match(source, /function CaseNextStepModal\(app: AppModel, record: CaseRecord\)/, 'case files must provide an in-place next-step scheduler');
 assert.match(source, /accessibilityLabel=\{`Schedule a next step for \$\{record\.title\}`\}/, 'case files must expose a clear schedule-next-step action');
 assert.match(source, /function saveCaseNextStep\(record: CaseRecord\)[\s\S]{0,1200}caseId: record\.id,[\s\S]{0,500}status: 'open'/, 'case-file scheduling must create an open follow-up linked to that case');
 assert.match(source, /Scheduled here also appears on Today when it is due\./, 'case files must explain where scheduled next steps appear');
@@ -90,14 +97,15 @@ assert.match(source, /setCasePaymentForm\(paymentForm\)/, 'an unconfirmed paymen
 assert.match(source, /key=\{`\$\{record\.id\}:\$\{record\.summary\}`\}/, 'the inline summary editor must remount after a modal edit');
 assert.match(source, /Payment received: \$\{formatMoney\(amount\)\}/, 'each payment must be recorded as its own timeline event');
 assert.match(source, /Edit contact information for \$\{contact\.name\}/, 'contact information must have a full-row edit target');
-assert.match(source, /const totalRevenue = cases\.reduce/, 'Cases tab must summarize cumulative paid revenue');
+// Over the practice's own cases: a sample case's made-up payments are never added in (sample-workspace-test).
+assert.match(source, /const totalRevenue = realCases\.reduce\(\(sum, record\) => sum \+ record\.paidAmount, 0\);/, 'Cases tab must summarize cumulative paid revenue');
 assert.match(source, /TOTAL PAID REVENUE/, 'Cases tab must display cumulative paid revenue');
 assert.match(source, /record\.paidAmount > 0 \? `\$\{formatMoney\(record\.paidAmount\)\} paid`/, 'each case row must show its paid revenue total');
 assert.match(source, /completeFollowUpWithCase\(completed, updatedCase, event, status !== 'keep'\)/, 'keep-status close-loop actions must explicitly skip the case status update');
-const doneSheetSource = source.slice(source.indexOf('function DoneSheet()'), source.indexOf('function NextStepSheet()'));
+const doneSheetSource = source.slice(source.indexOf('function DoneSheet({ app }: { app: AppModel })'), source.indexOf('function NextStepSheet({ app }: { app: AppModel })'));
 assert.equal((doneSheetSource.match(/<Modal/g) || []).length, 1, 'DoneSheet must keep one stable native modal while choosing a case status');
-assert.match(doneSheetSource, /nextStepCard\?\.id === doneCard\.id[\s\S]*StepFormFields\(\)[\s\S]*confirmDoneNextStep/, 'Done → Next step must replace content inside the existing iOS modal');
-assert.match(source, /function NextStepSheet\(\) \{\s*if \(!nextStepCard \|\| doneCard\) return null;/, 'the standalone next-step modal must never mount over the Done modal');
+assert.match(doneSheetSource, /nextStepCard\?\.id === doneCard\.id[\s\S]*StepFormFields\(\{ app \}\)[\s\S]*confirmDoneNextStep/, 'Done → Next step must replace content inside the existing iOS modal');
+assert.match(source, /function NextStepSheet\(\{ app \}: \{ app: AppModel \}\) \{\s*const \{[^}]*\} = app;\s*if \(!nextStepCard \|\| doneCard\) return null;/, 'the standalone next-step modal must never mount over the Done modal');
 assert.match(source, /setNextStepCard\(null\);\s*setDoneCard\(null\);/, 'completing and scheduling must dismiss both pieces of Done flow state');
 assert.match(doneSheetSource, /showingDoneNextStep && styles\.stepFormSheet[\s\S]*showingDoneNextStep && styles\.stepFormScroll/, 'the Done next-step form must use a bounded, scrollable iOS sheet');
 assert.match(source, /stepFormSheet: \{ height: '92%', maxHeight: '92%' \}[\s\S]*stepFormScroll: \{ flex: 1 \}/, 'the next-step sheet must reserve viewport height and scrolling space for timing and save controls');
@@ -161,7 +169,7 @@ assert.match(workspaceScreenSource, /await load\(\);\s*(\/\/[^\n]*\n\s*)*if \(!v
 
 // ─── Round 11: placement integrity ──────────────────────────────────────────
 {
-  const addReferralBody = source.slice(source.indexOf('function addReferral(disclosureConfirmed = false'), source.indexOf('function openTouchLogger('));
+  const addReferralBody = source.slice(source.indexOf('function addReferral(disclosureConfirmed = false'), source.indexOf('function saveTouch('));
   assert.match(addReferralBody, /\.\.\.\(matchForReferral \? \{ matchProfileId: matchForReferral\.id, caseId: matchForReferral\.caseId \} : \{\}\)/, 'Assign & refer links the referral to its match and case');
   assert.match(addReferralBody, /title: 'Check in — did they admit\?'/, 'Assign & refer sets the same admit check as the packet path');
   assert.match(addReferralBody, /await assignMatchReferral\([\s\S]{0,300}if \(admitCheck\) await createFollowUp\(admitCheck, activeUserId\);[\s\S]{0,80}if \(decision\) await recordPlacementDecision/, 'the admit check is written after the assignment, before the placement record');
@@ -170,7 +178,7 @@ assert.match(workspaceScreenSource, /await load\(\);\s*(\/\/[^\n]*\n\s*)*if \(!v
   assert.match(source, /\(matchedReferral \? ASSIGN_REFERRAL_OUTCOMES : LOG_REFERRAL_OUTCOMES\)\.map/);
   const composerBody = source.slice(source.indexOf('async function openPacketComposer('), source.indexOf('function openPacketForAssigned('));
   assert.match(composerBody, /const alreadyReferred = matchProfile\.status === 'Referred' && matchProfile\.assignedPartnerId === partner\.id && Boolean\(matchProfile\.referralId\);[\s\S]*assignOnSend: !alreadyReferred/, 'a second packet to the same program does not assign again');
-  const finalizeBody = source.slice(source.indexOf('function finalizePacketSend('), source.indexOf('// ─── Case files ───', source.indexOf('function finalizePacketSend(')));
+  const finalizeBody = source.slice(source.indexOf('function finalizePacketSend('), source.indexOf('\n  }\n', source.indexOf('function finalizePacketSend(')));
   assert.match(finalizeBody, /const admitCheckOpen = followUps\.some\(\(item\) => item\.referralId === referralId && item\.status === 'open' && item\.kind !== 'check_in' && item\.kind !== 'referral_handshake'\);\s*const needsAdmitCheck = assignOnSend \|\| \(!admitCheckOpen && referral\.admitted == null\);/, 'no second admit check while one is open or the answer is in (a check-in or a handoff reminder is not one)');
   assert.match(finalizeBody, /: async \(\) => \{\s*await updateReferralPacketStamp\(/, 'without a new admit check the packet only stamps the referral');
 }
@@ -345,7 +353,7 @@ assert.match(workspaceScreenSource, /await load\(\);\s*(\/\/[^\n]*\n\s*)*if \(!v
   const leadBody = source.slice(source.indexOf('function saveNewLead(draft: NewLeadDraft)'), source.indexOf('function openNewLeadSheet()'));
   assert.doesNotMatch(leadBody, /leadRetry\?\.ids/, 'a lead save never takes the pending retry’s ids by itself');
   assert.match(leadBody, /if \(retrying\) setLeadRetries\(\(current\) => current\.filter\(\(item\) => item !== retrying\)\);/, 'a save clears only the retry it is for');
-  const openLead = source.slice(source.indexOf('function openNewLeadSheet()'), source.indexOf('const todayCounts = useMemo('));
+  const openLead = source.slice(source.indexOf('function openNewLeadSheet()'), source.indexOf('\n  return {', source.indexOf('function openNewLeadSheet()')));
   assert.match(openLead, /setLeadSheetRetry\(leadRetries\[0\] \?\? null\);\s*setShowNewLead\(true\);/, 'opening New lead binds the oldest waiting retry to that sheet');
   assert.match(openLead, /const session = leadSheetRetry;\s*if \(session\) setLeadRetries\(\(current\) => current\.filter\(\(item\) => item !== session\)\);/, 'cancelling a new lead keeps another lead’s retry');
   assert.match(source, /initialDraft=\{leadSheetRetry\?\.draft \?\? null\}\s*notice=\{leadSheetRetry\?\.message\}\s*retry=\{Boolean\(leadSheetRetry\?\.retryable\)\}/, 'the sheet shows only its own retry');
@@ -382,12 +390,12 @@ assert.match(workspaceScreenSource, /await load\(\);\s*(\/\/[^\n]*\n\s*)*if \(!v
 // refresh already running when the reopen lands keeps nothing it read
 // (changed meanwhile), so the read-back runs after it, not inside it.
 {
-  const statusBody = source.slice(source.indexOf('function changeCaseStatus('), source.indexOf('function saveCasePayment('));
+  const statusBody = source.slice(source.indexOf('function changeCaseStatus('), source.indexOf('function selectCasePaymentStatus('));
   assert.match(statusBody, /if \(saved && reopening\) readBackReopenedCase\(\);/, 'a reopen from the status picker reads its steps back');
   const closeLoopBody = source.slice(source.indexOf('function closeLoopWithStatus('), source.indexOf('function confirmNextStep('));
   assert.match(closeLoopBody, /const reopening = inactive\(record\.status\) && !inactive\(updatedCase\.status\);/, 'closing the loop knows when it reopens the case');
   assert.match(closeLoopBody, /if \(!saved\) return;\s*if \(reopening\) readBackReopenedCase\(\);/, 'a reopen from Done reads its steps back');
-  const readBack = source.slice(source.indexOf('function readBackReopenedCase()'), source.indexOf('function saveCasePayment('));
+  const readBack = source.slice(source.indexOf('function readBackReopenedCase()'), source.indexOf('function selectCasePaymentStatus('));
   assert.match(readBack, /const running = refreshInFlightRef\.current;\s*void \(running \? running\.catch\(\(\) => 'ok' as const\) : Promise\.resolve\('ok' as const\)\)/, 'the read-back waits for a refresh already running');
   assert.match(readBack, /if \(activeUserIdRef\.current !== userId \|\| authGenerationRef\.current !== generation\) return 'ok' as const;\s*return refreshFromServer\('pull'\);/, 'the read-back never runs for another account');
 }

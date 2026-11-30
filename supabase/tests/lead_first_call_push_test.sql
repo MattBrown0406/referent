@@ -188,7 +188,7 @@ UPDATE public.notification_preferences SET push_enabled = true;
 -- overdue step assigned to o1. Everyone is at 9 AM local.
 DELETE FROM public.notification_outbox;
 UPDATE public.notification_preferences
-   SET tz_offset_minutes = ((((9 - extract(hour FROM now() AT TIME ZONE 'UTC')::integer + 36) % 24) - 12) * 60),
+   SET tz_offset_minutes = ((9 - extract(hour FROM now() AT TIME ZONE 'UTC')::integer) * 60),
        overdue_notified_on = NULL;
 UPDATE public.follow_ups SET status = 'done' WHERE org_id IN (current_setting('test.org_a')::uuid, current_setting('test.org_b')::uuid);
 INSERT INTO public.follow_ups (id, owner_id, org_id, case_id, title, due_on, kind, assigned_to) VALUES

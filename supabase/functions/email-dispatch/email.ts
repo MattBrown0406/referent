@@ -10,9 +10,15 @@
 //     family a practitioner chose, in the practice's name, and says nothing
 //     about the client; the "submitted" email to the practitioner carries no
 //     name or answer;
-//   * every preference email says why it was sent and links to a page that
-//     turns that email off without a sign-in, plus RFC 8058 one-click
-//     unsubscribe.
+//   * the program invitation and the claim code (docs/PROGRAM_INVITES.md) go
+//     to a program's own address: the inviting practice's name, the program's
+//     own listing name, what claiming gives it, and nothing about any client,
+//     family or case;
+//   * the notice of an automatic approval goes to ReferralFit staff: the
+//     listing, how an address was proved, and that address's domain only;
+//   * every preference email and every program email says why it was sent
+//     and links to a page that turns it off without a sign-in, plus RFC 8058
+//     one-click unsubscribe.
 
 import { timingSafeEqual } from '../_shared/webhooks.ts';
 
@@ -22,15 +28,31 @@ export type PreferenceKind = 'placement_response' | 'daily_summary' | 'bed_remin
 // answer, a family assessment sent and finished): no preference, no
 // unsubscribe link (20261108150000, 20261109140000). family_assessment_urgent:
 // an answer in an assessment still being filled in suggests danger.
-export type AccountKind = 'claim_request' | 'claim_decision' | 'family_assessment_invite' | 'family_assessment_submitted'
-  | 'family_assessment_urgent';
-export type EmailKind = PreferenceKind | AccountKind;
+// claim_auto_approved (20261128130000): to ReferralFit staff, for every
+// claim approved without them.
+export type AccountKind = 'claim_request' | 'claim_decision' | 'claim_auto_approved'
+  | 'family_assessment_invite' | 'family_assessment_submitted' | 'family_assessment_urgent';
+// Emails to a program's own address, which may have no account: a practice's
+// invitation to claim its listing, and the one-time code that proves an
+// address at the program's domain (20261128130000). Each carries its own
+// "don't email me again" token (data.stop_token), for that address only.
+export type ProgramKind = 'program_invite' | 'program_claim_code';
+export type EmailKind = PreferenceKind | AccountKind | ProgramKind;
 
 export const EMAIL_KINDS: PreferenceKind[] = ['placement_response', 'daily_summary', 'bed_reminder'];
 
 export function isPreferenceKind(kind: EmailKind): kind is PreferenceKind {
   return (EMAIL_KINDS as string[]).includes(kind);
 }
+
+export const PROGRAM_KINDS: ProgramKind[] = ['program_invite', 'program_claim_code'];
+
+export function isProgramKind(kind: EmailKind): kind is ProgramKind {
+  return (PROGRAM_KINDS as string[]).includes(kind);
+}
+
+// The kind a program email's one-click unsubscribe carries in its address.
+export const PROGRAM_STOP_KIND = 'program_mail';
 
 export type OutboxRow = {
   id: string;
@@ -80,6 +102,12 @@ export function oneClickFrom(url: URL): { token: string; kind: PreferenceKind } 
   return { token, kind: kind as PreferenceKind };
 }
 
+/** A program email's one-click unsubscribe in a request URL: its stop token, or null. */
+export function programStopFrom(url: URL): string | null {
+  const token = url.searchParams.get('unsubscribe') || '';
+  return TOKEN_PATTERN.test(token) && url.searchParams.get('kind') === PROGRAM_STOP_KIND ? token : null;
+}
+
 export function escapeHtml(value: string): string {
   return value
     .replace(/&/g, '&amp;')
@@ -119,12 +147,66 @@ export function daysAgo(iso: unknown, now: Date): string {
   return `${days} days ago`;
 }
 
+/**
+ * A program email's "don't email me again": the portal's /s page and the
+ * one-click address. Throws without a stop token, so a program email never
+ * goes out without a way to stop it.
+ */
+export function programStopLinks(row: OutboxRow, links: Links): { page: string; oneClick: string } {
+  const token = typeof row.data?.stop_token === 'string' ? row.data.stop_token : '';
+  if (!TOKEN_PATTERN.test(token)) throw new Error('program email without a stop token');
+  const query = new URLSearchParams({ unsubscribe: token, kind: PROGRAM_STOP_KIND });
+  return { page: `${links.portalUrl}/s#${token}`, oneClick: `${links.functionUrl}?${query.toString()}` };
+}
+
+// What a program reads when the practice's own name is not shown.
+export const UNNAMED_PRACTICE = 'A practice that uses ReferralFit';
+
+/**
+ * The inviting practice's name as a program reads it. A practice types its
+ * own name, and an invitation is not an advertisement, so a name is not
+ * shown when it carries a link, an address or any dotted word, has five or
+ * more digits or a toll-free number in it (a phone number), or uses
+ * ReferralFit's own name. The database applies the same rule
+ * (program_invite_practice_name) before the name gets here.
+ */
+export function invitingPractice(value: unknown): string {
+  const name = plain(value, 80);
+  const refused = !name
+    || name.toLowerCase() === 'my practice'
+    || /https?:|www\.|@|\/|[a-z0-9]\.[a-z0-9]|referral[^a-z0-9]*fit/i.test(name)
+    || name.replace(/[^0-9]/g, '').length >= 5
+    || /(^|[^0-9])1?[^a-z0-9]?8(00|33|44|55|66|77|88)[^a-z0-9]/i.test(name);
+  return refused ? UNNAMED_PRACTICE : name;
+}
+
 export function unsubscribeLinks(row: OutboxRow, links: Links): { page: string; oneClick: string } {
   const query = new URLSearchParams({ unsubscribe: row.unsubscribe_token, kind: row.kind });
   return {
     page: `${links.portalUrl}/u#${row.unsubscribe_token}:${row.kind}`,
     oneClick: `${links.functionUrl}?${query.toString()}`,
   };
+}
+
+/** A proved address's domain as staff read it: a plain host name, or ''. */
+function provedDomain(value: unknown): string {
+  const domain = plain(value, 253).toLowerCase();
+  return /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(domain) ? domain : '';
+}
+
+/**
+ * What a waiting request's person proved, for ReferralFit's "a program
+ * asked" email. When ReferralFit has not confirmed the website on the
+ * listing, it says so: an address there shows only that they control that
+ * website.
+ */
+function claimProof(data: Record<string, unknown>): string {
+  const how = data.verified_by === 'invite_link'
+    ? 'They opened an invitation ReferralFit emailed to an address'
+    : 'They confirmed a code sent to an email address';
+  return data.website_unconfirmed === true
+    ? `${how} at the website now on the listing, which ReferralFit has not confirmed. Open the website and check it is the program's own before approving.`
+    : `${how} at the website on the listing.`;
 }
 
 type Content = {
@@ -161,6 +243,47 @@ function longDate(iso: unknown): string {
 
 function content(row: OutboxRow, links: Links, now: Date): Content {
   const data = row.data || {};
+  if (row.kind === 'program_invite') {
+    const practice = invitingPractice(data.practice_name);
+    const listing = plain(data.listing_name, 120);
+    const token = plain(data.link_token, 64);
+    if (!/^[0-9a-f]{64}$/.test(token) || !listing) throw new Error('program invitation without a link or a listing');
+    const until = longDate(data.expires_at);
+    return {
+      subject: `Keep the ReferralFit listing for ${listing} current`,
+      preheader: `${practice} invited you. It is free.`,
+      heading: `${practice} invited you to manage your listing`,
+      paragraphs: [
+        `${listing} is listed on ReferralFit, the directory interventionists and other practices use to find the right program for a family.`,
+        `${practice} asked us to invite you. Claim your listing to keep your open beds, levels of care, insurance and admissions contacts current. Practices see them when they look for a placement.`,
+        'It is free. Programs cannot pay for placement or ranking on ReferralFit.',
+      ],
+      button: { label: 'Claim your listing', url: `${links.portalUrl}/i#${token}` },
+      afterButton: `This link is for ${listing}${until ? ` and works until ${until}` : ''}.`,
+      // Mid-sentence, an unnamed practice reads "a practice".
+      why: `You get this because ${practice === UNNAMED_PRACTICE ? 'a practice' : practice} asked ReferralFit to invite ${listing}. It says nothing about any client or family.`,
+      offLabel: "Don't email me again",
+    };
+  }
+  if (row.kind === 'program_claim_code') {
+    const listing = plain(data.listing_name, 120) || 'your program';
+    const code = plain(data.code, 8);
+    if (!/^[0-9]{8}$/.test(code)) throw new Error('claim code email without a code');
+    const spaced = `${code.slice(0, 4)} ${code.slice(4)}`;
+    return {
+      subject: 'Your ReferralFit code',
+      preheader: 'Enter it in the program portal. It works for 30 minutes.',
+      heading: `Your code: ${spaced}`,
+      paragraphs: [
+        `Someone asked to manage the ReferralFit listing for ${listing} and gave this email address. Enter the code in the program portal to confirm it is your program.`,
+        'The code works for 30 minutes. Do not share it.',
+        'If this was not you, do nothing. Nothing changes without the code. You can also reply to this email and we will stop the request.',
+      ],
+      button: { label: 'Open the program portal', url: links.portalUrl },
+      why: `You get this because this address was entered to claim the ReferralFit listing for ${listing}. A reply to this email reaches ReferralFit.`,
+      offLabel: "Don't email me again",
+    };
+  }
   if (row.kind === 'family_assessment_invite') {
     const practice = plain(data.practice_name, 80) || 'Your practitioner';
     const name = plain(data.recipient_name, 60).split(' ')[0];
@@ -257,20 +380,47 @@ function content(row: OutboxRow, links: Links, now: Date): Content {
     const listing = plain(data.listing_name) || 'A program';
     const place = [plain(data.city, 60), plain(data.state, 4)].filter(Boolean).join(', ');
     const waiting = count(data.waiting);
+    const review = plain(data.review, 300);
     return {
       subject: `Claim request: ${listing}`,
       preheader: 'A program asked to manage its listing.',
       heading: 'A program asked to manage its listing',
       paragraphs: [
         place ? `${listing} (${place}) asked to keep its ReferralFit listing current.` : `${listing} asked to keep its ReferralFit listing current.`,
-        data.email_matches_website === true
-          ? "The requester's email address matches the program's website."
-          : "The requester's email address does not match the program's website. Check before approving, for example by calling the program's main number.",
+        // 20261128130000: requests that prove an address at the program's own
+        // domain are approved without this email, so one that arrives says
+        // why it needs a person. An older database sends neither field.
+        ...(review ? [`Why it needs you: ${review}`] : []),
+        // What was proved, and where. The account's sign-in email is not
+        // confirmed, so nothing is ever said about it matching the website
+        // (an older database still sends that comparison: it is not read).
+        data.email_confirmed === true ? claimProof(data) : "No email address at the program was confirmed. Check before approving, for example by calling the main number on the program's website.",
         waiting > 1 ? `${waiting} claim requests are waiting.` : '',
       ].filter(Boolean),
       button: { label: 'Review in ReferralFit', url: links.appUrl },
       afterButton: 'In the app: Workspace and settings, Program claim requests.',
       why: 'You get this because you review claim requests for ReferralFit.',
+    };
+  }
+  if (row.kind === 'claim_auto_approved') {
+    const listing = plain(data.listing_name) || 'A program';
+    const place = [plain(data.city, 60), plain(data.state, 4)].filter(Boolean).join(', ');
+    const domain = provedDomain(data.proved_domain);
+    const at = domain ? `an address at ${domain}` : "an address at the listing's website";
+    return {
+      subject: `Claimed without review: ${listing}`,
+      preheader: 'A program proved an email address at its website and now manages its listing.',
+      heading: 'A program claimed its listing without review',
+      paragraphs: [
+        place ? `${listing} (${place}) is now managed by a program account.` : `${listing} is now managed by a program account.`,
+        data.verified_by === 'invite_link'
+          ? `How it was proved: they opened the invitation ReferralFit emailed to ${at}.`
+          : `How it was proved: they entered a one-time code sent to ${at}.`,
+        'Nothing is needed from you. If it looks wrong, remove the manager: that also turns automatic claims off for this listing.',
+      ],
+      button: { label: 'Review in ReferralFit', url: links.appUrl },
+      afterButton: 'In the app: Workspace and settings, Program claim requests, Approved without you, Remove this manager.',
+      why: 'You get this because you review claim requests for ReferralFit. One is sent for every automatic approval.',
     };
   }
   if (row.kind === 'claim_decision') {
@@ -387,7 +537,7 @@ function text(c: Content, offUrl: string | null): string {
 
 export function renderEmail(row: OutboxRow, links: Links, now = new Date()): RenderedEmail {
   const c = content(row, links, now);
-  const off = isPreferenceKind(row.kind) ? unsubscribeLinks(row, links) : null;
+  const off = isPreferenceKind(row.kind) ? unsubscribeLinks(row, links) : isProgramKind(row.kind) ? programStopLinks(row, links) : null;
   return {
     subject: plain(c.subject, 160),
     html: html(c, off ? off.page : null),
@@ -425,6 +575,9 @@ export async function idempotencyKey(row: OutboxRow, from: string, replyTo: stri
  * (index.ts), so one row's sender can never stop the queue.
  */
 export function senderFor(row: OutboxRow, from: string, replyTo: string | undefined): { from: string; replyTo?: string } {
+  // A program email promises that a reply reaches ReferralFit ("reply to
+  // this email and we will stop the request"), so it always has a reply-to.
+  if (isProgramKind(row.kind)) return { from, replyTo: replyTo || DEFAULT_REPLY_TO };
   if (row.kind !== 'family_assessment_invite') return { from, replyTo };
   const address = /<([^<>]+)>\s*$/.exec(from)?.[1] || from;
   const practice = plain(row.data?.practice_name, 60).replace(/[^A-Za-z0-9 .&'-]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -490,3 +643,62 @@ export function classifyResendFailure(status: number, body: unknown): FailureKin
 }
 
 export type SendResult = { id: string; provider_id?: string; error?: string; retry?: boolean };
+
+// --- Bounces and complaints (Resend webhooks, signed by Svix) ----------------
+
+function base64ToBytes(value: string) {
+  try {
+    const binary = atob(value);
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether a webhook really came from Resend: an HMAC-SHA256 of
+ * "<svix-id>.<svix-timestamp>.<body>" under the endpoint's signing secret
+ * (whsec_<base64>), within five minutes of now. Any of the space-separated
+ * "v1,<base64>" signatures may match.
+ */
+export async function verifyResendWebhook(headers: Headers, body: string, secret: string, now = new Date()): Promise<boolean> {
+  const id = headers.get('svix-id') || '';
+  const timestamp = headers.get('svix-timestamp') || '';
+  const signatures = headers.get('svix-signature') || '';
+  const key = base64ToBytes(secret.replace(/^whsec_/, ''));
+  if (!id || !/^[0-9]{1,12}$/.test(timestamp) || !signatures || !key || key.length < 16) return false;
+  if (Math.abs(now.getTime() / 1000 - Number(timestamp)) > 300) return false;
+  const cryptoKey = await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const signed = new Uint8Array(await crypto.subtle.sign('HMAC', cryptoKey, new TextEncoder().encode(`${id}.${timestamp}.${body}`)));
+  let expected = '';
+  for (const byte of signed) expected += String.fromCharCode(byte);
+  expected = btoa(expected);
+  return signatures.split(' ').some((entry) => {
+    const [version, value] = entry.split(',');
+    return version === 'v1' && Boolean(value) && timingSafeEqual(value, expected);
+  });
+}
+
+export type BounceReport = { providerId: string; addresses: string[]; reason: 'bounced' | 'complained' };
+
+/**
+ * What a Resend event means for the "never email again" list: a hard bounce
+ * or a spam complaint names the email and its recipients; anything else
+ * (delivered, opened, a temporary bounce) is nothing.
+ */
+export function bounceFrom(event: unknown): BounceReport | null {
+  const e = event && typeof event === 'object' ? event as { type?: unknown; data?: unknown } : {};
+  const data = e.data && typeof e.data === 'object' ? e.data as { email_id?: unknown; to?: unknown; bounce?: unknown } : {};
+  const providerId = typeof data.email_id === 'string' ? data.email_id : '';
+  const to = Array.isArray(data.to) ? data.to : typeof data.to === 'string' ? [data.to] : [];
+  const addresses = to.filter((item): item is string => typeof item === 'string' && EMAIL_PATTERN.test(item) && item.length <= 254).slice(0, 5);
+  if (!providerId || !addresses.length) return null;
+  if (e.type === 'email.complained') return { providerId, addresses, reason: 'complained' };
+  if (e.type !== 'email.bounced') return null;
+  const bounce = data.bounce && typeof data.bounce === 'object' ? data.bounce as { type?: unknown } : {};
+  const kind = typeof bounce.type === 'string' ? bounce.type.toLowerCase() : '';
+  // A temporary bounce (a full mailbox, a server that is down) is not a reason to stop for good.
+  return kind === 'transient' || kind === 'temporary' ? null : { providerId, addresses, reason: 'bounced' };
+}

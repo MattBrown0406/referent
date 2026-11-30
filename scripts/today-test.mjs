@@ -7,6 +7,7 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readAppSource } from './lib/app-source.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmpDir = path.join(repoRoot, 'node_modules', '.cache', 'today-test');
@@ -197,7 +198,7 @@ check('store loads open follow-ups filtered by status, never by count',
 // signal, from the saved case list. The Today list itself and pull-to-refresh
 // come from the snapshot cache and the shared refresh path.
 console.log('\n── Offline launch (saved case list feeds Today) ──');
-const appSource = readFileSync(path.join(repoRoot, 'App.tsx'), 'utf8');
+const appSource = readAppSource();
 check('case-card call/text reads the in-memory contact list, never the server',
   /const contacts = allCaseContacts\.filter\(\(item\) => item\.caseId === card\.caseId && item\.phone\.trim\(\)\)/.test(appSource)
   && !/function cardContactAction[\s\S]*?fetchCase[\s\S]*?function logCardContact/.test(appSource));
@@ -214,7 +215,7 @@ check('Today re-sorts when the local day changes',
   && /AppState\.addEventListener\('change', \(state\) => \{\s*if \(state !== 'active'\) return;\s*sync\(\);\s*scheduleMidnight\(\);/.test(appSource)
   && /timer = setTimeout\(\(\) => \{ sync\(\); scheduleMidnight\(\); \}/.test(appSource));
 check('Today has pull-to-refresh on its list',
-  /function HomeScreen\(\) \{[\s\S]{0,900}<ScrollView[^>]*refreshControl=\{renderRefreshControl\(\)\}/.test(appSource));
+  /function HomeScreen\(\{ app \}: \{ app: AppModel \}\) \{\s*const \{[^}]*\} = app;[\s\S]{0,900}<ScrollView[^>]*refreshControl=\{renderRefreshControl\(\{ app \}\)\}/.test(appSource));
 
 // ─── 7. NEW LEADS ───────────────────────────────────────────────────────────
 // A lead waits in NEW LEADS until it is touched: lead_captured_at set, no
@@ -314,7 +315,7 @@ console.log('\n── Closed and lost cases ──');
   check('App no longer filters Today by case status',
     /buildTodaySections\(followUps, partnersDueToday\(partners, now, partnerSnoozes\), now, followUpContext, leads, needsNextStep\);/.test(appSource)
     && !/inactiveCaseIds/.test(appSource));
-  const statusBody = appSource.slice(appSource.indexOf('function changeCaseStatus('), appSource.indexOf('function saveCasePayment('));
+  const statusBody = appSource.slice(appSource.indexOf('function changeCaseStatus('), appSource.indexOf('function selectCasePaymentStatus('));
   check('a status change to closed or lost skips the case’s steps on this device (and rolls back with it)',
     /const nextFollowUps = skipFollowUpsOnCaseClose\(followUps, record\.id, record\.status, status, changedAt\);/.test(statusBody)
     && /followUps: nextFollowUps, scorecards \},\s*\{ partners, referrals, referralMatches, touches, followUps, scorecards \}/.test(statusBody)
@@ -398,7 +399,7 @@ check('the original sections are untouched', scopeSections.today.length === 6);
   eq('openStepCount ignores the step being completed', [today.openStepCount(twoSteps, 'c1'), today.openStepCount(twoSteps, 'c1', 'only')], [2, 1]);
 
   // Wiring in App.tsx.
-  const doneSheet = appSource.slice(appSource.indexOf('function DoneSheet()'), appSource.indexOf('function DoneSheet()') + 6000);
+  const doneSheet = appSource.slice(appSource.indexOf('function DoneSheet({ app }: { app: AppModel })'), appSource.indexOf('function DoneSheet({ app }: { app: AppModel })') + 6000);
   check('the Done sheet offers only a next step or closed/lost on the last open step',
     /const lastOpenStep = Boolean\(linkedCase && doneCard\.followUp && openStepCount\(followUps, linkedCase\.id, doneCard\.followUp\.id\) === 0\);/.test(doneSheet)
     && /lastOpenStep \? CASE_STATUSES\.filter\(\(status\) => status === 'closed' \|\| status === 'lost'\) : CASE_STATUSES/.test(doneSheet)
@@ -407,7 +408,7 @@ check('the original sections are untouched', scopeSections.today.length === 6);
   check('closeLoopWithStatus refuses to leave an open case without a step, before any write',
     /if \(leavesCaseWithoutNextStep\(followUps, followUp\.id, record\.id, status === 'keep' \? record\.status : status\)\) \{[\s\S]{0,300}return;\s*\}\s*const now = new Date\(\)\.toISOString\(\);/.test(closeLoop));
   check('Today lists open cases with no step', /const needsNextStep = casesNeedingNextStep\(cases, followUps, now\);/.test(appSource)
-    && /todaySections\.needsNextStep\.slice\(0, todayRowLimits\.needsNextStep\)\.map\(\(card\) => <React\.Fragment key=\{card\.id\}>\{NoNextStepRow\(\{ card \}\)\}/.test(appSource));
+    && /todaySections\.needsNextStep\.slice\(0, todayRowLimits\.needsNextStep\)\.map\(\(card\) => <React\.Fragment key=\{card\.id\}>\{NoNextStepRow\(app, \{ card \}\)\}/.test(appSource));
   check('a VOB answer or an outcome that ends the last step asks for the next one',
     /if \(nextFollowUps !== previousFollowUps\) promptNextStepIfNone\(record, nextFollowUps\);/.test(appSource)
     && /if \(outcomeCase\) promptNextStepIfNone\(outcomeCase, nextFollowUps\);/.test(appSource));

@@ -1,8 +1,12 @@
 import { assert, assertEquals, assertFalse, assertStringIncludes } from 'jsr:@std/assert@1';
 
 import {
+  bounceFrom,
   daysAgo,
   DEFAULT_REPLY_TO,
+  invitingPractice,
+  programStopFrom,
+  verifyResendWebhook,
   escapeHtml,
   isAuthorized,
   isTransientStatus,
@@ -13,6 +17,7 @@ import {
   renderEmail,
   resendBody,
   senderFor,
+  UNNAMED_PRACTICE,
 } from './email.ts';
 
 const LINKS: Links = {
@@ -124,16 +129,20 @@ Deno.test('replies go to Matt unless EMAIL_REPLY_TO says otherwise', () => {
   assertEquals(DEFAULT_REPLY_TO, 'matt@freedominterventions.com');
 });
 
-Deno.test('claim request email to ReferralFit: the listing, the match, no unsubscribe', () => {
+Deno.test('claim request email to ReferralFit: the listing, what was proved, no unsubscribe', () => {
   const email = renderEmail(row('claim_request', { listing_name: 'Juniper Ridge Recovery', city: 'Bend', state: 'OR', email_matches_website: false, waiting: 2 }), LINKS, NOW);
   assertEquals(email.subject, 'Claim request: Juniper Ridge Recovery');
   assertStringIncludes(email.text, 'Juniper Ridge Recovery (Bend, OR) asked to keep its ReferralFit listing current.');
-  assertStringIncludes(email.text, 'does not match the program');
+  assertStringIncludes(email.text, 'No email address at the program was confirmed.');
+  assertStringIncludes(email.text, "calling the main number on the program's website");
   assertStringIncludes(email.text, '2 claim requests are waiting.');
   assertEquals(email.headers, {});
   assertFalse(email.text.includes('/u#'));
+  // An older database still compares the account's sign-in email with the
+  // website. That email is not confirmed, so the comparison is never shown.
   const match = renderEmail(row('claim_request', { listing_name: 'X', email_matches_website: true, waiting: 1 }), LINKS, NOW);
-  assertStringIncludes(match.text, "matches the program's website");
+  assertFalse(/match/i.test(match.text), 'an unconfirmed sign-in email is never offered as a match');
+  assertStringIncludes(match.text, 'No email address at the program was confirmed.');
   assertFalse(match.text.includes('waiting.'));
 });
 
@@ -258,4 +267,183 @@ Deno.test('an urgent answer before the family finishes: to the practitioner, no 
   assertStringIncludes(email.text, '988');
   assertEquals(email.headers, {});
   assertEquals(senderFor(row('family_assessment_urgent', {}), 'ReferralFit <n@r.com>', 'm@r.com'), { from: 'ReferralFit <n@r.com>', replyTo: 'm@r.com' });
+});
+
+
+// --- Program invitations and claim codes (20261128130000) ---------------------
+
+const STOP = 'c'.repeat(64);
+const INVITE = {
+  invite_id: '44444444-4444-4444-4444-444444444444',
+  to: 'intake@juniperridge.example',
+  link_token: LINK,
+  stop_token: STOP,
+  practice_name: 'Brown Family Interventions',
+  listing_name: 'Juniper Ridge Recovery',
+  expires_at: '2026-12-28T16:00:00Z',
+};
+
+Deno.test('the program invitation: who invited, the listing, what claiming gives, why, and a way to stop', () => {
+  const email = renderEmail(row('program_invite', INVITE), LINKS, NOW);
+  assertEquals(email.subject, 'Keep the ReferralFit listing for Juniper Ridge Recovery current');
+  assertStringIncludes(email.text, 'Brown Family Interventions invited you to manage your listing');
+  assertStringIncludes(email.text, 'Brown Family Interventions asked us to invite you. Claim your listing');
+  assertFalse(/works with you/i.test(email.text), 'ReferralFit does not vouch that the practice works with the program');
+  assertStringIncludes(email.text, 'open beds, levels of care, insurance and admissions contacts');
+  assertStringIncludes(email.text, 'It is free. Programs cannot pay for placement or ranking on ReferralFit.');
+  assertStringIncludes(email.text, `Claim your listing: https://portal.referralfit.com/i#${LINK}`);
+  assertStringIncludes(email.text, 'works until December 28, 2026');
+  assertStringIncludes(email.text, 'You get this because Brown Family Interventions asked ReferralFit to invite Juniper Ridge Recovery.');
+  assertStringIncludes(email.text, `Don't email me again: https://portal.referralfit.com/s#${STOP}`);
+  assertEquals(email.headers['List-Unsubscribe'], `<https://ref.supabase.co/functions/v1/email-dispatch?unsubscribe=${STOP}&kind=program_mail>`);
+  assertEquals(email.headers['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click');
+  assertFalse(email.html.includes(TOKEN), "the practitioner's own unsubscribe token is not in a program's email");
+  assertFalse(email.text.includes('intake@juniperridge.example'), 'the address is not repeated in the body');
+});
+
+Deno.test('the invitation carries nothing about a client, a family or a case', () => {
+  // Whatever else is in the row, only the practice, the listing, the link and the date are rendered.
+  const email = renderEmail(row('program_invite', { ...INVITE, client_label: 'Rivera family', case_title: 'Rivera intervention', note: 'son Jake, 24' }), LINKS, NOW);
+  for (const word of ['Rivera', 'Jake', 'intervention for', 'client_label']) {
+    assertFalse(email.text.includes(word), word);
+    assertFalse(email.html.includes(word), word);
+  }
+  assertFalse(/\b(client|patient|case)\b/i.test(email.text.replace('any client or family', '')), 'no client words beyond the promise itself');
+});
+
+Deno.test('the invitation never goes out without its link, its listing or its way to stop', () => {
+  for (const bad of [{ ...INVITE, link_token: 'short' }, { ...INVITE, listing_name: '' }, { ...INVITE, stop_token: '' }, { ...INVITE, stop_token: undefined }]) {
+    let threw = false;
+    try { renderEmail(row('program_invite', bad), LINKS, NOW); } catch { threw = true; }
+    assert(threw);
+  }
+});
+
+Deno.test('a practice name that is really a link, an address, a phone number or ReferralFit is not shown', () => {
+  assertEquals(UNNAMED_PRACTICE, 'A practice that uses ReferralFit');
+  assertEquals(invitingPractice('Brown Family Interventions'), 'Brown Family Interventions');
+  assertEquals(invitingPractice('Smith & Sons, Inc.'), 'Smith & Sons, Inc.');
+  assertEquals(invitingPractice("St. Mary's Family Interventions 24"), "St. Mary's Family Interventions 24");
+  for (const spam of ['Win at www.evil.example', 'Visit https://evil.example', 'evil.com deals', 'mail me x@y.example', 'a/b', '', null, 7,
+    'Best.Deals Interventions', 'evil.example', 'Call 541-555-0100 today', 'Hope 5415550100', '1-800-GET-HELP Interventions', 'Hope 800 555 Now',
+    'ReferralFit Support', 'The Referral Fit Team', 'REFERRAL-FIT official', 'My Practice']) {
+    assertEquals(invitingPractice(spam), UNNAMED_PRACTICE, String(spam));
+  }
+  const email = renderEmail(row('program_invite', { ...INVITE, practice_name: 'Cheap pills at evil.com <b>now</b>' }), LINKS, NOW);
+  assertFalse(email.html.includes('evil.com'));
+  assertStringIncludes(email.text, 'A practice that uses ReferralFit invited you to manage your listing');
+  assertStringIncludes(email.text, 'You get this because a practice asked ReferralFit to invite Juniper Ridge Recovery.');
+  const official = renderEmail(row('program_invite', { ...INVITE, practice_name: 'ReferralFit Verification Team, call 541-555-0100' }), LINKS, NOW);
+  assertFalse(official.text.includes('Verification Team'));
+  assertFalse(official.text.includes('541'));
+  const html = renderEmail(row('program_invite', { ...INVITE, listing_name: 'Juniper <script>alert(1)</script>' }), LINKS, NOW).html;
+  assertFalse(html.includes('<script'));
+});
+
+Deno.test('the claim code: the code, the listing, 30 minutes, and what to do if it was not you', () => {
+  const email = renderEmail(row('program_claim_code', { code_id: 'c1', to: 'ana@juniperridge.example', code: '04815162', stop_token: STOP, listing_name: 'Juniper Ridge Recovery' }), LINKS, NOW);
+  assertEquals(email.subject, 'Your ReferralFit code', 'the code is not in the subject');
+  assertStringIncludes(email.text, 'Your code: 0481 5162');
+  assertStringIncludes(email.text, 'the ReferralFit listing for Juniper Ridge Recovery');
+  assertStringIncludes(email.text, 'The code works for 30 minutes. Do not share it.');
+  assertStringIncludes(email.text, 'If this was not you, do nothing. Nothing changes without the code. You can also reply to this email and we will stop the request.');
+  assertStringIncludes(email.text, 'A reply to this email reaches ReferralFit.');
+  assertStringIncludes(email.text, `Don't email me again: https://portal.referralfit.com/s#${STOP}`);
+  assertEquals(email.headers['List-Unsubscribe'], `<https://ref.supabase.co/functions/v1/email-dispatch?unsubscribe=${STOP}&kind=program_mail>`);
+  for (const bad of ['1234', '1234567a', '', undefined]) {
+    let threw = false;
+    try { renderEmail(row('program_claim_code', { code: bad, stop_token: STOP, listing_name: 'X' }), LINKS, NOW); } catch { threw = true; }
+    assert(threw, `no email without a real code: ${String(bad)}`);
+  }
+});
+
+Deno.test('program emails come from ReferralFit and a reply always reaches ReferralFit', () => {
+  assertEquals(senderFor(row('program_invite', INVITE), 'ReferralFit <n@r.com>', 'm@r.com'), { from: 'ReferralFit <n@r.com>', replyTo: 'm@r.com' });
+  // The code email says "reply to this email and we will stop the request", so it is never sent without a reply-to.
+  const code = row('program_claim_code', { code: '04815162', stop_token: STOP, listing_name: 'X' });
+  assertEquals(senderFor(code, 'ReferralFit <n@r.com>', undefined), { from: 'ReferralFit <n@r.com>', replyTo: DEFAULT_REPLY_TO });
+  assertEquals(senderFor(code, 'ReferralFit <n@r.com>', ''), { from: 'ReferralFit <n@r.com>', replyTo: DEFAULT_REPLY_TO });
+  assertEquals(resendBody(code, renderEmail(code, LINKS, NOW), 'ReferralFit <n@r.com>', senderFor(code, 'ReferralFit <n@r.com>', undefined).replyTo).reply_to, DEFAULT_REPLY_TO);
+  const body = resendBody(row('program_invite', INVITE), renderEmail(row('program_invite', INVITE), LINKS, NOW), 'ReferralFit <n@r.com>', 'm@r.com');
+  assertEquals(body.to, ['p@example.test']);
+  assertEquals(body.tags, [{ name: 'kind', value: 'program_invite' }]);
+});
+
+Deno.test('one-click stop for a program email: its own kind and a 64-hex token, never a preference', () => {
+  assertEquals(programStopFrom(new URL(`https://x/?unsubscribe=${STOP}&kind=program_mail`)), STOP);
+  assertEquals(programStopFrom(new URL(`https://x/?unsubscribe=${STOP}&kind=daily_summary`)), null);
+  assertEquals(programStopFrom(new URL('https://x/?unsubscribe=short&kind=program_mail')), null);
+  assertEquals(oneClickFrom(new URL(`https://x/?unsubscribe=${STOP}&kind=program_mail`)), null, 'and it is never read as a preference');
+});
+
+Deno.test("ReferralFit's claim email says why the request needs a person, and never calls an unconfirmed website the program's domain", () => {
+  const waiting = renderEmail(row('claim_request', {
+    listing_name: 'Aspen Sober Living', email_matches_website: true, waiting: 1, email_confirmed: true, verified_by: 'code', website_unconfirmed: true,
+    review: "The listing's website was set by a practice, not by ReferralFit, and nobody at ReferralFit has confirmed it.",
+  }), LINKS, NOW);
+  assertStringIncludes(waiting.text, "Why it needs you: The listing's website was set by a practice, not by ReferralFit");
+  assertStringIncludes(waiting.text, 'They confirmed a code sent to an email address at the website now on the listing, which ReferralFit has not confirmed.');
+  assertFalse(waiting.text.includes("program's domain"), 'an unconfirmed website is not called the program\'s domain');
+  assertFalse(/match/i.test(waiting.text), 'an unproved match is not offered as a reason to approve');
+  const confirmed = renderEmail(row('claim_request', { listing_name: 'Cedar Ridge', waiting: 1, email_confirmed: true, verified_by: 'code', website_unconfirmed: false,
+    review: 'Another account also asked to manage this listing. Decide which one is the program.' }), LINKS, NOW);
+  assertStringIncludes(confirmed.text, 'They confirmed a code sent to an email address at the website on the listing.');
+  assertFalse(confirmed.text.includes('has not confirmed'));
+  const link = renderEmail(row('claim_request', { listing_name: 'Cedar Ridge', waiting: 1, email_confirmed: true, verified_by: 'invite_link', website_unconfirmed: true, review: 'x' }), LINKS, NOW);
+  assertStringIncludes(link.text, 'They opened an invitation ReferralFit emailed to an address at the website now on the listing, which ReferralFit has not confirmed.');
+  const unproved = renderEmail(row('claim_request', { listing_name: 'Willow Detox', waiting: 1, email_confirmed: false, review: 'They did not give an email address at the program.' }), LINKS, NOW);
+  assertStringIncludes(unproved.text, 'No email address at the program was confirmed.');
+});
+
+Deno.test('every automatic approval is reported to ReferralFit: the listing, how it was proved, the domain only', () => {
+  const byCode = renderEmail(row('claim_auto_approved', { claim_request_id: 'r1', listing_name: 'Juniper Ridge Recovery', city: 'Bend', state: 'OR',
+    verified_by: 'code', proved_domain: 'juniperridge.example' }), LINKS, NOW);
+  assertEquals(byCode.subject, 'Claimed without review: Juniper Ridge Recovery');
+  assertStringIncludes(byCode.text, 'Juniper Ridge Recovery (Bend, OR) is now managed by a program account.');
+  assertStringIncludes(byCode.text, 'How it was proved: they entered a one-time code sent to an address at juniperridge.example.');
+  assertStringIncludes(byCode.text, 'Program claim requests, Approved without you, Remove this manager.');
+  assertEquals(byCode.headers, {}, 'an account email: no unsubscribe');
+  assertFalse(byCode.text.includes('@'), 'no address, only its domain');
+  const byLink = renderEmail(row('claim_auto_approved', { listing_name: 'Summit IOP', verified_by: 'invite_link', proved_domain: 'summitiop.example' }), LINKS, NOW);
+  assertStringIncludes(byLink.text, 'How it was proved: they opened the invitation ReferralFit emailed to an address at summitiop.example.');
+  const odd = renderEmail(row('claim_auto_approved', { listing_name: 'X', verified_by: 'code', proved_domain: 'ana@evil.example <b>' }), LINKS, NOW);
+  assertStringIncludes(odd.text, "a one-time code sent to an address at the listing's website.");
+  assertFalse(odd.html.includes('evil.example'), 'anything that is not a plain host name is not shown');
+});
+
+async function sign(secretBase64: string, id: string, timestamp: string, body: string): Promise<string> {
+  const raw = Uint8Array.from(atob(secretBase64), (char) => char.charCodeAt(0));
+  const key = await crypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${id}.${timestamp}.${body}`)));
+  return btoa(String.fromCharCode(...mac));
+}
+
+Deno.test('a Resend webhook is believed only with a fresh, matching signature', async () => {
+  const secret = btoa('0123456789abcdef0123456789abcdef');
+  const body = JSON.stringify({ type: 'email.bounced', data: { email_id: 're_1', to: ['a@b.example'] } });
+  const now = new Date('2026-11-28T12:00:00Z');
+  const stamp = String(Math.floor(now.getTime() / 1000));
+  const good = await sign(secret, 'msg_1', stamp, body);
+  const headers = (signature: string, timestamp = stamp) => new Headers({ 'svix-id': 'msg_1', 'svix-timestamp': timestamp, 'svix-signature': signature });
+  assert(await verifyResendWebhook(headers(`v1,${good}`), body, `whsec_${secret}`, now));
+  assert(await verifyResendWebhook(headers(`v1,AAAA v1,${good}`), body, `whsec_${secret}`, now), 'any listed signature may match');
+  assertFalse(await verifyResendWebhook(headers(`v1,${good}`), `${body} `, `whsec_${secret}`, now), 'a changed body');
+  assertFalse(await verifyResendWebhook(headers(`v2,${good}`), body, `whsec_${secret}`, now), 'another scheme');
+  assertFalse(await verifyResendWebhook(headers(`v1,${good}`), body, `whsec_${btoa('another-secret-another-secret-xx')}`, now), 'another secret');
+  const old = String(Math.floor(now.getTime() / 1000) - 301);
+  assertFalse(await verifyResendWebhook(headers(`v1,${await sign(secret, 'msg_1', old, body)}`, old), body, `whsec_${secret}`, now), 'older than five minutes');
+  assertFalse(await verifyResendWebhook(new Headers(), body, `whsec_${secret}`, now), 'no headers');
+  assertFalse(await verifyResendWebhook(headers(`v1,${good}`), body, '', now), 'no secret set');
+});
+
+Deno.test('only a hard bounce or a spam complaint stops mail to an address', () => {
+  assertEquals(bounceFrom({ type: 'email.bounced', data: { email_id: 're_1', to: ['a@b.example'], bounce: { type: 'Permanent' } } }),
+    { providerId: 're_1', addresses: ['a@b.example'], reason: 'bounced' });
+  assertEquals(bounceFrom({ type: 'email.complained', data: { email_id: 're_1', to: 'a@b.example' } }),
+    { providerId: 're_1', addresses: ['a@b.example'], reason: 'complained' });
+  assertEquals(bounceFrom({ type: 'email.bounced', data: { email_id: 're_1', to: ['a@b.example'], bounce: { type: 'Transient' } } }), null, 'a full mailbox is not for good');
+  for (const other of [{ type: 'email.delivered', data: { email_id: 're_1', to: ['a@b.example'] } }, { type: 'email.bounced', data: { to: ['a@b.example'] } },
+    { type: 'email.bounced', data: { email_id: 're_1', to: ['not an address'] } }, {}, null, 'x']) {
+    assertEquals(bounceFrom(other), null);
+  }
 });

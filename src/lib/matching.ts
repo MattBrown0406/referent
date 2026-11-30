@@ -313,6 +313,8 @@ export type TrackRecord = {
     familyExperience: number | null; // 1-5
     completionRate: number | null; // 0-1
   };
+  /** The card of a sample program (docs/SAMPLE_WORKSPACE.md): never part of a real program's prior. */
+  isSample?: boolean;
 };
 
 export type TrackRecordPrior = {
@@ -354,8 +356,13 @@ function ratedWeight(card: TrackRecord, decided: number): number {
   return Math.max(0, Math.min(decided, rated));
 }
 
-/** Case-weighted averages across this workspace; the prior every program is shrunk toward. */
-export function trackRecordPrior(scorecards: Record<string, TrackRecord | undefined>): TrackRecordPrior {
+/**
+ * Case-weighted averages across this workspace; the prior every program is
+ * shrunk toward. Sample programs' cards are left out (and, for a sample
+ * match, are the only ones in): fictional outcomes never move a real
+ * program's score.
+ */
+export function trackRecordPrior(scorecards: Record<string, TrackRecord | undefined>, sample = false): TrackRecordPrior {
   let decidedTotal = 0;
   let admitsTotal = 0;
   let experienceWeight = 0;
@@ -363,7 +370,7 @@ export function trackRecordPrior(scorecards: Record<string, TrackRecord | undefi
   let completionWeight = 0;
   let completionTotal = 0;
   for (const card of Object.values(scorecards)) {
-    if (!card) continue;
+    if (!card || (card.isSample === true) !== sample) continue;
     const decided = card.admits + card.nonAdmits;
     if (decided <= 0) continue;
     decidedTotal += decided;
@@ -491,7 +498,7 @@ export type ProgramScore = {
 };
 
 export type MatchProfileInput = Pick<ReferralMatch,
-  'id' | 'levelOfCare' | 'state' | 'insurance' | 'networkPreferences' | 'maxBudget' | 'therapies' | 'mustHaveTherapies' | 'population' | 'locationPreference'
+  'id' | 'levelOfCare' | 'state' | 'insurance' | 'networkPreferences' | 'maxBudget' | 'therapies' | 'mustHaveTherapies' | 'population' | 'locationPreference' | 'isSample'
 >;
 
 function round1(value: number): number {
@@ -594,15 +601,23 @@ export function compareScored(profileId: string, a: ProgramScore, b: ProgramScor
     || a.partner.id.localeCompare(b.partner.id);
 }
 
-/** Eligible programs, best first. Referral counts never enter. */
+/**
+ * Eligible programs, best first. Referral counts never enter.
+ *
+ * Sample programs (docs/SAMPLE_WORKSPACE.md) are ranked only for a sample
+ * match, and a sample match sees nothing else: a real family is never shown
+ * a fictional program, and the server refuses to link the two kinds.
+ */
 export function rankPrograms(
   profile: MatchProfileInput,
   partners: Partner[],
   scorecards: Record<string, TrackRecord | undefined>,
   bedOptions?: BedOptions,
 ): ProgramScore[] {
-  const prior = trackRecordPrior(scorecards);
+  const sample = profile.isSample === true;
+  const prior = trackRecordPrior(scorecards, sample);
   return partners
+    .filter((partner) => (partner.isSample === true) === sample)
     .map((partner) => scoreProgram(profile, partner, scorecards[partner.id], prior, bedOptions))
     .filter((score) => score.eligible)
     .sort((a, b) => compareScored(profile.id, a, b));

@@ -8,6 +8,18 @@ practice and a program can move a program up or down.
 Nothing in this document is applied automatically. Matt applies the migration
 by hand (see "Apply" below).
 
+**Where matching lives in the app (2026-11-28):** Match is a screen opened
+from a case file ("Find programs") or from Quick match on Home; it is no
+longer a tab, and a match is always saved to a case. The ranking below is
+unchanged. See `CASE_HUB.md`.
+
+**The client label (2026-11-28):** a match started from a case is labelled
+with initials from the case's title ("Marlow family — daughter Quinn, 27"
+starts as "M.F."), never the title itself: the label is printed in both
+copies of the packet. The practitioner can change it, the ranking never
+reads it, and the packet composer warns when it still carries a name from
+the case. See `CASE_HUB.md`, Rules.
+
 ## The rule
 
 All of it lives in `src/lib/matching.ts` (pure functions, no React, no

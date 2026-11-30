@@ -17,9 +17,10 @@ import type {
 import type { ExpoSpeechRecognitionModuleType } from 'expo-speech-recognition/build/ExpoSpeechRecognitionModule.types';
 
 import { REVIEW_TEXT_MAX } from './share-intake';
+import { countUse } from './usage';
 
 type SpeechNative = Pick<ExpoSpeechRecognitionModuleType,
-  'start' | 'stop' | 'abort' | 'requestPermissionsAsync' | 'isRecognitionAvailable' | 'supportsOnDeviceRecognition'>
+  'start' | 'stop' | 'abort' | 'requestPermissionsAsync' | 'requestSpeechRecognizerPermissionsAsync' | 'isRecognitionAvailable' | 'supportsOnDeviceRecognition'>
   & { addListener(event: string, listener: (payload: never) => void): { remove(): void } };
 
 function speechModule(): SpeechNative | null {
@@ -33,6 +34,28 @@ function speechModule(): SpeechNative | null {
 
 const native = speechModule();
 
+/**
+ * Whether `lang` (the language recognition runs in) can be turned into text
+ * on this iPhone. The build's patched module answers for that language
+ * (patches/expo-speech-recognition+*.patch); a module without the patch
+ * answers for the device's own language only.
+ */
+export function onDeviceFor(lang: string): boolean {
+  if (!native) return false;
+  try {
+    return (native.supportsOnDeviceRecognition as unknown as (locale?: string) => boolean)(lang);
+  } catch {
+    try { return native.supportsOnDeviceRecognition(); } catch { return false; }
+  }
+}
+
+/** The speech module itself, for turning a chosen recording into text (audio-transcribe.ts). Null without it. */
+export function speechNative(): SpeechNative | null {
+  return native;
+}
+
+export type { SpeechNative };
+
 /** This build can take a voice note (iPhone, with the speech module in it). */
 export const voiceNotesSupported = Boolean(native);
 
@@ -44,7 +67,7 @@ const MAX_NOTE_MS = 30 * 60_000;
 // Stop asked for, but iOS never said it ended: give up waiting.
 const STOP_GRACE_MS = 3_000;
 // Words that are often misheard in this work (a hint to the recognizer only).
-const CONTEXT_WORDS = ['ReferralFit', 'Fieldy', 'Plaud', 'interventionist', 'intervention', 'detox', 'IOP', 'PHP', 'sober living', 'residential', 'Medicaid', 'Aetna', 'Cigna', 'BlueCross'];
+export const CONTEXT_WORDS = ['ReferralFit', 'Fieldy', 'Plaud', 'interventionist', 'intervention', 'detox', 'IOP', 'PHP', 'sober living', 'residential', 'Medicaid', 'Aetna', 'Cigna', 'BlueCross'];
 
 /** Final pieces and the piece still being heard, joined into one note (pure). */
 export function joinSpoken(...parts: string[]): string {
@@ -78,13 +101,7 @@ type Session = {
 export function useVoiceNote({ onText, onNotice }: VoiceNoteHandlers) {
   const [state, setState] = useState<VoiceState>('idle');
   // Checked once: whether this iPhone turns speech into text on the phone.
-  const [onDevice] = useState(() => {
-    try {
-      return native?.supportsOnDeviceRecognition() ?? false;
-    } catch {
-      return false;
-    }
-  });
+  const [onDevice] = useState(() => onDeviceFor('en-US'));
   const sessionRef = useRef<Session | null>(null);
   const handlersRef = useRef({ onText, onNotice });
   handlersRef.current = { onText, onNotice };
@@ -109,6 +126,7 @@ export function useVoiceNote({ onText, onNotice }: VoiceNoteHandlers) {
     if (!session) return;
     if (session.stopTimer) clearTimeout(session.stopTimer);
     const text = joinSpoken(session.committed, session.interim);
+    if (text) countUse('voice_note');
     sessionRef.current = null;
     setState('idle');
     handlersRef.current.onText(text);

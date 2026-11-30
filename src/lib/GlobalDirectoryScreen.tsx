@@ -20,6 +20,7 @@ import {
   fetchGlobalDirectoryStates,
   fetchGlobalPartnerStats,
   fetchIsPlatformAdmin,
+  fetchOrgDirectoryProfile,
   importGlobalPartner,
   searchGlobalDirectory,
   toggleFavorite,
@@ -36,6 +37,7 @@ import { WEB_PAGE } from './web-layout';
 import * as Clipboard from 'expo-clipboard';
 import { claimExpiryDate, claimInviteMessage, issueClaimCode, type ClaimCode } from './claim-requests';
 import { coachingLine, fetchListingCoaching, type ListingCoaching } from './coaching';
+import { countUse } from './usage';
 
 type Props = {
   visible: boolean;
@@ -143,6 +145,7 @@ export default function GlobalDirectoryScreen({ visible, entitled, entitlementKn
   // Platform admins may set any program's beds from the card. Display-only:
   // set_listing_beds re-checks on the server.
   const [isPlatformAdmin, setIsPlatformAdmin] = useState(false);
+  const [ownListingId, setOwnListingId] = useState<string | null>(null);
   const [editingBedsId, setEditingBedsId] = useState<string | null>(null);
   // Hourly coaching of the interventionists and therapists on screen, by listing.
   const [coaching, setCoaching] = useState<Record<string, ListingCoaching>>({});
@@ -161,8 +164,11 @@ export default function GlobalDirectoryScreen({ visible, entitled, entitlementKn
   const searchGenerationRef = useRef(0);
 
   // States for the filter pills + the user's favorites, once per open.
+  const countedOpenRef = useRef(false);
   useEffect(() => {
-    if (!visible || !entitled) return;
+    if (!visible || !entitled) { if (!visible) countedOpenRef.current = false; return; }
+    // Once per open of the directory: not again if the account changes under it.
+    if (!countedOpenRef.current) { countedOpenRef.current = true; countUse('directory_viewed'); }
     let active = true;
     fetchGlobalDirectoryStates()
       .then((next) => { if (active) setStates(next); })
@@ -173,6 +179,12 @@ export default function GlobalDirectoryScreen({ visible, entitled, entitlementKn
     fetchIsPlatformAdmin()
       .then((next) => { if (active) setIsPlatformAdmin(next); })
       .catch(() => { if (active) setIsPlatformAdmin(false); });
+    // The practice's own listing, if it has one: it is marked, and never
+    // offered as something to add to its own network.
+    setOwnListingId(null);
+    fetchOrgDirectoryProfile()
+      .then((next) => { if (active) setOwnListingId(next.profile?.id ?? null); })
+      .catch(() => { /* not known: the listing shows as any other */ });
     return () => { active = false; };
   }, [visible, entitled, userId]);
 
@@ -592,7 +604,9 @@ export default function GlobalDirectoryScreen({ visible, entitled, entitlementKn
                         </TouchableOpacity>
                       )
                     ) : null}
-                    {imported ? (
+                    {listing.id === ownListingId ? (
+                      <View style={styles.importedBadge}><Text style={styles.importedText}>Your practice’s listing</Text></View>
+                    ) : imported ? (
                       <View style={styles.importedBadge}><Text style={styles.importedText}>In your network</Text></View>
                     ) : (
                       <TouchableOpacity

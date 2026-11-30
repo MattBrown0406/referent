@@ -1,0 +1,148 @@
+name: Deploy
+
+# Applies database changes and deploys the Edge Functions to production by
+# itself, after the Quality workflow has passed on main (docs/DEPLOY.md).
+# Nothing here runs for a pull request, and nothing is applied when the
+# safety check (scripts/deploy-check.mjs) finds something a person must
+# look at first.
+
+on:
+  workflow_run:
+    workflows: [Quality]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+# One deploy at a time; a deploy under way is never cut off.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # The repository secrets are named DEPLOY_TOKEN (a Supabase access token)
+    # and DATABASE_PASSWORD. The Supabase CLI reads them as
+    # SUPABASE_ACCESS_TOKEN and SUPABASE_DB_PASSWORD. Each is handed only to
+    # the steps that run the CLI against the project, never to the job, the
+    # checkout, the tip check or the setup actions.
+    env:
+      PROJECT_REF: ovfafffvcpaahktvlsdm
+      FUNCTIONS: >-
+          ai-assist
+          day-review
+          draft-follow-up
+          email-dispatch
+          family-assessment-upload
+          intake
+          pandadoc-webhook
+          push-dispatch
+          revenuecat-webhook
+          square-webhook
+    steps:
+      - name: Check that the deploy is set up
+        id: setup
+        env:
+          # Whether each secret is set, never the secret itself.
+          HAS_DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN != '' }}
+          HAS_DATABASE_PASSWORD: ${{ secrets.DATABASE_PASSWORD != '' }}
+        run: |
+          if [ "$HAS_DEPLOY_TOKEN" != "true" ] || [ "$HAS_DATABASE_PASSWORD" != "true" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Automatic deploys are not set up yet: add the DEPLOY_TOKEN and DATABASE_PASSWORD secrets (docs/DEPLOY.md). Nothing was deployed."
+            echo "Automatic deploys are not set up yet (docs/DEPLOY.md). Nothing was deployed." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: steps.setup.outputs.configured == 'true'
+        with:
+          # Exactly the commit Quality tested (or main's tip for a manual run).
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 2
+      - name: Deploy only the tested tip of main
+        if: steps.setup.outputs.configured == 'true'
+        id: tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Never an older commit (a re-run of an old Quality run), and never a
+        # commit Quality has not passed on (a manual run): the Quality
+        # workflow's own run for a push of this commit to main must have
+        # succeeded. A check run named verify is not enough (any workflow,
+        # or a pull request's run, can report one).
+        run: |
+          sha="$(git rev-parse HEAD)"
+          tip="$(git ls-remote origin refs/heads/main | cut -f1)"
+          if [ "$sha" != "$tip" ]; then
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::This run is for $sha but main is now at $tip. Nothing was deployed; the run for the newer commit deploys."
+            echo "Main has moved on since this commit was tested. Nothing was deployed." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$sha&event=push&branch=main&per_page=100" --paginate \
+            --jq '.workflow_runs[] | select((.path | startswith(".github/workflows/quality.yml")) and .name == "Quality" and .conclusion == "success") | .id' | wc -l | tr -d ' ')"
+          if [ -z "$passed" ] || [ "$passed" = "0" ]; then
+            echo "::error::Quality has not passed on $sha. Nothing was deployed."
+            exit 1
+          fi
+          echo "current=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.setup.outputs.configured == 'true' && steps.tip.outputs.current == 'true'
+        with:
+          node-version: 22.22.3
+      - uses: supabase/setup-cli@46f7f98c7f948ad727d22c1e67fab04c223a0520 # v3.0.0
+        if: steps.setup.outputs.configured == 'true' && steps.tip.outputs.current == 'true'
+        with:
+          version: 2.110.0
+      - name: Connect to the project
+        if: steps.setup.outputs.configured == 'true' && steps.tip.outputs.current == 'true'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.DATABASE_PASSWORD }}
+        run: supabase link --project-ref "$PROJECT_REF"
+      - name: Check the database history before touching anything
+        if: steps.setup.outputs.configured == 'true' && steps.tip.outputs.current == 'true'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.DATABASE_PASSWORD }}
+        run: |
+          set -o pipefail
+          supabase migration list --linked --output-format json > /tmp/before.txt
+          node scripts/deploy-check.mjs < /tmp/before.txt | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Deploy the Edge Functions
+        if: steps.setup.outputs.configured == 'true' && steps.tip.outputs.current == 'true'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+        # Functions go first: each is written to run on the database as it
+        # is before its migration (docs/DEPLOY.md). All of them, every time:
+        # an earlier deploy that stopped half-way, or a merge whose own
+        # commit did not touch them, must never leave an old function live
+        # beside a new database.
+        run: |
+          for fn in $FUNCTIONS; do
+            supabase functions deploy "$fn" --project-ref "$PROJECT_REF" --no-verify-jwt --use-api
+          done
+          echo "Edge Functions deployed: $FUNCTIONS" >> "$GITHUB_STEP_SUMMARY"
+      - name: Apply the database changes
+        if: steps.setup.outputs.configured == 'true' && steps.tip.outputs.current == 'true'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.DATABASE_PASSWORD }}
+        run: supabase db push --linked --yes
+      - name: Confirm the database is up to date
+        if: steps.setup.outputs.configured == 'true' && steps.tip.outputs.current == 'true'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.DATABASE_PASSWORD }}
+        run: |
+          set -o pipefail
+          supabase migration list --linked --output-format json > /tmp/after.txt
+          node scripts/deploy-check.mjs --expect-none < /tmp/after.txt | tee -a "$GITHUB_STEP_SUMMARY"

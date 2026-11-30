@@ -4,7 +4,6 @@
 // practitioner's own Anthropic key it can be rewritten in warmer words; the
 // cautions, disclosures and how the order was decided stay as written.
 // docs/MATCH_EXPLANATION.md.
-import * as Clipboard from 'expo-clipboard';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -36,6 +35,9 @@ import {
 } from './match-explanation';
 import type { ProgramScore } from './matching';
 import { aiKeysSupported, getAnthropicKey } from './outreach-api';
+import { countUse } from './usage';
+import { shareHappened } from './share-result';
+import { copyForSure } from './web-share';
 import { WEB_PAGE } from './web-layout';
 
 const COLORS = {
@@ -82,9 +84,12 @@ export default function MatchExplanationSheet({ visible, userId, profile, ranked
   explanationRef.current = explanation;
 
   // A fresh explanation each time the sheet opens.
+  const countedOpenRef = useRef(false);
   useEffect(() => {
     openingRef.current += 1;
-    if (!visible) return;
+    if (!visible) { countedOpenRef.current = false; return; }
+    // Once per open: not again if the account behind an open sheet changes.
+    if (!countedOpenRef.current) { countedOpenRef.current = true; countUse('explain_opened'); }
     const opening = openingRef.current;
     setCount(EXPLAIN_DEFAULT);
     setRewrite(null);
@@ -168,6 +173,7 @@ export default function MatchExplanationSheet({ visible, userId, profile, ranked
         return;
       }
       const result = await requestExplanationRewrite(facts, key);
+      countUse('ai_draft');
       if (opening !== openingRef.current) return;
       const made = { ...result, madeFrom: JSON.stringify(facts) };
       if (!rewriteMatches(explanationRef.current, made)) {
@@ -196,7 +202,9 @@ export default function MatchExplanationSheet({ visible, userId, profile, ranked
     if (!body) return;
     if (added) setText(body);
     try {
-      await Share.share({ message: body });
+      // Counted only when it went, not when the share sheet was closed without sending.
+      const shared = await Share.share({ message: body });
+      if (shareHappened(shared)) countUse('explain_shared');
       if (added) setMessage({ ok: true, text: 'A disclosure you removed was added back: it must go to the family.' });
     } catch {
       setMessage({ ok: false, text: 'Could not open sharing. Copy the text instead.' });
@@ -208,7 +216,9 @@ export default function MatchExplanationSheet({ visible, userId, profile, ranked
     if (!body) return;
     if (added) setText(body);
     try {
-      await Clipboard.setStringAsync(body);
+      // Counted, and shown as copied, only when it really was copied.
+      if (!(await copyForSure(body))) throw new Error('not copied');
+      countUse('explain_shared');
       setMessage({ ok: true, text: added ? 'Copied. A disclosure you removed was added back: it must go to the family.' : 'Copied.' });
     } catch {
       setMessage({ ok: false, text: 'Could not copy. Select the text and copy it instead.' });

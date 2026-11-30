@@ -215,9 +215,23 @@ export function followUpIsMine(
 // on the server (skipFollowUpsOnCaseClose in today.ts), so they are no longer
 // open. A step scheduled on the case after that is open and reminds like any
 // other: the case's status is not a filter.
+//
+// A sample follow-up (docs/SAMPLE_WORKSPACE.md) never reminds: one the server
+// marked, or one that hangs on a sample case, program or referral (a step
+// added to a sample case before the server has marked it).
 export function reminderFollowUps(input: NotificationInput, ownerId: string): FollowUp[] {
+  const sampleIds = (items: { id: string; isSample?: boolean }[] | undefined) =>
+    new Set((items || []).filter((item) => item.isSample === true).map((item) => item.id.toLowerCase()));
+  const sampleCases = sampleIds(input.cases);
+  const samplePartners = sampleIds(input.partners);
+  const onSample = (set: Set<string>, id: string | undefined) => Boolean(id) && set.has((id as string).toLowerCase());
+  const sampleReferrals = new Set((input.referrals || [])
+    .filter((referral) => referral.isSample === true || onSample(samplePartners, referral.partnerId) || onSample(sampleCases, referral.caseId))
+    .map((referral) => referral.id.toLowerCase()));
   const followUps = (input.followUps || [])
-    .filter((followUp) => followUp.status === 'open');
+    .filter((followUp) => followUp.status === 'open')
+    .filter((followUp) => followUp.isSample !== true && !onSample(sampleCases, followUp.caseId)
+      && !onSample(samplePartners, followUp.partnerId) && !onSample(sampleReferrals, followUp.referralId));
   if (input.scope === 'everyone') return followUps;
   const userId = input.userId || ownerId;
   const assigneeByCase = new Map((input.cases || []).map((record) => [record.id, record.assignedTo]));
@@ -379,7 +393,8 @@ async function replaceSchedule(input: NotificationInput, generation: number, own
     return true;
   };
 
-  const { partners } = input;
+  // No stay-in-touch reminder for a sample program.
+  const partners = input.partners.filter((partner) => partner.isSample !== true);
   // The user's own follow-ups and consult alerts come before partner cadence
   // nags: with many partners past cadence the nags alone would use up the
   // MAX_SCHEDULED slots and the user's own reminders would never be set.

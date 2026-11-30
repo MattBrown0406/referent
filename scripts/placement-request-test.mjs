@@ -23,6 +23,7 @@ import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readAppSource } from './lib/app-source.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmpDir = path.join(repoRoot, 'node_modules', '.cache', 'placement-request-test');
@@ -247,7 +248,7 @@ ok('the note warning says what to leave out', /names/.test(rules.NOTE_WARNING) &
   ok('the sheet checks the note against the label (as the label), the case title and its contacts', /placementNoteNames\(\{ caseTitle: request\.caseTitle, contactNames: request\.contactNames \}\)/.test(sheet)
     && sheet.includes('preparePlacementRequest({ criteria: request.match, admitWindow, note, names, label: request.match.clientLabel })')
     && sheet.includes('placementNoteProblem(note, names, match.clientLabel)'));
-  const app = readFileSync(path.join(repoRoot, 'App.tsx'), 'utf8');
+  const app = readAppSource();
   ok('the app hands the sheet the case\'s contact names', /contactNames: saved\.caseId \? caseContactNames\(saved\.caseId\) : \[\],/.test(app));
 }
 
@@ -527,7 +528,7 @@ function query(result) {
   ok('a replay that returns a closed, cancelled, or expired request never says "Request sent"',
     /if \(!acceptingAnswers\(view\.request, new Date\(\)\)\) \{[\s\S]{0,300}keepSendKey\(match\.id, NEW_SEND_KEY\);[\s\S]{0,200}return;\s*\}\s*onSent\(view\);/.test(sheet));
   {
-    const app = readFileSync(path.join(repoRoot, 'App.tsx'), 'utf8');
+    const app = readAppSource();
     ok('kept ids are forgotten when the account or workspace changes',
       /const resetAccountState = useCallback\(\(\) => \{\s*clearUnansweredSendKeys\(\);/.test(app) && sheet.includes('export function clearUnansweredSendKeys(): void {'));
   }
@@ -653,13 +654,13 @@ function query(result) {
   const apiSource = readFileSync(path.join(repoRoot, 'src/lib/placement-api.ts'), 'utf8');
   ok('the API writes nothing but its own RPCs', !/\.(insert|update|upsert|delete)\(/.test(apiSource) && !/match_profiles|scorecard|placement_decisions/.test(apiSource));
   ok('the API never sends criteria of its own (the server reads the saved match)', /p_criteria: null/.test(apiSource));
-  const app = readFileSync(path.join(repoRoot, 'App.tsx'), 'utf8');
+  const app = readAppSource();
   ok('the match memo still ranks through matching.ts alone', /const matches = useMemo\(\s*\(\) => rankPrograms\(draftMatchProfile, partners, scorecards, bedOptions\),\s*\[draftMatchProfile, partners, scorecards, bedOptions\],/.test(app));
   ok('both placement sheets count as open sheets', /\|\| placementSheet \|\| placementCompareId(?: \|\| [A-Za-z]+)*,\s*\);/.test(app));
   ok('the answers screen opens after the send sheet has closed', /setPlacementSheet\(null\);\s*afterSheetCloses\(\(\) => setPlacementCompareId\(requestId\)\);/.test(app));
   ok('Choose this program hands off to the existing flows', /void openMatchedReferral\(partner\.id\);/.test(app) && /void openPacketComposer\(partner, shown \?\? scoreProgram\(/.test(app));
   ok('the hand-off waits for the answers screen to close', /setPendingPlacementChoice\(null\);\s*afterSheetCloses\(\(\) => \{/.test(app));
-  ok('the Ask button saves the match first and opens only on a clear screen', /async function openPlacementSheet\(\) \{\s*const openings = screenOpenings\(\);\s*const saved = await currentOrSavedMatch\(\);\s*if \(!saved\) return;\s*if \(anySheetOpenRef\.current \|\| overlayOpen\(\) \|\| screenOpenings\(\) !== openings\) return;/.test(app));
+  ok('the Ask button needs the match\'s case, saves the match first and opens only on a clear screen', /async function openPlacementSheet\(\) \{\s*if \(!requireMatchCase\('ask'\)\) return;\s*(\/\/[^\n]*\n\s*)*if \(blockedForSample\('ask_programs', \{ \.\.\.formSampleTarget, partners: matches\.map\(\(score\) => score\.partner\) \}, sampleIdx\)\) return;\s*const openings = screenOpenings\(\);\s*const saved = await currentOrSavedMatch\(\);\s*if \(!saved\) return;\s*if \(anySheetOpenRef\.current \|\| overlayOpen\(\) \|\| screenOpenings\(\) !== openings\) return;/.test(app));
   ok('the feature hides unless the server has it', (app.match(/placementAvailable/g) || []).length >= 4 && /const placementAvailable = placement\.state\.status === 'ready';/.test(app));
   for (const file of ['src/lib/PlacementRequestSheet.tsx', 'src/lib/PlacementCompare.tsx']) {
     const source = readFileSync(path.join(repoRoot, file), 'utf8');

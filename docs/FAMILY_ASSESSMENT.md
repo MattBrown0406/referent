@@ -106,10 +106,13 @@ questions, options and stored values follow the FI form, with these changes:
 
 ## From answers to matches (2026-11-21, Matt)
 
-On a finished assessment, **See matches from these answers** opens Match
-filled in from what the family said (`src/lib/assessment-match.ts`, tests in
-`scripts/assessment-match-test.mjs`). It starts like "Find placement" (the
-case's name, the state named in the case, the plan on Benefits), then:
+On a finished assessment, **See matches from these answers** opens the
+Match screen for that case, filled in from what the family said
+(`src/lib/assessment-match.ts`, tests in
+`scripts/assessment-match-test.mjs`). Match is not a tab (2026-11-28,
+`CASE_HUB.md`): the screen says which case it is for and its Back returns to
+the case file. It starts like "Find programs" on the case (the case's name,
+the state named in the case, the plan on Benefits), then:
 
 | Field | From |
 | --- | --- |

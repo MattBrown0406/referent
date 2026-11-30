@@ -70,6 +70,16 @@ for next time. It never touches verification, matching or ranking.
 
 ## Program claims (self-serve, 20261108150000)
 
+Since 20261128130000 a program that proves an email address at the domain
+of its listing's website (a one-time code, or the link of an invitation
+ReferralFit emailed there) is approved without ReferralFit, when ReferralFit
+set or confirmed that website, and a practice can invite a partner program
+to claim its listing. Everything that cannot be proved that way still waits
+in the queue below, now with the reason and what was proved. ReferralFit is
+emailed about every automatic approval. The same screen has the staff
+actions Website confirmed, Remove this manager and Allow automatic claims
+again. The rule, the limits and the data kept: `docs/PROGRAM_INVITES.md`.
+
 A program no longer needs ReferralFit to run SQL. In the center portal a
 signed-in account searches for its listing ("Find your program": active
 program listings only, never an interventionist's or therapist's) and asks to
@@ -77,8 +87,11 @@ manage it (`request_program_claim`: its name, role, phone and a note; one
 waiting request per account, five a day). Every platform admin is emailed;
 the request waits in the app under Workspace > Program claim requests
 (`list_program_claim_requests`, admins only), which shows the requester's
-email and whether its domain matches the listing's website
-(`email_matches_website`). Approving (`decide_program_claim_request`) binds
+sign-in email, labelled "not confirmed". Until 20261128130000 it also said
+whether that email's domain matched the listing's website
+(`email_matches_website`). It no longer does: sign-in emails are not
+confirmed, so a match proved nothing and read as if it did. Green is shown
+only for an address the person proved. Approving (`decide_program_claim_request`) binds
 the account exactly as a claim code does: a `center_members` row,
 `verified_at` stamped if empty, unused codes expired; any other waiting
 request for that listing is declined. The requester is emailed the decision
@@ -136,7 +149,9 @@ that still know the word simply never receive it.
 There is **no automatic takeover**. Whenever a duplicate exists, whoever
 created or submitted it, the profile save changes nothing on that listing.
 If no workspace owns it, a claim request is filed for a platform admin
-(`approve_center_claim_request`); if another workspace owns it, the
+(`approve_center_claim_request`, which since 20261128130000 refuses a
+listing a program account already manages through `center_members`: reject
+that claim, or remove the manager first); if another workspace owns it, the
 caller's profile is saved pending with a `profile_conflict` review instead,
 because that claim could never be approved.
 

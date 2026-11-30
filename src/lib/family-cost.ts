@@ -100,11 +100,11 @@ type Need = { text: string; step: string };
 const NEED = {
   benefits: { text: 'the plan benefits (deductible, coinsurance, out-of-pocket max)', step: 'add benefits' },
   inBenefits: { text: 'the in-network benefits (deductible, coinsurance, out-of-pocket max)', step: 'add benefits' },
-  inDeductible: { text: 'the in-network deductible', step: 'add benefits' },
-  inCoinsurance: { text: 'the in-network coinsurance', step: 'add benefits' },
+  inDeductible: { text: 'the in-network deductible', step: 'add the in-network deductible' },
+  inCoinsurance: { text: 'the in-network coinsurance', step: 'add the in-network coinsurance' },
   oonKnown: { text: 'whether the plan pays anything out-of-network', step: 'add out-of-network benefits' },
-  oonDeductible: { text: 'the out-of-network deductible', step: 'add out-of-network benefits' },
-  oonCoinsurance: { text: 'the out-of-network coinsurance', step: 'add out-of-network benefits' },
+  oonDeductible: { text: 'the out-of-network deductible', step: 'add the out-of-network deductible' },
+  oonCoinsurance: { text: 'the out-of-network coinsurance', step: 'add the out-of-network coinsurance' },
   rate: { text: 'the program’s daily rate (record it on the VOB answer)', step: 'add the daily rate' },
   network: { text: 'whether this program is in-network for the plan (request a VOB)', step: 'request a VOB' },
   cash: { text: 'the program’s cash cost', step: 'add the cash cost' },
@@ -423,7 +423,11 @@ export function formatCostRange(result: Pick<FamilyCostEstimate, 'known' | 'low'
   return 'unknown';
 }
 
-/** The ranked card line: "Est. family cost (30 days): $X–$Y" or "…: unknown — add benefits". */
+/**
+ * The ranked card line: "Est. family cost (30 days): $X–$Y" or "…: unknown —
+ * add benefits". With benefits on file and one amount missing, the line names
+ * that amount ("add the in-network coinsurance"), not "add benefits" again.
+ */
 export function familyCostCardLine(result: FamilyCostEstimate): string {
   const head = `Est. family cost (${result.days} days)`;
   return result.known ? `${head}: ${formatCostRange(result)}` : `${head}: unknown — ${result.nextStep}`;

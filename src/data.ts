@@ -85,6 +85,8 @@ export type Partner = {
   /** Disclosed financial relationship with the practice. Never published to the directory; never affects ranking. */
   financialRelationship?: FinancialRelationship;
   financialRelationshipNote?: string;
+  /** A fictional sample record seeded for a new workspace (docs/SAMPLE_WORKSPACE.md). Set by the server only; never written by the app. */
+  isSample?: boolean;
 };
 
 export type Referral = {
@@ -108,6 +110,8 @@ export type Referral = {
   completedOn?: string; // YYYY-MM-DD
   stillEnrolled?: boolean | null;
   lastCheckInAt?: string; // ISO timestamptz, server-stamped by record_placement_outcome
+  /** A fictional sample record seeded for a new workspace (docs/SAMPLE_WORKSPACE.md). Set by the server only; never written by the app. */
+  isSample?: boolean;
 };
 
 export type ReferralMatch = {
@@ -130,6 +134,8 @@ export type ReferralMatch = {
   assignedPartnerId?: string;
   referralId?: string;
   caseId?: string; // v3 case-files linkage
+  /** A fictional sample record seeded for a new workspace (docs/SAMPLE_WORKSPACE.md). Set by the server only; never written by the app. */
+  isSample?: boolean;
 };
 
 export const partnerTypes: PartnerType[] = [
@@ -317,6 +323,51 @@ export const medicaidPlansByState: Record<string, string[]> = {
   WI: ['BadgerCare Plus', 'UnitedHealthcare Community Plan of Wisconsin', 'Anthem Medicaid Wisconsin', 'Chorus Community Health Plans', 'Molina Healthcare of Wisconsin', 'Security Health Plan Medicaid', 'MHS Health Wisconsin', 'Group Health Cooperative Medicaid'],
   WY: ['Wyoming Medicaid'],
 };
+
+/**
+ * The state a piece of text names: a state code as a whole word in capitals
+ * ("Henderson family, OR"), or a state's name where it reads as a place:
+ * after "in", "from", "near", "to" or a comma, or at the very end ("family
+ * in Oregon", "Portland, Oregon"). A name that is a family's or a person's
+ * name ("Washington family", "Virginia Lopez") is not a state. The longest
+ * name wins ("West Virginia", not "Virginia"). 'ANY' when it names none.
+ */
+export function stateCodeInText(text: string): string {
+  const byCode = stateOptions.find((state) => new RegExp(`\\b${state.code}\\b`).test(text));
+  if (byCode) return byCode.code;
+  const lower = text.toLowerCase();
+  const names = stateOptions.slice().sort((a, b) => b.name.length - a.name.length);
+  for (const state of names) {
+    const name = state.name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`(?:\\b(?:in|from|near|to)\\s+|,\\s*)${name}\\b|(?:^|\\s)${name}\\s*[.!]?\\s*$`).test(lower)) {
+      // "in West Virginia" must not also read as Virginia: the longer name is checked first.
+      return state.code;
+    }
+  }
+  return 'ANY';
+}
+
+/**
+ * The Directory's "Takes plan" choices: the national plans, then every other
+ * plan at least one of the practice's partners lists (a state's regional or
+ * Medicaid plan such as Regence), A to Z. A plan nobody lists would only ever
+ * filter the list to nothing.
+ */
+export function plansPartnersTake(partners: Pick<Partner, 'insurance' | 'insuranceNetworks'>[]): string[] {
+  const national = nationalInsuranceProviders.filter((plan) => plan !== 'Cash pay');
+  const listed = new Set<string>();
+  for (const partner of partners) {
+    for (const plan of [...(partner.insurance || []), ...Object.keys(partner.insuranceNetworks || {})]) {
+      if (plan && plan !== 'Cash pay' && !national.includes(plan)) listed.add(plan);
+    }
+  }
+  return [...national, ...[...listed].sort((a, b) => a.localeCompare(b))];
+}
+
+/** "1 case", "3 cases": a count with its word, never "1 cases". */
+export function countOf(count: number, one: string, many = `${one}s`): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
 
 export function insuranceProvidersForState(stateCode: string) {
   const medicaid = stateCode === 'ANY' ? [] : medicaidPlansByState[stateCode] || [];

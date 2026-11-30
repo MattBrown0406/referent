@@ -16,7 +16,6 @@ import {
   View,
 } from 'react-native';
 
-import * as Clipboard from 'expo-clipboard';
 
 import {
   acceptWorkspaceInvite,
@@ -36,6 +35,10 @@ import { fetchIsPlatformAdmin, fetchOrgDirectoryProfile, fetchPendingDirectorySu
 import DirectoryReviewQueue from './DirectoryReviewQueue';
 import CredentialReviewQueue from './CredentialReviewQueue';
 import ClaimRequestQueue from './ClaimRequestQueue';
+import UsagePanel, { usageAvailable } from './UsagePanel';
+import { countUse } from './usage';
+import { shareHappened } from './share-result';
+import { copyForSure } from './web-share';
 import CoachingCard from './CoachingCard';
 import { isIndividualProfessional } from './directory-submission';
 import { fetchProgramClaimRequests } from './claim-requests';
@@ -157,6 +160,10 @@ export default function WorkspaceScreen({ visible, userId, entitlements, onClose
   // admin, or the server has no claim requests yet).
   const [pendingClaims, setPendingClaims] = useState<number | null>(null);
   const [claimReviewOpen, setClaimReviewOpen] = useState(false);
+  // Usage counts (docs/USAGE_COUNTS.md): which practices are active and what
+  // they use. Shown to platform admins only, on a server that has the counts.
+  const [usageShown, setUsageShown] = useState(false);
+  const [usageOpen, setUsageOpen] = useState(false);
   // "Notify me about..." (server-sent push). null while loading; available
   // false when the server does not have push yet, in which case the card
   // explains instead of offering switches.
@@ -226,12 +233,20 @@ export default function WorkspaceScreen({ visible, userId, entitlements, onClose
     } catch {
       setPendingClaims(null);
     }
+    // Display-only too: the usage functions refuse anyone who is not staff.
+    setUsageShown(admin ? await usageAvailable() : false);
   }, [userId]);
 
   useEffect(() => {
     if (visible) void load();
-    else { setReviewOpen(false); setCredentialReviewOpen(false); setClaimReviewOpen(false); }
+    else { setReviewOpen(false); setCredentialReviewOpen(false); setClaimReviewOpen(false); setUsageOpen(false); }
   }, [visible, load]);
+
+  // Staff only: the Usage card never carries over to another account.
+  useEffect(() => {
+    setUsageShown(false);
+    setUsageOpen(false);
+  }, [userId]);
 
   // The screen stays mounted while hidden, and the lock can change outside
   // it: a passcode set in Settings makes it available; one removed turns it
@@ -339,7 +354,9 @@ export default function WorkspaceScreen({ visible, userId, entitlements, onClose
   function copyIntakeLink() {
     if (!intakeUrl) return;
     void run(async () => {
-      await Clipboard.setStringAsync(intakeUrl);
+      // Counted, and shown as copied, only when the link really was copied.
+      if (!(await copyForSure(intakeUrl))) throw new Error('The link was not copied. Try again.');
+      countUse('intake_link_shared');
       setLinkCopied(true);
       setTimeout(() => setLinkCopied(false), 2500);
     }, 'Could not copy the link');
@@ -348,7 +365,10 @@ export default function WorkspaceScreen({ visible, userId, entitlements, onClose
   function shareIntakeLink() {
     if (!intakeUrl || !workspace) return;
     void run(async () => {
-      await Share.share({ message: intakeShareMessage(workspace.name, intakeUrl), url: intakeUrl }).catch(() => undefined);
+      // Counted only when it went: not when the share sheet was closed
+      // without sending, and not when it could not open.
+      const shared = await Share.share({ message: intakeShareMessage(workspace.name, intakeUrl), url: intakeUrl }).catch(() => null);
+      if (shareHappened(shared)) countUse('intake_link_shared');
     }, 'Could not share the link');
   }
 
@@ -533,6 +553,8 @@ export default function WorkspaceScreen({ visible, userId, entitlements, onClose
           <CredentialReviewQueue onBack={() => setCredentialReviewOpen(false)} onCountChange={setPendingCredentials} />
         ) : claimReviewOpen && pendingClaims !== null ? (
           <ClaimRequestQueue onBack={() => setClaimReviewOpen(false)} onCountChange={setPendingClaims} />
+        ) : usageOpen && usageShown ? (
+          <UsagePanel onBack={() => setUsageOpen(false)} />
         ) : (
         <>
         <View style={styles.header}>
@@ -912,6 +934,17 @@ export default function WorkspaceScreen({ visible, userId, entitlements, onClose
                 </View>
                 <TouchableOpacity accessibilityRole="button" onPress={() => setCredentialReviewOpen(true)} style={styles.primaryButton}>
                   <Text style={styles.primaryButtonText}>Review credentials</Text>
+                </TouchableOpacity>
+                <Text style={styles.helpText}>Only ReferralFit platform admins see this card.</Text>
+              </View>
+            ) : null}
+
+            {usageShown ? (
+              <View style={styles.card}>
+                <Text style={styles.cardLabel}>Usage</Text>
+                <Text style={styles.memberRole}>Which practices are active and what they use. Counts only.</Text>
+                <TouchableOpacity accessibilityRole="button" onPress={() => setUsageOpen(true)} style={styles.primaryButton}>
+                  <Text style={styles.primaryButtonText}>See usage</Text>
                 </TouchableOpacity>
                 <Text style={styles.helpText}>Only ReferralFit platform admins see this card.</Text>
               </View>

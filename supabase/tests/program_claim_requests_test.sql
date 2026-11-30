@@ -79,14 +79,19 @@ SELECT throws_ok($$ SELECT * FROM public.list_program_claim_requests() $$, '4250
 RESET ROLE;
 SELECT set_config('request.jwt.claim.sub', 'a1000000-0000-0000-0000-0000000000c9', true);
 SET LOCAL ROLE authenticated;
-SELECT is((SELECT string_agg(requester_email || ':' || email_matches_website, ',' ORDER BY requester_email) FROM public.list_program_claim_requests()),
-  'admissions@juniperridge.example:true,someone@gmail.example:false',
-  'the admin sees both waiting requests, with whether each email matches the program''s website');
+-- Since 20261128130000 the queue no longer says whether the sign-in email
+-- matches the website: that email is not confirmed, so a match proved
+-- nothing. It says what was proved (here, nothing).
+-- (The column stays for App Store builds 1.2 and 1.4.0, always false.)
+SELECT is((SELECT string_agg(requester_email || ':' || verified_by || ':' || email_matches_website, ',' ORDER BY requester_email)
+             FROM public.list_program_claim_requests() q),
+  'admissions@juniperridge.example::false,someone@gmail.example::false',
+  'the admin sees both waiting requests, and a sign-in email at the program''s domain is not shown as a match');
 SELECT set_config('test.req_p1', (SELECT id::text FROM public.list_program_claim_requests() WHERE requester_email LIKE 'admissions%'), true);
 SELECT set_config('test.req_p2', (SELECT id::text FROM public.list_program_claim_requests() WHERE requester_email LIKE 'someone%'), true);
 RESET ROLE;
 
--- The claim email ReferralFit gets names the listing and the match.
+-- The claim email ReferralFit gets names the listing.
 SET LOCAL ROLE service_role;
 CREATE TEMP TABLE admin_mail ON COMMIT DROP AS SELECT * FROM public.email_outbox_claim(10);
 RESET ROLE;

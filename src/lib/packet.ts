@@ -171,7 +171,7 @@ export function buildPacket(
   const rationaleLines = audience === 'partner' && levelOfCareLines.length ? ['', ...levelOfCareLines] : [];
 
   const partnerLead = [
-    `Looking for placement for ${matchProfile.clientLabel}. Details below — does this look like a fit for your program?`,
+    `Looking for placement for ${matchProfile.clientLabel.replace(/\.+$/, '')}. Details below — does this look like a fit for your program?`,
     '',
   ];
 

@@ -1,5 +1,6 @@
 // Day review: paste notes from the day (a recorder's summary from Fieldy or
-// Plaud, call notes, text shared from another app, a voice note), and
+// Plaud, call notes, text shared from another app, a voice note, a
+// transcript or recording file from any recorder: "Add a conversation"), and
 // ReferralFit lists what belongs in it: new leads,
 // case and partner notes, follow-ups, referrals, new partners. Each row is
 // matched to a case or partner on this phone; nothing is saved until the
@@ -12,6 +13,7 @@ import {
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
+  Linking,
   Modal,
   Platform,
   SafeAreaView,
@@ -97,9 +99,19 @@ import { licenseConcernAlert, licenseOverrideNote, type LicenseConcern } from '.
 import { aiKeysSupported, getAnthropicKey } from './outreach-api';
 import { directoryIndex, IMPORT_TYPES, type DirectoryIndex, type ImportType } from './partner-import';
 import { appendToNotes, REVIEW_TEXT_MAX, sharedNoteMessage, type SharedNote } from './share-intake';
+import { withoutSamples } from './sample-data';
 import { shareToAppSupported } from './share-receiver';
 import type { FollowUp } from './store';
+import { countUse } from './usage';
 import { useVoiceNote } from './voice-note';
+import { prepareRecordingTranscription, recordingsOnDevice, recordingsSupported, transcribeRecording, type Transcription } from './audio-transcribe';
+import {
+  copyRecordingForReading, discardCopy, discardFile, filePickingSupported, kindOf, pickConversationFile, readTranscriptFile,
+  type ConversationFile,
+} from './conversation-file';
+import {
+  fileLabel, fileTooLarge, partFits, partForBox, partInBoxMessage, splitTranscript, unreadableFileMessage, type ImportQueue,
+} from './conversation-import';
 import { IS_WEB, WEB_PAGE } from './web-layout';
 
 const COLORS = {
@@ -183,9 +195,17 @@ const SWITCH_LABEL: Partial<Record<ReviewRow['kind'], string>> = {
 };
 
 export default function DayReviewSheet({
-  visible, userId, cases, contacts, partners, followUps, referrals, directoryEntitled, leadResponseMinutes, licenseConcernFor, onClose, onSaved,
+  visible, userId, cases: allCases, contacts: allContacts, partners: allPartners, followUps: allFollowUps, referrals: allReferrals,
+  directoryEntitled, leadResponseMinutes, licenseConcernFor, onClose, onSaved,
   startWithRecorder = null, onRecordersChanged, incomingShare = null, onIncomingShareTaken,
 }: Props) {
+  // Sample rows (docs/SAMPLE_WORKSPACE.md) are never offered here: what was
+  // said about a real family must not be saved on a sample case or program,
+  // where "Remove sample data" would delete it.
+  const { cases = [], contacts = [], partners = [], followUps = [], referrals = [] } = useMemo(
+    () => withoutSamples({ cases: allCases, contacts: allContacts, partners: allPartners, followUps: allFollowUps, referrals: allReferrals }),
+    [allCases, allContacts, allPartners, allFollowUps, allReferrals],
+  );
   const [phase, setPhase] = useState<Phase>('paste');
   const [notes, setNotes] = useState('');
   const [rows, setRows] = useState<ReviewRow[]>([]);
@@ -254,7 +274,24 @@ export default function DayReviewSheet({
     },
     onNotice: (text, ok) => setMessage({ ok, text }),
   });
-  const voiceActive = voice.state !== 'idle';
+  // A file being read (a recording being turned into text, which can take minutes).
+  const [importing, setImporting] = useState<{ name: string; audio: boolean; words: number; stopping: boolean } | null>(null);
+  const transcriptionRef = useRef<Transcription | null>(null);
+  // Which reading is current: bumped when one is dropped, so a reading that
+  // finishes after it was stopped (or the sheet closed) changes nothing.
+  const importIdRef = useRef(0);
+  // Stop tapped before the reading had started (still asking or copying): it stops as soon as it starts.
+  const stopRequestedRef = useRef(false);
+  // The file chooser is open: a second tap does nothing.
+  const pickingRef = useRef(false);
+  // A long transcript's parts still to go into the box (one review reads one part).
+  const [importQueue, setImportQueue] = useState<ImportQueue | null>(null);
+  const importQueueRef = useRef<ImportQueue | null>(null);
+  // The last part put in the box, as put: "Read part 2" replaces it only when it is still unchanged there.
+  const lastPartRef = useRef('');
+  const voiceOn = voice.state !== 'idle';
+  // Something is writing to the box (a voice note, or a file being read): the box and Find wait.
+  const voiceActive = voiceOn || importing !== null;
   const setRecorder = (id: RecorderId, value: RecorderState | ((current: RecorderState) => RecorderState)) =>
     setRecorders((current) => ({ ...current, [id]: typeof value === 'function' ? value(current[id]) : value }));
 
@@ -290,6 +327,7 @@ export default function DayReviewSheet({
     openingRef.current += 1;
     clearReview();
     voice.cancel();
+    dropImport();
     setOpenReady(false);
     if (!visible) return;
     setToday(localDay());
@@ -398,7 +436,20 @@ export default function DayReviewSheet({
     openingRef.current += 1;
     clearReview();
     voice.cancel();
+    dropImport();
     onClose();
+  }
+
+  // Nothing of a file is kept once the sheet closes: a recording being read stops, its parts go.
+  function dropImport() {
+    importIdRef.current += 1;
+    stopRequestedRef.current = false;
+    transcriptionRef.current?.cancel();
+    transcriptionRef.current = null;
+    setImporting(null);
+    importQueueRef.current = null;
+    setImportQueue(null);
+    lastPartRef.current = '';
   }
 
   // Text shared from another app: into the box, below what is there, never
@@ -416,6 +467,17 @@ export default function DayReviewSheet({
     }
     if (phase !== 'paste' && phase !== 'done') return;
     takenShareRef.current = incomingShare.id;
+    if (incomingShare.file) {
+      // A transcript or recording shared from another app: read like a chosen file.
+      onIncomingShareTaken?.(incomingShare.id);
+      if (phase === 'done') {
+        settleRecordings(saved, rows);
+        openingRef.current += 1;
+        clearReview();
+      }
+      void importFile({ ...incomingShare.file, owned: true }, phase === 'done' ? '' : notes);
+      return;
+    }
     let before = notes;
     if (phase === 'done') {
       // Everything from that review is saved: a new review for what was shared.
@@ -443,8 +505,34 @@ export default function DayReviewSheet({
     void voice.start(REVIEW_TEXT_MAX - (base ? base.length + 2 : 0));
   }
 
-  function close() {
+  // `importStopped`: "Stop and close" already stopped the reading (this
+  // close may be an older render's, where it still shows as running).
+  function close(partsAsked = false, importStopped = false) {
     if (phase === 'saving') return;
+    if (importing && !importStopped) {
+      Alert.alert(
+        importing.audio ? 'Stop turning the recording into text?' : 'Stop reading the file?',
+        'Closing stops it. Nothing from the file is kept.',
+        [
+          { text: 'Keep going', style: 'cancel' },
+          { text: 'Stop and close', style: 'destructive', onPress: () => { dropImport(); close(true, true); } },
+        ],
+      );
+      return;
+    }
+    const partsLeft = importQueueRef.current ? importQueueRef.current.parts.length - importQueueRef.current.next : 0;
+    if (partsLeft > 0 && !partsAsked) {
+      const queue = importQueueRef.current!;
+      Alert.alert(
+        `${partsLeft} ${partsLeft === 1 ? 'part' : 'parts'} of ${fileLabel(queue.name)} not read`,
+        'Closing leaves the rest of the file out. You can choose it again later.',
+        [
+          { text: 'Keep reviewing', style: 'cancel' },
+          { text: 'Close', onPress: () => close(true) },
+        ],
+      );
+      return;
+    }
     // What a voice note has heard so far is in the box; the box's own question below covers it.
     if (voiceActive) voice.cancel();
     // A read or a review can be stopped (what comes back late is ignored);
@@ -504,6 +592,166 @@ export default function DayReviewSheet({
         { text: 'Discard', style: 'destructive', onPress: () => finish() },
       ],
     );
+  }
+
+  // ─── Add a conversation (a transcript or recording file) ────────────────
+
+  async function chooseFile() {
+    if (busy || voiceActive || pickingRef.current) return;
+    // On the iPhone one chooser at a time. On the web the chooser settles an
+    // earlier one itself (a browser that never says it was cancelled would
+    // otherwise leave this held for good).
+    pickingRef.current = Platform.OS !== 'web';
+    let file: ConversationFile | null = null;
+    try {
+      file = await pickConversationFile();
+    } catch {
+      setMessage({ ok: false, text: 'The file could not be opened. Try again.' });
+      return;
+    } finally {
+      pickingRef.current = false;
+    }
+    if (!file) return;
+    void importFile(file, notes);
+  }
+
+  // Reads the file into parts and puts the first in the box (below `before`,
+  // what the box held). Every copy is deleted once read.
+  async function importFile(file: ConversationFile, before: string) {
+    const opening = openingRef.current;
+    const importId = ++importIdRef.current;
+    stopRequestedRef.current = false;
+    // Still this reading, in this opening of the sheet.
+    const current = () => opening === openingRef.current && importId === importIdRef.current;
+    const kind = kindOf(file);
+    if (!kind) { void discardFile(file); setMessage({ ok: false, text: unreadableFileMessage(file.name) }); return; }
+    if (kind === 'audio' && !recordingsSupported) {
+      void discardFile(file);
+      setMessage({ ok: false, text: 'A recording is turned into text in the ReferralFit app on your iPhone. Here, choose its transcript (.txt, .docx, .vtt or .srt) from your recorder\'s app.' });
+      return;
+    }
+    if (fileTooLarge(kind, file.size)) {
+      void discardFile(file);
+      setMessage({ ok: false, text: kind === 'audio' ? 'That recording is too long to read here (over 300 MB). Export its transcript from your recorder\'s app instead.' : 'That file is too large to read here. Export a shorter transcript (a day or a call at a time).' });
+      return;
+    }
+    const name = file.name || 'the file';
+    setImporting({ name: fileLabel(name), audio: kind === 'audio', words: 0, stopping: false });
+    setMessage(kind === 'audio'
+      ? { ok: true, text: 'Turning the recording into text on this iPhone. Keep ReferralFit open: a long recording can take several minutes. The sound never leaves this phone.' }
+      : null);
+    let text = '';
+    let notice: string | null = null;
+    let copy: string | null = null;
+    let failed: string | null = null;
+    try {
+      if (kind === 'audio') {
+        const problem = await prepareRecordingTranscription();
+        if (problem === 'not-allowed') {
+          failed = 'ReferralFit needs speech recognition to turn a recording into text. Turn it on in Settings > Apps > ReferralFit.';
+          if (current()) {
+            Alert.alert('Turn on speech recognition', 'ReferralFit needs speech recognition to turn a recording into text on this iPhone. Turn it on in Settings > Apps > ReferralFit.', [
+              { text: 'Not now', style: 'cancel' },
+              { text: 'Open Settings', onPress: () => { void Linking.openSettings().catch(() => undefined); } },
+            ]);
+          }
+        } else if (problem === 'not-on-device') {
+          failed = 'This iPhone cannot turn a recording into text on the phone (and a family conversation is not sent to Apple to do it). Export the transcript from your recorder\'s app, and choose that file.';
+        } else if (problem) {
+          failed = 'Turning recordings into text is not available on this iPhone right now. Check that Dictation is on in Settings > General > Keyboard, or choose the transcript instead.';
+        } else {
+          copy = await copyRecordingForReading(file);
+          if (!current()) return;
+          const job = transcribeRecording(copy, (soFar) => {
+            if (!current()) return;
+            const words = soFar ? soFar.split(/\s+/).length : 0;
+            setImporting((current) => (current ? { ...current, words } : current));
+          });
+          transcriptionRef.current = job;
+          if (stopRequestedRef.current) job.stop();
+          const outcome = await job.done;
+          if (transcriptionRef.current === job) transcriptionRef.current = null;
+          text = outcome.text;
+          notice = outcome.notice;
+          if (outcome.ending === 'failed' && !outcome.text) failed = outcome.notice ?? 'The recording could not be turned into text.';
+        }
+      } else {
+        text = await readTranscriptFile(file, kind);
+      }
+    } catch {
+      failed = kind === 'audio'
+        ? 'The recording could not be read. Export it as .m4a or .mp3 (or export the transcript) and choose that.'
+        : kind === 'docx'
+          ? 'That Word file could not be read. Save it again as .docx (or .txt) and choose it.'
+          : 'That file could not be read. Export the transcript again as text (.txt) and choose it.';
+    } finally {
+      void discardCopy(copy);
+      void discardFile(file);
+      if (current()) setImporting(null);
+    }
+    if (!current()) return;
+    if (failed) { setMessage({ ok: false, text: failed }); return; }
+    if (text.trim().length < 20) {
+      setMessage({ ok: false, text: kind === 'audio'
+        ? (stopRequestedRef.current ? 'Stopped before any words were turned into text.' : notice && notice !== 'Stopped. What was turned into text so far is in the box.' ? notice : 'No words were found in this recording.')
+        : 'No words were found in this file. Check that it is the transcript, not just a summary title.' });
+      return;
+    }
+    const { parts, left } = splitTranscript(text);
+    countUse('conversation_file');
+    placePart({ id: newUuid(), name, parts, next: 0, left, fromAudio: kind === 'audio' }, before, notice);
+  }
+
+  // The queue's next part into the box: in place of the last part when that is
+  // still there unchanged, else below what is there when it fits; otherwise it
+  // waits, and the sheet says why.
+  function placePart(queue: ImportQueue, current: string, notice: string | null = null) {
+    const index = queue.next;
+    const part = partForBox(queue.name, queue.parts, index);
+    const replace = !current.trim() || (index > 0 && Boolean(lastPartRef.current) && current.trim() === lastPartRef.current.trim());
+    if (!replace && !partFits(current, part)) {
+      importQueueRef.current = queue;
+      setImportQueue(queue);
+      setMessage({ ok: false, text: `${queue.parts.length > 1 ? `Part ${index + 1} of ${fileLabel(queue.name)} is` : `${fileLabel(queue.name)} is`} ready, but the box already holds notes that leave no room for it. Review those first (or tap Clear), then tap "${partButtonLabel(queue)}".` });
+      return;
+    }
+    setNotes(replace ? part : appendToNotes(current, part));
+    lastPartRef.current = part;
+    const advanced = { ...queue, next: index + 1 };
+    const remaining = advanced.next < advanced.parts.length ? advanced : null;
+    importQueueRef.current = remaining;
+    setImportQueue(remaining);
+    setMessage({ ok: true, text: [notice, partInBoxMessage(queue, index, { appended: !replace })].filter(Boolean).join(' ') });
+  }
+
+  function partButtonLabel(queue: ImportQueue): string {
+    return queue.parts.length > 1 ? `Read part ${queue.next + 1} of ${queue.parts.length}` : 'Put the transcript in the box';
+  }
+
+  // "Read part N": after a review, a new review of it; on the notes, in the box.
+  function readNextPart() {
+    const queue = importQueueRef.current;
+    if (!queue || queue.next >= queue.parts.length || busy || voiceActive) return;
+    if (phase === 'done' || phase === 'review') {
+      settleRecordings(saved, rows);
+      openingRef.current += 1;
+      clearReview();
+      placePart(queue, '');
+      return;
+    }
+    const previous = lastPartRef.current;
+    if (queue.next > 0 && previous && notes.trim() === previous.trim()) {
+      Alert.alert(
+        `Replace part ${queue.next} with part ${queue.next + 1}?`,
+        `Part ${queue.next} is still in the box. If you have not tapped Find what's in it for it yet, do that first.`,
+        [
+          { text: `Keep part ${queue.next}`, style: 'cancel' },
+          { text: 'Replace', onPress: () => placePart(queue, notes) },
+        ],
+      );
+      return;
+    }
+    placePart(queue, notes);
   }
 
   async function pasteFromClipboard() {
@@ -617,6 +865,8 @@ export default function DayReviewSheet({
         if (!narrowed) throw failure;
         answer = narrowed;
       }
+      // Once per Find: the first read came back, or a narrowed retry did.
+      countUse('day_review_run');
       if (opening !== openingRef.current) return;
       // Several recordings that held more than one review can list: the older
       // half is read again on its own (a few extra reads at most, down to
@@ -801,6 +1051,7 @@ export default function DayReviewSheet({
     setMessage(null);
     try {
       const status = await connectRecorder(recorder, userId, options);
+      countUse('recorder_connected');
       if (opening !== openingRef.current) return;
       setRecorder(recorder.id, { state: 'on', email: status.email });
       onRecordersChanged?.();
@@ -1087,6 +1338,7 @@ export default function DayReviewSheet({
       savingRef.current = false;
     }
     if (any) onSaved();
+    if (any) countUse('day_review_approved');
     settleRecordings(results, rows);
     if (opening !== openingRef.current) return;
     setSaved(results);
@@ -1495,6 +1747,12 @@ export default function DayReviewSheet({
       <Text style={styles.secondaryButtonText}>{nextLabel}</Text>
     </TouchableOpacity>
   ) : null;
+  // A long transcript's next part, once this review is done with (as the recorder's next read).
+  const nextPartButton = importQueue && (phase === 'done' || (phase === 'review' && allDecided)) ? (
+    <TouchableOpacity accessibilityRole="button" onPress={readNextPart} style={[styles.secondaryButton, styles.nextButton]}>
+      <Text style={styles.secondaryButtonText}>{partButtonLabel(importQueue)}</Text>
+    </TouchableOpacity>
+  ) : null;
   // After a failed recorder read: let its recordings go.
   const unread = failedRead && phase === 'paste' ? recorderReadRef.current : null;
 
@@ -1502,8 +1760,10 @@ export default function DayReviewSheet({
     <View>
       <Text style={styles.intro}>
         {shareToAppSupported || voice.supported
-          ? 'Paste notes from your day, share them here from another app (a text thread, an email, a Voice Memos transcript, a note), or record a voice note after a call. ReferralFit finds new leads, notes, follow-ups and referrals, and you approve each one before anything is saved.'
-          : 'Paste notes from your day: a summary from Fieldy or Plaud, or your own call notes. ReferralFit finds new leads, notes, follow-ups and referrals, and you approve each one before anything is saved.'}
+          ? 'Paste notes from your day, choose a transcript or recording from any recorder, share them here from another app (a text thread, an email, a note), or record a voice note after a call. ReferralFit finds new leads, notes, follow-ups and referrals, and you approve each one before anything is saved.'
+          : filePickingSupported
+            ? 'Paste notes from your day (a summary from Fieldy or Plaud, or your own call notes), or choose a transcript file from any recorder. ReferralFit finds new leads, notes, follow-ups and referrals, and you approve each one before anything is saved.'
+            : 'Paste notes from your day: a summary from Fieldy or Plaud, or your own call notes. ReferralFit finds new leads, notes, follow-ups and referrals, and you approve each one before anything is saved.'}
       </Text>
       {fieldySupported || IS_WEB ? RECORDERS.map((recorder) => {
         const status = recorders[recorder.id];
@@ -1597,8 +1857,19 @@ export default function DayReviewSheet({
         <TouchableOpacity accessibilityRole="button" disabled={busy || voiceActive} onPress={() => { void pasteFromClipboard(); }} style={[styles.secondaryButton, voiceActive && styles.off]}>
           <Text style={styles.secondaryButtonText}>Paste</Text>
         </TouchableOpacity>
-        {voice.supported ? (
-          voiceActive ? (
+        {filePickingSupported && !voiceOn ? (
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Choose a file: a transcript or a recording from any recorder"
+            disabled={busy || voiceActive}
+            onPress={() => { void chooseFile(); }}
+            style={[styles.secondaryButton, (busy || voiceActive) && styles.off]}
+          >
+            <Text style={styles.secondaryButtonText}>Choose a file</Text>
+          </TouchableOpacity>
+        ) : null}
+        {voice.supported && !importing ? (
+          voiceOn ? (
             <TouchableOpacity
               accessibilityRole="button"
               accessibilityLabel="Stop the voice note"
@@ -1623,6 +1894,52 @@ export default function DayReviewSheet({
           </TouchableOpacity>
         ) : null}
       </View>
+      {importing ? (
+        <View style={styles.importRow} accessibilityLiveRegion="polite">
+          <ActivityIndicator color={COLORS.forest} accessibilityLabel={importing.audio ? 'Turning the recording into text' : 'Reading the file'} />
+          <Text style={[styles.listening, styles.importText]}>
+            {importing.audio
+              ? importing.stopping
+                ? 'Stopping…'
+                : `Turning ${importing.name} into text on this iPhone${importing.words ? ` · ${importing.words.toLocaleString('en-US')} words so far` : ''}…`
+              : `Reading ${importing.name}…`}
+          </Text>
+          {importing.audio && !importing.stopping ? (
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Stop and keep what is turned into text so far"
+              onPress={() => {
+                setImporting((current) => (current ? { ...current, stopping: true } : current));
+                stopRequestedRef.current = true;
+                transcriptionRef.current?.stop();
+              }}
+              style={[styles.secondaryButton, styles.stopButton]}
+            >
+              <Text style={[styles.secondaryButtonText, styles.stopButtonText]}>Stop</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      ) : null}
+      {importQueue && !importing ? (
+        <View style={styles.fieldyCard}>
+          <Text style={styles.label}>{fileLabel(importQueue.name).toUpperCase()}</Text>
+          <Text style={styles.hint}>
+            {importQueue.parts.length > 1
+              ? `Part ${importQueue.next + 1} of ${importQueue.parts.length} is waiting. One review reads one part; review the part in the box first.`
+              : 'The transcript is waiting for room in the box.'}
+          </Text>
+          <TouchableOpacity accessibilityRole="button" disabled={busy || voiceActive} onPress={readNextPart} style={[styles.secondaryButton, styles.nextButton, (busy || voiceActive) && styles.off]}>
+            <Text style={styles.secondaryButtonText}>{partButtonLabel(importQueue)}</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+      {filePickingSupported && !voiceActive && !notes.trim() ? (
+        <Text style={styles.hint}>
+          {recordingsSupported
+            ? `Choose a file: a transcript from any recorder or meeting app (.txt, .docx, .vtt, .srt, .json), or a recording (.m4a, .mp3, .wav). ${recordingsOnDevice() ? 'A recording is turned into text on this iPhone; the sound never leaves it.' : 'This iPhone cannot turn a recording into text on the phone, so choose its transcript.'}`
+            : 'Choose a file: a transcript from any recorder or meeting app (.txt, .docx, .vtt, .srt, .json). Recordings are turned into text in the iPhone app.'}
+        </Text>
+      ) : null}
       {voice.supported && !voiceActive ? (
         <Text style={styles.hint}>
           Voice note: right after a call, say what happened and it is typed into the box for you to check. {voice.onDevice ? 'Your voice stays on this phone.' : 'Apple turns your voice into text; the sound is not saved.'}
@@ -1655,10 +1972,10 @@ export default function DayReviewSheet({
   );
 
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={close}>
+    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => close()}>
       <SafeAreaView style={styles.page}>
         <View style={styles.header}>
-          <TouchableOpacity accessibilityRole="button" accessibilityLabel={phase === 'done' ? 'Done' : 'Close review'} disabled={phase === 'saving'} onPress={close} style={styles.headerButton}>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel={phase === 'done' ? 'Done' : 'Close review'} disabled={phase === 'saving'} onPress={() => close()} style={styles.headerButton}>
             <Text style={[styles.headerButtonText, phase === 'saving' && styles.off]}>{phase === 'done' ? 'Done' : 'Cancel'}</Text>
           </TouchableOpacity>
           <Text style={styles.headerTitle} accessibilityRole="header">Review notes</Text>
@@ -1707,13 +2024,15 @@ export default function DayReviewSheet({
               </TouchableOpacity>
             ) : phase === 'done' ? (
               <>
+                {nextPartButton}
                 {nextButton}
-                <TouchableOpacity accessibilityRole="button" onPress={close} style={styles.primaryButton}>
+                <TouchableOpacity accessibilityRole="button" onPress={() => close()} style={styles.primaryButton}>
                   <Text style={styles.primaryButtonText}>Done</Text>
                 </TouchableOpacity>
               </>
             ) : (
               <>
+                {nextPartButton}
                 {nextButton}
                 {waiting ? <Text style={styles.footerHint}>{waiting} {waiting === 1 ? 'needs' : 'need'} a choice before {waiting === 1 ? 'it' : 'they'} can be saved.</Text> : null}
                 <TouchableOpacity
@@ -1748,6 +2067,8 @@ const styles = StyleSheet.create({
   hint: { fontSize: 12, lineHeight: 17, color: COLORS.muted, marginTop: 4 },
   label: { fontSize: 11, fontWeight: '800', letterSpacing: 0.8, color: COLORS.muted, marginTop: 14, marginBottom: 8 },
   sourceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 14 },
+  importRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginTop: 12 },
+  importText: { flex: 1, minWidth: 160, marginTop: 0 },
   newCaseForm: { gap: 8, marginTop: 8 },
   reminderRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   notice: { backgroundColor: COLORS.coralPale, borderRadius: 12, padding: 12, marginTop: 12 },

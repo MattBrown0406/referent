@@ -231,6 +231,15 @@ function nameFound(plain: string, names: readonly string[], label: string | null
   return found.sort(byCodePoint)[0] ?? null;
 }
 
+// True when a match's client label carries a name from its case: a name word
+// of the case title or of a contact's name, as a whole word ("Marlow family"
+// on the Marlow case; "M.F." does not). The label is printed in the packet,
+// so the composer reminds the practitioner before it goes out.
+export function labelCarriesCaseName(label: string | null | undefined, caseNames: readonly string[]): boolean {
+  if (!label || !caseNames.length) return false;
+  return nameFound(fold(label), caseNames, null) !== null;
+}
+
 // null when the text is fine; otherwise a short, plain message saying what
 // to take out. `names` are the case's own title and contact names; `label`
 // is the match's client label (its initials count too). Whole words are

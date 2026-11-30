@@ -10,6 +10,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readAppSource } from './lib/app-source.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmpDir = path.join(repoRoot, 'node_modules', '.cache', 'fieldy-test');
@@ -264,7 +265,7 @@ check(() => {
 // ─── Wiring ────────────────────────────────────────────────────────────────
 const api = read('src/lib/fieldy-api.ts');
 const sheet = read('src/lib/DayReviewSheet.tsx');
-const app = read('App.tsx');
+const app = readAppSource();
 const appJson = JSON.parse(read('app.json'));
 check(() => {
   assert.match(api, /keychainAccessible: SecureStore\.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY/, 'the sign-in stays on this phone, never synced or backed up');
@@ -310,7 +311,7 @@ check(() => {
   assert.match(sheet, /if \(results\[row\.key\]\?\.saved === true\) return true;\s*if \(row\.include\) return false;\s*return switchedOffRef\.current\.has\(row\.key\) \|\| row\.found\.verified/,
     'an item is decided when saved, switched off by the practitioner, or off for a reason the app gave; one off only because it could not be checked is not');
   assert.match(sheet, /switchedOffRef\.current = new Set\(\);\s*setSaved\(\{\}\);/, 'what was switched off in an earlier review is not this one\'s');
-  assert.match(sheet, /phase === 'done' \? \(\s*<>\s*\{nextButton\}\s*<TouchableOpacity accessibilityRole="button" onPress=\{close\}/, 'the Done button asks about undecided recordings too');
+  assert.match(sheet, /phase === 'done' \? \(\s*<>\s*\{nextPartButton\}\s*\{nextButton\}\s*<TouchableOpacity accessibilityRole="button" onPress=\{\(\) => close\(\)\}/, 'the Done button asks about undecided recordings too');
   assert.match(sheet, /\.\.\.\(phase === 'done' \? \[\] : \[\{ text: 'Keep reviewing'/, 'with everything saved there is no "Keep reviewing" to go back to');
   assert.match(sheet, /\{ text: 'Read again next time', onPress: \(\) => finish\(holdAll\) \}/, 'an undecided item from no one recording holds them all when read again');
   assert.match(sheet, /for \(const fingerprint of before\) savedSignaturesRef\.current\.add\(fingerprint\);/, 'a recording read again knows what was saved from it');

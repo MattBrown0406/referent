@@ -1,0 +1,37 @@
+import { KeyboardAvoidingView, Modal, Platform, SafeAreaView, ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import { TouchKind } from '../../lib/store';
+import { styles } from '../styles';
+import { AppIcon } from '../components/AppIcon';
+import { FormField } from '../components/FormField';
+import { Pill } from '../components/Pill';
+import type { AppModel } from '../useAppModel';
+
+export function LogTouchModal({ app }: { app: AppModel }) {
+  const { touchPartner, setTouchPartner, touchKind, setTouchKind, touchNote, setTouchNote, saveTouch } = app;
+  if (!touchPartner) return null;
+  return (
+    <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setTouchPartner(null)}>
+      <SafeAreaView style={styles.modalPage}>
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <View style={styles.modalHandle} />
+          <View style={styles.modalHeader}>
+            <TouchableOpacity accessibilityLabel="Close touch logger" onPress={() => setTouchPartner(null)} style={styles.closeButton}><AppIcon name="close" size={22} /></TouchableOpacity>
+            <Text style={styles.modalHeaderTitle}>Log a touch</Text>
+            <TouchableOpacity accessibilityRole="button" style={styles.modalHeaderAction} onPress={saveTouch}><Text style={styles.saveText}>Save</Text></TouchableOpacity>
+          </View>
+          <ScrollView contentContainerStyle={styles.formContent} keyboardShouldPersistTaps="handled">
+            <Text style={styles.formIntro}>Record contact with {touchPartner.name} at {touchPartner.organization}. This updates their last-contact date and resets the cadence clock.</Text>
+            <Text style={styles.fieldLabel}>KIND</Text>
+            <View style={styles.cadenceRow}>
+              {(['call', 'text', 'email', 'meeting'] as TouchKind[]).map((kind) => (
+                <Pill key={kind} label={kind.charAt(0).toUpperCase() + kind.slice(1)} active={touchKind === kind} onPress={() => setTouchKind(kind)} />
+              ))}
+            </View>
+            <FormField label="NOTE (OPTIONAL)" value={touchNote} onChangeText={setTouchNote} placeholder="Quick note about the conversation" multiline />
+            <TouchableOpacity style={styles.primaryButton} onPress={saveTouch}><Text style={styles.primaryButtonText}>Save touch</Text></TouchableOpacity>
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    </Modal>
+  );
+}

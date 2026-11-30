@@ -29,6 +29,13 @@ export type SharedNote = {
   /** Longer than one review reads: the end was cut off. */
   trimmed: boolean;
   kind: 'text' | 'link' | 'file';
+  /**
+   * A transcript or recording file shared from another app (Voice Memos, a
+   * recorder's app, Files): read by Review notes like a chosen file
+   * ("Add a conversation", conversation-import.ts), in parts. `text` is empty.
+   * The copy in the share extension's storage is ReferralFit's to delete.
+   */
+  file?: { uri: string; name: string; mimeType: string | null; size: number | null };
 };
 
 const NUMBER = new Intl.NumberFormat('en-US');
@@ -139,4 +146,4 @@ export function shareKey(payload: SharedPayload): string {
 }
 
 export const SHARE_UNREADABLE_MESSAGE =
-  'ReferralFit takes text and links from other apps, not photos or other files. Copy the words you want and share those, or paste them in Review notes.';
+  'ReferralFit takes text, links, transcripts (.txt, .docx, .vtt, .srt, .json) and recordings (.m4a, .mp3, .wav) from other apps, not photos, PDFs or other files. Copy the words you want and share those, or paste them in Review notes.';

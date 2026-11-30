@@ -24,7 +24,6 @@ import {
   View,
 } from 'react-native';
 
-import * as Clipboard from 'expo-clipboard';
 
 import { AssistUnavailableError, requestCardReading, requestLevelSuggestion } from './ai-assist-api';
 import { cardSides, type CardReading } from './card-reading';
@@ -52,6 +51,8 @@ import {
 import type { LevelOfCareSeed } from './LevelOfCareSheet';
 import type { DimensionKey } from './level-of-care';
 import { aiKeysSupported, fetchPracticeName, getAnthropicKey } from './outreach-api';
+import { countUse } from './usage';
+import { shareHappened } from './share-result';
 import { WEB_PAGE } from './web-layout';
 
 const COLORS = {
@@ -176,6 +177,7 @@ export default function FamilyAssessmentSheet({ caseId, userId, recipient, onClo
     setMessage(null);
     try {
       const sent = await sendFamilyAssessment(caseId, who, address, how === 'email');
+      countUse('assessment_sent');
       setShownId(null);
       if (how === 'share' && sent.link && Platform.OS === 'web') {
         setWebLink(linkMessage(practiceName, sent.link));
@@ -272,6 +274,7 @@ export default function FamilyAssessmentSheet({ caseId, userId, recipient, onClo
       const key = await getAnthropicKey(userId);
       if (!key) { setHasKey(false); setMessage({ ok: false, text: 'Add your Anthropic key in Workspace and settings, AI drafts.' }); return; }
       const reading = await requestCardReading(assessment.id, cardSides(assessment), carriers, key);
+      countUse('card_read');
       if (!mountedRef.current) return;
       // Deleted while it was being read (here or on another phone): nothing is filled in.
       // Offline now: the reading stands, and the practitioner checks every field anyway.
@@ -307,6 +310,8 @@ export default function FamilyAssessmentSheet({ caseId, userId, recipient, onClo
       const key = await getAnthropicKey(userId);
       if (!key) { setHasKey(false); setMessage({ ok: false, text: 'Add your Anthropic key in Workspace and settings, AI drafts.' }); return; }
       const suggestion = await requestLevelSuggestion(levelOfCareFacts(assessment.answers), key);
+      // An AI suggestion came back: counted with the other AI drafts.
+      countUse('ai_draft');
       if (!mountedRef.current) return;
       const ratings: LevelOfCareSeed['ratings'] = {};
       const notes: LevelOfCareSeed['notes'] = {};
@@ -340,7 +345,9 @@ export default function FamilyAssessmentSheet({ caseId, userId, recipient, onClo
     const body = briefReady();
     if (!body) return;
     try {
-      await Share.share({ message: body });
+      // Counted only when it went, not when the share sheet was closed without sending.
+      const shared = await Share.share({ message: body });
+      if (shareHappened(shared)) countUse('case_brief_shared');
     } catch {
       setMessage({ ok: false, text: 'The brief could not be shared. Copy it instead.' });
     }
@@ -350,7 +357,9 @@ export default function FamilyAssessmentSheet({ caseId, userId, recipient, onClo
     const body = briefReady();
     if (!body) return;
     try {
-      await Clipboard.setStringAsync(body);
+      // Counted, and shown as copied, only when it really was copied.
+      if (!(await copyForSure(body))) throw new Error('not copied');
+      countUse('case_brief_shared');
       setMessage({ ok: true, text: 'Brief copied. Paste it into your message to the program.' });
     } catch {
       setMessage({ ok: false, text: 'The brief could not be copied. Select the text and copy it.' });

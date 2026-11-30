@@ -7,6 +7,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readAppSource } from './lib/app-source.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmpDir = path.join(repoRoot, 'node_modules', '.cache', 'pending-leads-test');
@@ -20,7 +21,7 @@ const js = ts.transpileModule(source, {
 }).outputText;
 writeFileSync(path.join(tmpDir, 'pending-leads.js'), js);
 const pending = require(path.join(tmpDir, 'pending-leads.js'));
-const appSource = readFileSync(path.join(repoRoot, 'App.tsx'), 'utf8');
+const appSource = readAppSource();
 const storeSource = readFileSync(path.join(repoRoot, 'src/lib/store.ts'), 'utf8');
 
 assert.doesNotMatch(js, /require\("(react|react-native|@react-native-async-storage\/async-storage)"\)/, 'the module is pure (type imports only)');

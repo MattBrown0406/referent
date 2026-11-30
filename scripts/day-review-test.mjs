@@ -7,6 +7,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readAppSource } from './lib/app-source.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmpDir = path.join(repoRoot, 'node_modules', '.cache', 'day-review-test');
@@ -619,7 +620,7 @@ check(() => assert.equal(rules.addDays('2026-12-31', 1), '2027-01-01'), 'addDays
 // ─── Wiring ────────────────────────────────────────────────────────────────
 const api = read('src/lib/day-review-api.ts');
 const sheet = read('src/lib/DayReviewSheet.tsx');
-const app = read('App.tsx');
+const app = readAppSource();
 const fn = read('supabase/functions/day-review/index.ts');
 const review = read('supabase/functions/day-review/review.ts');
 check(() => assert.match(api, /body: \{ text: notes, today, anthropicKey: apiKey \}/), 'only the notes, the date and the key are sent');
@@ -1088,7 +1089,7 @@ check(() => {
 
 check(() => {
   // Cancel during a recorder read asks about that read, not the review it replaces.
-  const close = /function close\(\) \{[^]*?\n  \}\n/.exec(sheet)?.[0] || '';
+  const close = /function close\(partsAsked = false, importStopped = false\) \{[^]*?\n  \}\n/.exec(sheet)?.[0] || '';
   assert.match(close, /const live = phase === 'finding' \? inFlightRef\.current : null;/);
   assert.match(close, /\? Boolean\(live\.recorder\) && \(!live\.blocks\.length \|\| !notesBesides\(notes, live\.blocks\)\)/, 'being fetched, or the box just them: a plain close');
   assert.match(close, /const asked = live \? \(live\.recorder \? \{ recorder: live\.recorder, blocks: live\.blocks \} : null\) : read;/, 'the Discard line counts that read');

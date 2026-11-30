@@ -2,6 +2,7 @@
 // safe and usable in a browser. Runs in plain node.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { readAppSource } from './lib/app-source.mjs';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
@@ -24,12 +25,12 @@ assert.match(read('src/lib/web-share.ts'), /if \(Platform\.OS !== 'web' \|\| ins
 // A browser never logs a call or text it could not make.
 const phone = read('src/lib/phone-actions.ts');
 assert.match(phone, /if \(Platform\.OS === 'web'\) \{[\s\S]*?'I called' : 'I texted'/);
-const app = read('App.tsx');
+const app = readAppSource();
 assert.equal((app.match(/Linking\.openURL\(`?(tel|sms):/g) || []).length, 1, 'only the partner card opens tel: directly (behind IS_WEB)');
 assert.match(app, /else if \(IS_WEB\) Alert\.alert\(`Call \$\{selectedPartner\.organization\}`/);
 
 // Signing out of a browser leaves none of the practice's data behind.
-const signOut = app.slice(app.indexOf('function confirmSignOut()'), app.indexOf('function renderHeader('));
+const signOut = app.slice(app.indexOf('function confirmSignOut()'), app.indexOf('\n  }\n', app.indexOf('function confirmSignOut()')));
 assert.match(signOut, /if \(IS_WEB && userId\) \{(\s*\/\/[^\n]*\n)+\s*await flushWriteQueue\(userId\)\.catch\(\(\) => undefined\);\s*await wipeAccountDataWithoutSession\(\);/,
   'sign-out removes every account\'s data with no session needed, and says so if it cannot');
 assert.ok(signOut.indexOf('wipeAccountDataWithoutSession()') < signOut.indexOf("supabase.auth.signOut({ scope: 'local' })"), 'data goes before the session');

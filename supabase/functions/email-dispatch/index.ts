@@ -8,6 +8,11 @@
 //   * the one exception is RFC 8058 one-click unsubscribe (a POST from the
 //     mail client with ?unsubscribe=<64 hex>&kind=<kind>), which can only
 //     turn that one email off for the token's owner;
+//   * a program email's one-click unsubscribe (kind=program_mail) can only
+//     stop mail to the one address its token was made for;
+//   * a Resend webhook (signed, RESEND_WEBHOOK_SECRET) can only add the
+//     address of a program email this function sent to the "never email
+//     again" list, when it bounced for good or was marked as spam;
 //   * the service role holds no table grants: claiming and recording go
 //     through service-role-only RPCs, which fill in the address and counts;
 //   * nothing about a recipient or an email's content is logged here;
@@ -20,6 +25,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2.110.8';
 
 import { jsonResponse, requiredEnv } from '../_shared/webhooks.ts';
 import {
+  bounceFrom,
   DEFAULT_APP_URL,
   DEFAULT_FROM,
   DEFAULT_PORTAL_URL,
@@ -31,12 +37,14 @@ import {
   oneClickFrom,
   type OutboxRow,
   preparedAt,
+  programStopFrom,
   type RenderedEmail,
   renderEmail,
   RESEND_URL,
   resendBody,
   senderFor,
   type SendResult,
+  verifyResendWebhook,
 } from './email.ts';
 
 const CLAIM_SIZE = 20;
@@ -171,11 +179,56 @@ Deno.serve(async (request) => {
   if (request.method === 'GET') {
     // A mail client that opens the List-Unsubscribe address in a browser:
     // send it to the email settings page, which changes nothing on its own.
+    const stop = programStopFrom(url);
+    if (stop) return new Response(null, { status: 303, headers: { location: `${links().portalUrl}/s#${stop}` } });
     const link = oneClickFrom(url);
     if (!link) return jsonResponse({ error: 'not_found' }, 404);
     return new Response(null, { status: 303, headers: { location: `${links().portalUrl}/u#${link.token}:${link.kind}` } });
   }
   if (request.method !== 'POST') return jsonResponse({ error: 'method_not_allowed' }, 405);
+
+  // A Resend webhook (a bounce or a spam complaint), signed by Svix. It can
+  // only stop future program emails to the address that bounced.
+  if (request.headers.has('svix-signature')) {
+    const secret = Deno.env.get('RESEND_WEBHOOK_SECRET') || '';
+    if (!secret) return jsonResponse({ ok: false, error: 'not_configured' }, 503);
+    const body = await request.text();
+    if (!(await verifyResendWebhook(request.headers, body, secret))) return jsonResponse({ error: 'unauthorized' }, 401);
+    let report = null;
+    try {
+      report = bounceFrom(JSON.parse(body));
+    } catch {
+      return jsonResponse({ error: 'bad_request' }, 400);
+    }
+    if (!report) return jsonResponse({ ok: true });
+    try {
+      const supabase = serviceClient();
+      for (const address of report.addresses) {
+        const { error } = await supabase.rpc('program_email_bounced', { p_provider_id: report.providerId, p_email: address, p_reason: report.reason });
+        if (error) throw error;
+      }
+      return jsonResponse({ ok: true });
+    } catch (error) {
+      // Resend tries a failed webhook again later.
+      console.error('email-dispatch: bounce not recorded', (error as { code?: string }).code || 'unknown');
+      return jsonResponse({ ok: false }, 500);
+    }
+  }
+
+  // A program email's one-click unsubscribe: no secret, only the address
+  // that email went to, only "never again".
+  const stop = programStopFrom(url);
+  if (stop) {
+    try {
+      const { error } = await serviceClient().rpc('public_program_email_stop', { p_token: stop });
+      if (error && error.code !== 'P0002') throw error;
+      // An unknown token answers the same, so the endpoint reveals nothing.
+      return jsonResponse({ ok: true });
+    } catch {
+      console.error('program email stop failed');
+      return jsonResponse({ ok: false }, 500);
+    }
+  }
 
   // RFC 8058 one-click unsubscribe from the mail client: no secret, only
   // this token's owner, only this kind, only off.

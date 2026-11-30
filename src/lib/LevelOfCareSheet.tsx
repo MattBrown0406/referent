@@ -44,6 +44,7 @@ import {
   type SafetyFlag,
 } from './level-of-care';
 import { newAssessmentId, saveCaseAssessment, type SavedAssessment } from './level-of-care-api';
+import { countUse } from './usage';
 import { WEB_PAGE } from './web-layout';
 
 // The level-of-care assessment, opened from the case file. CONTENT ONLY: the
@@ -54,7 +55,7 @@ import { WEB_PAGE } from './web-layout';
 //
 // Steps: a safety question, the six areas (five ratings each, with a short
 // optional note), the result (recommendation, rationale, safety flags, the
-// level to place at), then "Find placement with this level".
+// level to place at), then "Find programs at this level".
 //
 // DECISION SUPPORT, NOT A DIAGNOSIS: the practitioner can always choose a
 // different level, with a one-line reason. Online-only save: offline, the
@@ -88,7 +89,7 @@ type Props = {
   /** Back to the case file. */
   onClose: () => void;
   onSaved: (saved: SavedAssessment) => void;
-  /** Hands off to the case's "Find placement" with this level on the match. */
+  /** Hands off to the case's "Find programs" with this level on the match. */
   onFindPlacement: (level: PlacementLevel) => void;
 };
 
@@ -217,6 +218,7 @@ export default function LevelOfCareSheet({ caseId, seed = null, names, previous,
     setSaveNotice('');
     try {
       const result = await saveCaseAssessment(id, caseId, prepared.input);
+      countUse('level_of_care_rated');
       if (!mountedRef.current) return;
       setSavedResult(result);
       setStep(SAVED);
@@ -483,7 +485,7 @@ export default function LevelOfCareSheet({ caseId, seed = null, names, previous,
         <Text style={styles.body}>Chosen: {LEVEL_LABELS[assessment.chosenLevel]}.</Text>
         <Text style={styles.hint}>It is on the case timeline, and the rationale goes in the program's copy of the packet.</Text>
         <TouchableOpacity accessibilityRole="button" onPress={() => onFindPlacement(assessment.chosenLevel)} style={styles.primaryButton}>
-          <Text style={styles.primaryButtonText}>Find placement with this level</Text>
+          <Text style={styles.primaryButtonText}>Find programs at this level</Text>
         </TouchableOpacity>
         <TouchableOpacity accessibilityRole="button" onPress={onClose} style={styles.textButton}>
           <Text style={styles.textButtonText}>{fromAssessment ? 'Back to the family assessment' : 'Back to the case file'}</Text>
