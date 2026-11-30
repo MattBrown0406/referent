@@ -150,7 +150,7 @@ check(() => {
 
 check(() => {
   assert.match(app, /useIncomingShare\(\(payload: SharedPayload\) => \{/, 'App receives shares');
-  assert.match(app, /lastShareRef\.current\.key === key && now - lastShareRef\.current\.at < 60_000\) return;/, 'a share delivered twice is one');
+  assert.match(app, /lastShareRef\.current\.key === key && now - lastShareRef\.current\.at < 60_000\) \{[\s\S]{0,420}?return;\s*\}/, 'a share delivered twice is one');
   assert.match(app, /const userId = account\.resolved \? account\.userId : null;/, 'a share belongs to the account signed in when it came');
   assert.match(app, /setPendingShares\(\(current\) => \[\.\.\.current, \{ \.\.\.note, id, userId, key \}\]\);/, 'a second share before the first is taken waits its turn (never replaces it)');
   assert.match(app, /onIncomingShareTaken=\{\(id\) => \{\s*setPendingShares\(\(current\) => current\.filter\(\(share\) => share\.id !== id\)\);/, 'only the one taken is let go');

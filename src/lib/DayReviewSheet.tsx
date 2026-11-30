@@ -277,6 +277,13 @@ export default function DayReviewSheet({
   // A file being read (a recording being turned into text, which can take minutes).
   const [importing, setImporting] = useState<{ name: string; audio: boolean; words: number; stopping: boolean } | null>(null);
   const transcriptionRef = useRef<Transcription | null>(null);
+  // Which reading is current: bumped when one is dropped, so a reading that
+  // finishes after it was stopped (or the sheet closed) changes nothing.
+  const importIdRef = useRef(0);
+  // Stop tapped before the reading had started (still asking or copying): it stops as soon as it starts.
+  const stopRequestedRef = useRef(false);
+  // The file chooser is open: a second tap does nothing.
+  const pickingRef = useRef(false);
   // A long transcript's parts still to go into the box (one review reads one part).
   const [importQueue, setImportQueue] = useState<ImportQueue | null>(null);
   const importQueueRef = useRef<ImportQueue | null>(null);
@@ -435,6 +442,8 @@ export default function DayReviewSheet({
 
   // Nothing of a file is kept once the sheet closes: a recording being read stops, its parts go.
   function dropImport() {
+    importIdRef.current += 1;
+    stopRequestedRef.current = false;
     transcriptionRef.current?.cancel();
     transcriptionRef.current = null;
     setImporting(null);
@@ -496,15 +505,17 @@ export default function DayReviewSheet({
     void voice.start(REVIEW_TEXT_MAX - (base ? base.length + 2 : 0));
   }
 
-  function close(partsAsked = false) {
+  // `importStopped`: "Stop and close" already stopped the reading (this
+  // close may be an older render's, where it still shows as running).
+  function close(partsAsked = false, importStopped = false) {
     if (phase === 'saving') return;
-    if (importing) {
+    if (importing && !importStopped) {
       Alert.alert(
         importing.audio ? 'Stop turning the recording into text?' : 'Stop reading the file?',
         'Closing stops it. Nothing from the file is kept.',
         [
           { text: 'Keep going', style: 'cancel' },
-          { text: 'Stop and close', style: 'destructive', onPress: () => { dropImport(); close(true); } },
+          { text: 'Stop and close', style: 'destructive', onPress: () => { dropImport(); close(true, true); } },
         ],
       );
       return;
@@ -586,13 +597,16 @@ export default function DayReviewSheet({
   // ─── Add a conversation (a transcript or recording file) ────────────────
 
   async function chooseFile() {
-    if (busy || voiceActive) return;
+    if (busy || voiceActive || pickingRef.current) return;
+    pickingRef.current = true;
     let file: ConversationFile | null = null;
     try {
       file = await pickConversationFile();
     } catch {
       setMessage({ ok: false, text: 'The file could not be opened. Try again.' });
       return;
+    } finally {
+      pickingRef.current = false;
     }
     if (!file) return;
     void importFile(file, notes);
@@ -602,6 +616,10 @@ export default function DayReviewSheet({
   // what the box held). Every copy is deleted once read.
   async function importFile(file: ConversationFile, before: string) {
     const opening = openingRef.current;
+    const importId = ++importIdRef.current;
+    stopRequestedRef.current = false;
+    // Still this reading, in this opening of the sheet.
+    const current = () => opening === openingRef.current && importId === importIdRef.current;
     const kind = kindOf(file);
     if (!kind) { void discardFile(file); setMessage({ ok: false, text: unreadableFileMessage(file.name) }); return; }
     if (kind === 'audio' && !recordingsSupported) {
@@ -628,7 +646,7 @@ export default function DayReviewSheet({
         const problem = await prepareRecordingTranscription();
         if (problem === 'not-allowed') {
           failed = 'ReferralFit needs speech recognition to turn a recording into text. Turn it on in Settings > Apps > ReferralFit.';
-          if (opening === openingRef.current) {
+          if (current()) {
             Alert.alert('Turn on speech recognition', 'ReferralFit needs speech recognition to turn a recording into text on this iPhone. Turn it on in Settings > Apps > ReferralFit.', [
               { text: 'Not now', style: 'cancel' },
               { text: 'Open Settings', onPress: () => { void Linking.openSettings().catch(() => undefined); } },
@@ -640,13 +658,14 @@ export default function DayReviewSheet({
           failed = 'Turning recordings into text is not available on this iPhone right now. Check that Dictation is on in Settings > General > Keyboard, or choose the transcript instead.';
         } else {
           copy = await copyRecordingForReading(file);
-          if (opening !== openingRef.current) return;
+          if (!current()) return;
           const job = transcribeRecording(copy, (soFar) => {
-            if (opening !== openingRef.current) return;
+            if (!current()) return;
             const words = soFar ? soFar.split(/\s+/).length : 0;
             setImporting((current) => (current ? { ...current, words } : current));
           });
           transcriptionRef.current = job;
+          if (stopRequestedRef.current) job.stop();
           const outcome = await job.done;
           if (transcriptionRef.current === job) transcriptionRef.current = null;
           text = outcome.text;
@@ -665,12 +684,14 @@ export default function DayReviewSheet({
     } finally {
       void discardCopy(copy);
       void discardFile(file);
-      if (opening === openingRef.current) setImporting(null);
+      if (current()) setImporting(null);
     }
-    if (opening !== openingRef.current) return;
+    if (!current()) return;
     if (failed) { setMessage({ ok: false, text: failed }); return; }
     if (text.trim().length < 20) {
-      setMessage({ ok: false, text: kind === 'audio' ? (notice && notice !== 'Stopped. What was turned into text so far is in the box.' ? notice : 'No words were found in this recording.') : 'No words were found in this file. Check that it is the transcript, not just a summary title.' });
+      setMessage({ ok: false, text: kind === 'audio'
+        ? (stopRequestedRef.current ? 'Stopped before any words were turned into text.' : notice && notice !== 'Stopped. What was turned into text so far is in the box.' ? notice : 'No words were found in this recording.')
+        : 'No words were found in this file. Check that it is the transcript, not just a summary title.' });
       return;
     }
     const { parts, left } = splitTranscript(text);
@@ -1884,7 +1905,11 @@ export default function DayReviewSheet({
             <TouchableOpacity
               accessibilityRole="button"
               accessibilityLabel="Stop and keep what is turned into text so far"
-              onPress={() => { setImporting((current) => (current ? { ...current, stopping: true } : current)); transcriptionRef.current?.stop(); }}
+              onPress={() => {
+                setImporting((current) => (current ? { ...current, stopping: true } : current));
+                stopRequestedRef.current = true;
+                transcriptionRef.current?.stop();
+              }}
               style={[styles.secondaryButton, styles.stopButton]}
             >
               <Text style={[styles.secondaryButtonText, styles.stopButtonText]}>Stop</Text>

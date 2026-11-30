@@ -80,8 +80,10 @@ check(() => {
     'cue-3', '00:00:06.000 --> 00:00:09.000', '<v Sarah>My son is using again &amp; I need help.', '',
   ].join('\n');
   assert.equal(lib.transcriptFromCaptions(vtt), 'Matt Brown: Hi, this is Matt. Thanks for calling.\nSarah: My son is using again & I need help.');
-  const srt = ['1', '00:00:01,000 --> 00:00:02,000', 'Speaker 1: Hello there', '', '2', '00:00:02,000 --> 00:00:03,000', 'Speaker 1: Hello there', '', '3', '00:00:03,000 --> 00:00:04,000', 'Speaker 2: Hi'].join('\r\n');
-  assert.equal(lib.transcriptFromCaptions(srt), 'Speaker 1: Hello there\nSpeaker 2: Hi', 'rolling repeats dropped, CRLF read');
+  const srt = ['1', '00:00:01,000 --> 00:00:02,000', 'Speaker 1: Hello there, thanks for calling', '', '2', '00:00:02,000 --> 00:00:03,000', 'Speaker 1: Hello there, thanks for calling', '', '3', '00:00:03,000 --> 00:00:04,000', 'Speaker 2: Hi'].join('\r\n');
+  assert.equal(lib.transcriptFromCaptions(srt), 'Speaker 1: Hello there, thanks for calling\nSpeaker 2: Hi', 'rolling repeats dropped, CRLF read');
+  const answers = ['1', '00:00:01,000 --> 00:00:02,000', 'Mary: Yes.', '', '2', '00:00:02,000 --> 00:00:03,000', 'Mary: Yes.', '', '3', '00:00:03,000 --> 00:00:04,000', '2024', '', '4', '100:00:04,000 --> 100:00:05,000', 'John: It started that', 'winter, he said.'].join('\n');
+  assert.equal(lib.transcriptFromCaptions(answers), 'Mary: Yes. Yes.\n2024\nJohn: It started that winter, he said.', 'short answers twice are kept; a number said alone is kept; a cue\'s second line keeps its speaker; long hours are timings');
   assert.equal(lib.transcriptFromCaptions('﻿WEBVTT\n\n00:01.000 --> 00:02.000\nplain words'), 'plain words', 'a BOM and short timings');
 }, 'captions');
 
@@ -115,6 +117,8 @@ check(() => {
   assert.equal(lib.textFromJsonExport(whisper), 'The whole call as one block of text here.', 'one transcript field beats a stub list');
   const nested = JSON.stringify([{ speaker: { name: 'A' }, content: 'first words here and more' }, { speaker: { name: 'B' }, content: 'second' }]);
   assert.equal(lib.textFromJsonExport(nested), 'A: first words here and more\nB: second');
+  const chapters = JSON.stringify({ chapters: [{ text: 'Intro' }, { text: 'Plan' }, { text: 'Wrap' }], transcript: [{ speaker: 0, text: 'We talked about the detox options for her.' }, { speaker: 1, text: 'She agreed to go Monday.' }] });
+  assert.equal(lib.textFromJsonExport(chapters), 'Speaker 1: We talked about the detox options for her.\nSpeaker 2: She agreed to go Monday.', 'the list with the most words wins; numeric speakers are named');
   assert.equal(lib.textFromJsonExport('not json'), '');
   assert.equal(lib.textFromJsonExport('{"id": 4}'), '');
 }, 'json');
@@ -173,11 +177,17 @@ check(() => {
   assert.ok(importer.length > 500, 'the importer is found');
   assert.doesNotMatch(importer, /find\(|requestDayReview|getAnthropicKey/, 'reading a file never starts a review');
   assert.match(importer, /finally \{\s*void discardCopy\(copy\);\s*void discardFile\(file\);/, 'every copy is deleted, read or not');
-  assert.match(importer, /if \(opening !== openingRef\.current\) return;\s*if \(failed\)/, 'a sheet closed meanwhile gets nothing');
+  assert.match(importer, /if \(!current\(\)\) return;\s*if \(failed\)/, 'a sheet closed (or a reading dropped) meanwhile gets nothing');
   // Closing stops a recording being read and drops its parts.
   assert.match(sheet, /function finish\(hold = false\) \{[\s\S]{0,260}dropImport\(\);/);
   assert.match(sheet, /voice\.cancel\(\);\s*dropImport\(\);\s*setOpenReady\(false\);/, 'a new opening or account starts with no file');
   assert.match(sheet, /const voiceActive = voiceOn \|\| importing !== null;/, 'the box and Find wait while a file is read');
+  assert.match(sheet, /\{ text: 'Stop and close', style: 'destructive', onPress: \(\) => \{ dropImport\(\); close\(true, true\); \} \}/, '"Stop and close" closes (never asks again)');
+  assert.match(sheet, /if \(importing && !importStopped\) \{/);
+  assert.match(sheet, /function dropImport\(\) \{\s*importIdRef\.current \+= 1;/, 'a dropped reading changes nothing when it finishes');
+  assert.match(sheet, /if \(!current\(\)\) return;\s*if \(failed\)/);
+  assert.match(sheet, /transcriptionRef\.current = job;\s*if \(stopRequestedRef\.current\) job\.stop\(\);/, 'Stop tapped before the reading started still stops it');
+  assert.match(sheet, /if \(busy \|\| voiceActive \|\| pickingRef\.current\) return;\s*pickingRef\.current = true;/, 'one chooser at a time');
   assert.doesNotMatch(sheet, /onPress=\{close\}|onRequestClose=\{close\}/, 'close is never handed an event as its argument');
 }, 'sheet wiring');
 
@@ -196,6 +206,13 @@ check(() => {
   assert.match(audio, /requestSpeechRecognizerPermissionsAsync\(\)/, 'no microphone permission for a file');
   assert.match(audio, /!safeFileUri\(uri\)/, 'the recognizer gets only a plain file address (it force-unwraps the URL)');
   assert.match(audio, /ExpoKeepAwake/, 'the screen stays on while it works');
+  assert.match(audio, /recordingsOnDevice\(\): boolean \{\s*return onDeviceFor\(LANG\);/, 'on-device is checked for the language the recording is read in');
+  assert.match(audio, /lang: LANG,/);
+  const patch = readFileSync(path.join(repoRoot, 'patches', 'expo-speech-recognition+57.1.1.patch'), 'utf8');
+  assert.match(patch, /\+\s*if options\.audioSource\?\.uri == nil \{\s*\n\+\s*guard await AVAudioSession\.sharedInstance\(\)\.hasPermissionToRecord\(\)/, 'a file needs no microphone (native patch)');
+  assert.match(patch, /\+\s*if options\.audioSource\?\.uri != nil && options\.requiresOnDeviceRecognition && !recognizer\.supportsOnDeviceRecognition \{/, 'a file that must stay on the phone is never sent to Apple (native patch)');
+  assert.match(patch, /\+\s*Function\("supportsOnDeviceRecognition"\) \{ \(locale: String\?\) -> Bool in/, 'on-device asked for a given language (native patch)');
+  assert.equal(pkg.scripts.postinstall, 'patch-package', 'the patch is applied on every install (EAS too)');
   assert.match(audio, /deactivate\(KEEP_AWAKE_TAG\)/);
   assert.match(file, /conversation-\$\{newUuid\(\)\}\.\$\{ext\}/, 'the copy has a plain name');
 }, 'audio wiring');

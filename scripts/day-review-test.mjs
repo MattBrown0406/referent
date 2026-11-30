@@ -1089,7 +1089,7 @@ check(() => {
 
 check(() => {
   // Cancel during a recorder read asks about that read, not the review it replaces.
-  const close = /function close\(partsAsked = false\) \{[^]*?\n  \}\n/.exec(sheet)?.[0] || '';
+  const close = /function close\(partsAsked = false, importStopped = false\) \{[^]*?\n  \}\n/.exec(sheet)?.[0] || '';
   assert.match(close, /const live = phase === 'finding' \? inFlightRef\.current : null;/);
   assert.match(close, /\? Boolean\(live\.recorder\) && \(!live\.blocks\.length \|\| !notesBesides\(notes, live\.blocks\)\)/, 'being fetched, or the box just them: a plain close');
   assert.match(close, /const asked = live \? \(live\.recorder \? \{ recorder: live\.recorder, blocks: live\.blocks \} : null\) : read;/, 'the Discard line counts that read');

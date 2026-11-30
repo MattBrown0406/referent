@@ -10,22 +10,24 @@ import { requireOptionalNativeModule } from 'expo';
 import { Platform } from 'react-native';
 import type { ExpoSpeechRecognitionErrorEvent, ExpoSpeechRecognitionResultEvent } from 'expo-speech-recognition';
 
-import { CONTEXT_WORDS, joinSpoken, speechNative } from './voice-note';
+import { CONTEXT_WORDS, joinSpoken, onDeviceFor, speechNative } from './voice-note';
+
+// The language recordings are read in; on-device support is checked for this one.
+const LANG = 'en-US';
 
 /** This build can turn a recording into text (iPhone, with the speech module in it). */
 export const recordingsSupported = Platform.OS === 'ios' && Boolean(speechNative());
 
 /** Whether this iPhone turns speech into text on the phone (needed for a recording). */
 export function recordingsOnDevice(): boolean {
-  try {
-    return speechNative()?.supportsOnDeviceRecognition() ?? false;
-  } catch {
-    return false;
-  }
+  return onDeviceFor(LANG);
 }
 
-// Nothing heard back for this long: the recognizer is stuck, or the rest is silence. Stop and keep what is there.
-const STALL_MS = 3 * 60_000;
+// Nothing heard back for this long: the recognizer is stuck, or the rest is
+// silence. Stop and keep what is there. Long: the file is read faster than
+// real time, but a slow phone on a long silent stretch can go minutes
+// without a word.
+const STALL_MS = 8 * 60_000;
 // Stop asked for, but iOS never said it ended: give up waiting.
 const STOP_GRACE_MS = 5_000;
 
@@ -60,7 +62,10 @@ export type StartProblem = 'unsupported' | 'not-on-device' | 'not-allowed' | 'un
 
 let running = false;
 
-/** Asks for speech recognition (no microphone: the sound comes from the file). */
+/**
+ * Asks for speech recognition. No microphone: the sound comes from the file
+ * (the build's patched module skips its microphone check for a file).
+ */
 export async function prepareRecordingTranscription(): Promise<StartProblem | null> {
   const native = speechNative();
   if (!recordingsSupported || !native) return 'unsupported';
@@ -104,6 +109,7 @@ export function transcribeRecording(uri: string, onProgress: (text: string) => v
   let stopping = false;
   let cancelled = false;
   let problem: string | null = null;
+  let incomplete = false;
   let stallTimer: ReturnType<typeof setTimeout> | null = null;
   let graceTimer: ReturnType<typeof setTimeout> | null = null;
   let resolve!: (outcome: TranscriptionOutcome) => void;
@@ -122,7 +128,9 @@ export function transcribeRecording(uri: string, onProgress: (text: string) => v
     resolve({
       text,
       ending: problem ? 'failed' : stopping ? 'stopped' : 'done',
-      notice: problem ?? (stopping && !cancelled ? 'Stopped. What was turned into text so far is in the box.' : null),
+      notice: problem
+        ?? (stopping && !cancelled ? 'Stopped. What was turned into text so far is in the box.' : null)
+        ?? (incomplete ? 'The reading stopped at a long silence, so the end of the recording may be missing. Check the end of the text.' : null),
     });
   };
   const armStall = () => {
@@ -155,7 +163,12 @@ export function transcribeRecording(uri: string, onProgress: (text: string) => v
       // last one twice).
       if (event.isFinal) {
         const piece = heard.trim();
-        if (piece && !(piece === lastFinal && !interim)) committed = joinSpoken(committed, piece);
+        if (piece && committed && piece.length > committed.length && piece.startsWith(committed)) {
+          // The whole text so far, again with more (the recognizer answered cumulatively): take it whole.
+          committed = piece;
+        } else if (piece && !(piece === lastFinal && !interim) && !(piece.length > 40 && committed.endsWith(piece))) {
+          committed = joinSpoken(committed, piece);
+        }
         if (piece) lastFinal = piece;
         interim = '';
       } else {
@@ -169,6 +182,8 @@ export function transcribeRecording(uri: string, onProgress: (text: string) => v
       if (code === 'aborted') return;
       const some = Boolean(joinSpoken(committed, interim));
       const keep = some ? ' What was turned into text before that is in the box.' : '';
+      // A long silence can end the reading before the file does: say the end may be missing.
+      if (code === 'no-speech' && some) incomplete = true;
       problem = code === 'no-speech'
         ? (some ? null : 'No words were found in this recording.')
         : code === 'not-allowed'
@@ -187,7 +202,7 @@ export function transcribeRecording(uri: string, onProgress: (text: string) => v
 
   try {
     native.start({
-      lang: 'en-US',
+      lang: LANG,
       interimResults: true,
       continuous: true,
       maxAlternatives: 1,

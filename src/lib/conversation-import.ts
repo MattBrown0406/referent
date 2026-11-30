@@ -72,22 +72,25 @@ export function unreadableFileMessage(name: string | null | undefined): string {
 
 // ─── Captions (.vtt from Zoom or Teams, .srt from most recorders) ─────────
 
-const TIMING = /^\s*(\d{1,2}:)?\d{1,2}:\d{2}([.,]\d{1,3})?\s*-->\s*(\d{1,2}:)?\d{1,2}:\d{2}([.,]\d{1,3})?/;
+const TIMING = /^\s*(\d{1,3}:)?\d{1,2}:\d{2}([.,]\d{1,3})?\s*-->\s*(\d{1,3}:)?\d{1,2}:\d{2}([.,]\d{1,3})?/;
 
 /** Captions made into a plain transcript: no timings or cue numbers; one line per turn, with the speaker when the file names one. */
 export function transcriptFromCaptions(raw: string): string {
   const lines = cleanSharedText(raw).replace(/^﻿/, '').split('\n');
   const turns: { speaker: string; text: string }[] = [];
   let skipping = false;
+  // The speaker of the cue being read: a cue's later lines are theirs too.
+  let cueSpeaker = '';
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i].trim();
-    if (!line) { skipping = false; continue; }
+    if (!line) { skipping = false; cueSpeaker = ''; continue; }
     if (skipping) continue;
     if (i === 0 && /^WEBVTT\b/.test(line)) { skipping = true; continue; }
     if (/^(NOTE|STYLE|REGION)\b/.test(line)) { skipping = true; continue; }
     if (TIMING.test(line)) continue;
-    // A cue number (srt) or a cue id directly above a timing line (vtt).
-    if (/^\d+$/.test(line) || (lines[i + 1] !== undefined && TIMING.test(lines[i + 1]))) continue;
+    // A cue number (srt) or a cue id (vtt): directly above a timing line. (A
+    // number said in the conversation, alone on a line, is kept.)
+    if (lines[i + 1] !== undefined && TIMING.test(lines[i + 1])) continue;
     let speaker = '';
     let text = line;
     const voice = /^<v(?:\.[^\s>]*)?\s+([^>]+)>/.exec(text);
@@ -98,11 +101,14 @@ export function transcriptFromCaptions(raw: string): string {
       const named = /^([A-Z][\w .'-]{0,40}):\s+(.+)$/.exec(text);
       if (named) { speaker = named[1].trim(); text = named[2].trim(); }
     }
+    if (speaker) cueSpeaker = speaker;
+    else speaker = cueSpeaker;
     if (!text) continue;
     const last = turns[turns.length - 1];
-    // Rolling captions repeat a line; the same speaker's lines join into one turn.
+    // Rolling captions repeat a line (dropped when it is more than a word or
+    // two: "Yes." said twice is two answers); the same speaker's lines join into one turn.
     if (last && last.speaker === speaker) {
-      if (last.text.endsWith(text)) continue;
+      if (text.length > 15 && last.text.endsWith(text)) continue;
       last.text = `${last.text} ${text}`;
     } else {
       turns.push({ speaker, text });
@@ -185,10 +191,12 @@ export function textFromDocxBytes(bytes: Uint8Array): string {
 const TEXT_KEYS = ['text', 'content', 'transcript', 'sentence', 'words', 'utterance', 'body'];
 const SPEAKER_KEYS = ['speaker', 'speaker_name', 'speakerName', 'speaker_label', 'speakerLabel', 'name', 'participant'];
 
-function stringField(item: Record<string, unknown>, keys: string[]): string {
+function stringField(item: Record<string, unknown>, keys: string[], numbers = false): string {
   for (const key of keys) {
     const value = item[key];
     if (typeof value === 'string' && value.trim()) return value.trim();
+    // A speaker given as a number (speaker: 0): "Speaker 1".
+    if (numbers && typeof value === 'number' && Number.isFinite(value)) return `Speaker ${value + 1}`;
     if (value && typeof value === 'object' && !Array.isArray(value)) {
       const named = (value as Record<string, unknown>).name;
       if (typeof named === 'string' && named.trim()) return named.trim();
@@ -197,25 +205,30 @@ function stringField(item: Record<string, unknown>, keys: string[]): string {
   return '';
 }
 
-/** The longest list of turns (objects with words) anywhere in the export. */
+const textOf = (turns: { text: string }[]) => turns.reduce((sum, turn) => sum + turn.text.length, 0);
+
+/**
+ * The list of turns (objects with words) with the most words anywhere in the
+ * export: the transcript, not a longer list of short chapter titles.
+ */
 function findTurns(value: unknown, depth = 0): { speaker: string; text: string }[] {
   if (depth > 6 || !value || typeof value !== 'object') return [];
   let best: { speaker: string; text: string }[] = [];
   if (Array.isArray(value)) {
     const turns = value
       .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object' && !Array.isArray(item))
-      .map((item) => ({ speaker: stringField(item, SPEAKER_KEYS), text: stringField(item, TEXT_KEYS) }))
+      .map((item) => ({ speaker: stringField(item, SPEAKER_KEYS, true), text: stringField(item, TEXT_KEYS) }))
       .filter((turn) => turn.text);
     if (turns.length) best = turns;
     for (const item of value.slice(0, 50)) {
       const inner = findTurns(item, depth + 1);
-      if (inner.length > best.length) best = inner;
+      if (textOf(inner) > textOf(best)) best = inner;
     }
     return best;
   }
   for (const child of Object.values(value as Record<string, unknown>)) {
     const inner = findTurns(child, depth + 1);
-    if (inner.length > best.length) best = inner;
+    if (textOf(inner) > textOf(best)) best = inner;
   }
   return best;
 }

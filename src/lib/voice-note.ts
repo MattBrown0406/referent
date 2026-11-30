@@ -34,6 +34,21 @@ function speechModule(): SpeechNative | null {
 
 const native = speechModule();
 
+/**
+ * Whether `lang` (the language recognition runs in) can be turned into text
+ * on this iPhone. The build's patched module answers for that language
+ * (patches/expo-speech-recognition+*.patch); a module without the patch
+ * answers for the device's own language only.
+ */
+export function onDeviceFor(lang: string): boolean {
+  if (!native) return false;
+  try {
+    return (native.supportsOnDeviceRecognition as unknown as (locale?: string) => boolean)(lang);
+  } catch {
+    try { return native.supportsOnDeviceRecognition(); } catch { return false; }
+  }
+}
+
 /** The speech module itself, for turning a chosen recording into text (audio-transcribe.ts). Null without it. */
 export function speechNative(): SpeechNative | null {
   return native;
@@ -86,13 +101,7 @@ type Session = {
 export function useVoiceNote({ onText, onNotice }: VoiceNoteHandlers) {
   const [state, setState] = useState<VoiceState>('idle');
   // Checked once: whether this iPhone turns speech into text on the phone.
-  const [onDevice] = useState(() => {
-    try {
-      return native?.supportsOnDeviceRecognition() ?? false;
-    } catch {
-      return false;
-    }
-  });
+  const [onDevice] = useState(() => onDeviceFor('en-US'));
   const sessionRef = useRef<Session | null>(null);
   const handlersRef = useRef({ onText, onNotice });
   handlersRef.current = { onText, onNotice };

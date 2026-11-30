@@ -1042,6 +1042,35 @@ the "ground-up" list on 2026-11-30 and asked for it in build 1.5.
   `readNextPart`, `dropImport`; `voiceActive` now covers a file being read.
 - `src/lib/share-receiver.ts`: hands a shared transcript or recording on.
 
+### Native patch (patches/expo-speech-recognition+57.1.1.patch, applied by `postinstall: patch-package`)
+
+The audit of 2026-11-30 found that the speech module, as published:
+- asked for the **microphone** before reading a file (its start checks
+  record permission whatever the source): now skipped when `audioSource` is set;
+- answered "on the phone?" for the **device's** language while the reading
+  runs in en-US, and silently dropped `requiresOnDeviceRecognition` when en-US
+  could not be read on the phone, so a recording could go to Apple's servers:
+  `supportsOnDeviceRecognition(locale?)` now answers for the language asked
+  (the app asks for en-US, for voice notes too), and a file that must stay on
+  the phone fails instead of going to the servers.
+Upgrading expo-speech-recognition means redoing the patch (patch-package
+fails the install loudly when it no longer applies).
+
+### Audit fixes (2026-11-30)
+
+"Stop and close" closes (it asked again forever); a reading dropped or
+stopped never posts a message afterwards; Stop tapped before the reading
+starts stops it; one chooser at a time (web: a chooser never closed is
+settled before the next); a long silence that ends the reading says the end
+may be missing; cumulative answers are not doubled; leftover copies in the
+app's cache are swept at launch, and a file shared again on purpose has its
+unread copy deleted; captions keep a cue's speaker on its second line, keep
+"Yes." said twice and a number said alone; JSON exports pick the list with
+the most words and name numeric speakers. Not fixed: the native file reader
+keeps decoding a file after Stop until it reaches the end (CPU only; the
+request is dead), and the iOS picker's own Inbox copy in tmp is left to iOS
+(tmp is purged by the system).
+
 ### To check on a device (cannot be checked in a simulator)
 
 1. A Voice Memos recording (Save to Files, then Choose a file) of a few

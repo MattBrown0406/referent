@@ -51,7 +51,13 @@ export const filePickingSupported = Platform.OS === 'web' || Boolean(picker);
 /** What the web chooser offers: transcripts only (a browser cannot turn a recording into text here). */
 const WEB_ACCEPT = '.txt,.md,.vtt,.srt,.docx,.json,text/plain,text/vtt,application/json,application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
+// The chooser still open from an earlier tap (a browser without the input's
+// cancel event never says it was closed): settled as nothing chosen before
+// a new one opens, so no hidden input or promise is left behind.
+let openWebPick: (() => void) | null = null;
+
 function pickOnWeb(): Promise<ConversationFile | null> {
+  openWebPick?.();
   return new Promise((resolve) => {
     if (typeof document === 'undefined') { resolve(null); return; }
     const input = document.createElement('input');
@@ -62,9 +68,12 @@ function pickOnWeb(): Promise<ConversationFile | null> {
     const settle = (value: ConversationFile | null) => {
       if (settled) return;
       settled = true;
+      if (openWebPick === cancelThis) openWebPick = null;
       input.remove();
       resolve(value);
     };
+    const cancelThis = () => settle(null);
+    openWebPick = cancelThis;
     input.addEventListener('change', () => {
       const file = input.files?.[0];
       settle(file ? { uri: '', name: file.name, mimeType: file.type || null, size: file.size, webFile: file, owned: false } : null);
@@ -120,6 +129,21 @@ export async function copyRecordingForReading(file: ConversationFile): Promise<s
 export async function discardCopy(uri: string | null | undefined): Promise<void> {
   if (!uri || Platform.OS === 'web' || !uri.startsWith('file://')) return;
   await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => undefined);
+}
+
+/**
+ * Copies left from a reading the app never finished (it was closed or
+ * stopped mid-way): the picker's and the recognizer's, in this app's own
+ * cache. Run once as the app starts, when no reading can be under way.
+ */
+export async function sweepConversationCopies(): Promise<void> {
+  const base = FileSystem.cacheDirectory;
+  if (!base || Platform.OS === 'web') return;
+  await FileSystem.deleteAsync(`${base}DocumentPicker`, { idempotent: true }).catch(() => undefined);
+  const names = await FileSystem.readDirectoryAsync(base).catch(() => [] as string[]);
+  await Promise.all(names
+    .filter((name) => /^conversation-[0-9a-f-]{8,}\.[a-z0-9]+$/i.test(name))
+    .map((name) => FileSystem.deleteAsync(`${base}${name}`, { idempotent: true }).catch(() => undefined)));
 }
 
 /** Deletes the chosen or shared file's copy when it is ReferralFit's. */

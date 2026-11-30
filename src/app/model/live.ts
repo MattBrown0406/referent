@@ -16,6 +16,7 @@ import { describeError } from '../../lib/errors';
 import { overlayOpen } from '../../lib/overlay';
 import { caseIdForMatch } from '../../lib/case-hub';
 import { discardSharedFile, readSharedNote, useIncomingShare } from '../../lib/share-receiver';
+import { sweepConversationCopies } from '../../lib/conversation-file';
 import { shareKey, SHARE_UNREADABLE_MESSAGE, type SharedNote, type SharedPayload } from '../../lib/share-intake';
 import { fetchListingBeds } from '../../lib/directory';
 import { parseWholeDollars } from '../../lib/business';
@@ -162,7 +163,9 @@ export function useLiveData(
   const shareSignInAskedRef = useRef<string | null>(null);
   const shareAccountRef = useRef<{ resolved: boolean; userId: string | null }>({ resolved: false, userId: null });
   shareAccountRef.current = { resolved: authResolved, userId: session?.user?.id ?? null };
-  const lastShareRef = useRef<{ key: string; at: number } | null>(null);
+  const lastShareRef = useRef<{ key: string; at: number; paths?: string[] } | null>(null);
+  // Copies left from a file reading the app never finished: cleared once, as the app starts.
+  useEffect(() => { void sweepConversationCopies(); }, []);
   const shareCountRef = useRef(0);
   const showDayReviewRef = useRef(false);
   showDayReviewRef.current = showDayReview;
@@ -170,8 +173,15 @@ export function useLiveData(
     const key = shareKey(payload);
     const now = Date.now();
     // iOS can hand the same share over twice (as the app opens and as it comes to the front).
-    if (lastShareRef.current && lastShareRef.current.key === key && now - lastShareRef.current.at < 60_000) return;
-    lastShareRef.current = { key, at: now };
+    const paths = (payload.files || []).map((file) => file?.path).filter((path): path is string => Boolean(path));
+    if (lastShareRef.current && lastShareRef.current.key === key && now - lastShareRef.current.at < 60_000) {
+      // The same share again: iOS's double delivery has the same copies, but
+      // sharing the same file again on purpose makes new ones, never read: they go.
+      const kept = lastShareRef.current.paths ?? [];
+      paths.filter((path) => !kept.includes(path)).forEach((path) => { void discardSharedFile({ file: { uri: path, name: '', mimeType: null, size: null } }); });
+      return;
+    }
+    lastShareRef.current = { key, at: now, paths };
     const account = shareAccountRef.current;
     void readSharedNote(payload).then((note) => {
       if (!note) {
