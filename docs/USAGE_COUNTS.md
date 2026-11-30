@@ -127,7 +127,7 @@ by `scripts/usage-test.mjs`, so the three cannot drift apart.
 | `case_closed` | Cases closed | a case moves to closed or lost |
 | `partner_added` | Partners added | a partner is added by hand or from the directory |
 | `partners_imported` | Partner imports | an import from contacts or a file adds or links partners (once per import) |
-| `match_started` | Matches started | a new match is started for a case with Find programs (opening its saved match again does not count), Quick match is opened on Home, or "Start over" is tapped on a quick match |
+| `match_started` | Matches started | a new match is started for a case with Find programs (opening its saved match again does not count), Quick match is opened on Home on a fresh form (coming back to the quick match being worked on does not count), or "Start over" is tapped on a quick match |
 | `match_saved` | Matches saved | a match is saved |
 | `match_from_assessment` | Matches from family answers | "See matches from these answers" fills the match form |
 | `explain_opened` | Family explanations opened | the explanation for the family is opened |
@@ -301,8 +301,8 @@ what is waiting; back in front it counts a new day's `app_opened`.
 | | `App.tsx` | `onImported` prop of `<GlobalDirectoryScreen>` | First line after the `activeUserIdRef.current !== initiatingUserId` check (a directory listing was added to the network). |
 | `partners_imported` | `App.tsx` | `onImported` prop of `<PartnerImportSheet>` | `if (result.added \|\| result.linked) countUse('partners_imported');` (once per import, not per partner). |
 | `match_started` | `model/match.ts` | `startMatchForCase` | In the new-match branch only, right before `applyMatchToForm(null); // nothing carried over from the previous family`: after the question about changes not saved (`keepOrDropEdits`), and after the early return that opens the case's saved match again (or a new one still being typed). Opening a saved match is not a match started. |
-| | `model/match.ts` | `openQuickMatch` | Right after its `keepOrDropEdits(`...`)` line (Quick match on Home), for the same reason. |
-| | `model/match.ts` | `startNewReferralMatch` | First line. Its one caller is `clearQuickMatch`: "Start over" on a quick match. |
+| | `model/match.ts` | `openQuickMatch` | After its `keepOrDropEdits(`...`)` line (Quick match on Home), for the same reason, and only for a fresh form: one cleared there, or a blank one not counted yet (`countedStartLoadRef` against `matchFormLoadsRef`). Opening Quick match again on the quick match being worked on is not another start. |
+| | `model/match.ts` | `startNewReferralMatch` | First line. Its one caller is `clearQuickMatch`: "Start over" on a quick match. It marks the fresh form as counted, so Quick match coming back to it does not count it again. |
 | `match_saved` | `model/match.ts` | `saveCurrentReferralMatch` | After `const saved = await settleOptimisticWrite(`...`)`: `if (saved) countUse('match_saved');`. Send packet, Assign & refer and Ask programs save the match first, so each of those counts one too. |
 | `match_from_assessment` | `model/match.ts` | `startMatchFromAssessment` | First line of its inner `fill` function (so a cancelled "Update the saved match?" is not counted). `fill` goes on to `startMatchForCase`, so one `match_started` is counted with it when the case had no saved match. |
 | `explain_opened` | `src/lib/MatchExplanationSheet.tsx` | the first `useEffect` (it bumps `openingRef.current`) | Right after the `!visible` return, behind `countedOpenRef`: once each time the sheet opens, not once per run of the effect. |

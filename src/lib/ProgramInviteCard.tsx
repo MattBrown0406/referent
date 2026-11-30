@@ -69,6 +69,10 @@ export default function ProgramInviteCard({ partner, onInvited }: Props) {
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const mounted = useRef(true);
   const loadId = useRef(0);
+  // An invitation being made: known at once, not at the next render, so a
+  // second tap before the button turns busy makes no second invitation
+  // ("Get a link to send yourself" has no confirm in between).
+  const sending = useRef(false);
 
   useEffect(() => () => { mounted.current = false; }, []);
 
@@ -112,7 +116,8 @@ export default function ProgramInviteCard({ partner, onInvited }: Props) {
   const blocked = emailBlockedReason(state);
 
   async function send(channel: 'email' | 'link') {
-    if (busy) return;
+    if (sending.current) return;
+    sending.current = true;
     setBusy(channel);
     setNote(null);
     try {
@@ -128,6 +133,7 @@ export default function ProgramInviteCard({ partner, onInvited }: Props) {
     } catch (error) {
       if (mounted.current) setNote({ ok: false, text: isServerUnreachable(error) ? 'You are offline. Try again when you have a connection.' : describeError(error, 'The invitation could not be sent.') });
     } finally {
+      sending.current = false;
       if (mounted.current) { setBusy(''); void load(); }
     }
   }

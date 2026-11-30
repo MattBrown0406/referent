@@ -640,7 +640,8 @@ const WIRING = [
   // After the question about changes not saved (keepOrDropEdits): a start that was cancelled there is not counted, and one that goes ahead is counted once.
   // In startMatchForCase only a NEW match is a start: opening the case's saved match again (or a new one still being typed) returns before the count.
   ['match_started', `${MODEL}/match.ts`, 'startMatchForCase', /if \(existing \|\| unsavedForCase\) \{[\s\S]{0,260}?return;\s*\}[\s\S]{0,1400}?countUse\('match_started'\);\s*applyMatchToForm\(null\); \/\/ nothing carried over from the previous family/],
-  ['match_started', `${MODEL}/match.ts`, 'openQuickMatch', /^function openQuickMatch\(\) \{\s*if \(keepOrDropEdits\([^\n]*\)\) return;\s*countUse\('match_started'\);/],
+  // Quick match counts a fresh form only (one cleared there, or a blank one not counted yet), never each reopening of the same quick match.
+  ['match_started', `${MODEL}/match.ts`, 'openQuickMatch', /^function openQuickMatch\(\) \{\s*if \(keepOrDropEdits\([^\n]*\)\) return;\s*if \(selectedMatchId \|\| pendingCaseMatchId\) applyMatchToForm\(null\);\s*if \(countedStartLoadRef\.current !== matchFormLoadsRef\.current\) \{\s*countedStartLoadRef\.current = matchFormLoadsRef\.current;\s*countUse\('match_started'\);\s*\}\s*setTab\('match'\);/],
   ['match_started', `${MODEL}/match.ts`, 'startNewReferralMatch', /^function startNewReferralMatch\(\) \{\s*countUse\('match_started'\);/],
   ['match_saved', `${MODEL}/match.ts`, 'saveCurrentReferralMatch', /const saved = await settleOptimisticWrite\([\s\S]*?'The match',\s*\);\s*if \(saved\) countUse\('match_saved'\);\s*return saved \? referralMatch : null;/],
   ['match_from_assessment', `${MODEL}/match.ts`, 'startMatchFromAssessment', /const fill = \(\) => \{\s*countUse\('match_from_assessment'\);/],
@@ -723,6 +724,9 @@ for (const file of ['src/lib/MatchExplanationSheet.tsx', 'src/lib/GlobalDirector
   assert.doesNotMatch(start.slice(0, start.indexOf('if (existing || unsavedForCase) {')), /countUse\(/, 'nothing is counted before it is known to be a new match');
 }
 const matchModel = read(`${MODEL}/match.ts`);
+// "Start over" marks its fresh form as counted, so Quick match coming back to it does not count it again (audit 2026-11-30).
+assert.match(fn(matchModel, 'startNewReferralMatch'), /countUse\('match_started'\);\s*applyMatchToForm\(null\);\s*countedStartLoadRef\.current = matchFormLoadsRef\.current;/);
+assert.equal((matchModel.match(/countedStartLoadRef\.current = /g) || []).length, 2, 'the counted load is set only where a start is counted');
 assert.match(fn(matchModel, 'clearQuickMatch'), /^function clearQuickMatch\(\) \{\s*startNewReferralMatch\(\);\s*\}/);
 assert.equal((codeOf(read('App.tsx') + walk('src/app').map(read).join('\n')).match(/\bstartNewReferralMatch\(\)/g) || []).length, 2, 'startNewReferralMatch is declared once and called once, by Start over');
 assert.match(read('src/app/screens/MatchScreen.tsx'), /accessibilityLabel="Start over: clear this quick match"[^\n]*onPress=\{clearQuickMatch\}/);

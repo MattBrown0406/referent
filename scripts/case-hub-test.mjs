@@ -146,7 +146,7 @@ check('the case file has a clear Find programs entry that opens Match for that c
 check('Quick match on Home opens the same screen with no case', () => {
   const home = read('src/app/screens/HomeScreen.tsx');
   assert.match(home, /accessibilityLabel="Quick match: look up programs with no case"[\s\S]{0,200}onPress=\{openQuickMatch\}/);
-  assert.match(body('openQuickMatch'), /if \(selectedMatchId \|\| pendingCaseMatchId\) applyMatchToForm\(null\);\s*setTab\('match'\);/, 'a case’s match never carries into a quick match');
+  assert.match(body('openQuickMatch'), /if \(selectedMatchId \|\| pendingCaseMatchId\) applyMatchToForm\(null\);\s*if \(countedStartLoadRef\.current !== matchFormLoadsRef\.current\) \{[^}]*\}\s*setTab\('match'\);/, 'a case’s match never carries into a quick match');
   const screen = read('src/app/screens/MatchScreen.tsx');
   assert.match(screen, /const quickMatch = !matchCaseId;/);
   assert.match(screen, /\{matchCase \? `Programs for \$\{matchCase\.title\}` : quickMatch \? 'Quick match' : 'Programs for this case'\}/, 'the screen says which case it is for');
@@ -526,7 +526,7 @@ check('both changed: a save says so and asks before it writes over the newer one
 
 check('changes not saved are asked about on every way to another match, not only Back', () => {
   const guard = body('keepOrDropEdits');
-  assert.match(guard, /const onForm = selectedMatchIdRef\.current;\s*if \(!unsavedEditsRef\.current \|\| !onForm \|\| onForm === targetMatchId\) return false;/, 'nothing to lose, or the same match stays: no question');
+  assert.match(guard, /const onForm = selectedMatchIdRef\.current;\s*if \(!onForm && newEditsRef\.current\) return askDropNewMatch\(targetMatchId, targetCaseId, go\);\s*if \(!unsavedEditsRef\.current \|\| !onForm \|\| onForm === targetMatchId\) return false;/, 'nothing to lose, or the same match stays: no question');
   assert.deepEqual([...guard.matchAll(/text: '([^']+)'/g)].map((found) => found[1]), ['Cancel', 'Don’t save', 'Save'], 'the same three as Back');
   assert.match(guard, /Alert\.alert\('Save your changes\?',/);
   assert.match(guard, /\{ text: 'Cancel', style: 'cancel' \},/, 'Cancel does nothing: the form and the screen stay');
@@ -535,8 +535,8 @@ check('changes not saved are asked about on every way to another match, not only
   assert.match(app, /const unsavedEditsRef = useRef\(false\);\s*unsavedEditsRef\.current = matchFormEdited;/);
   // Quick match, Find programs on another case, the answers of another case's request, a finished assessment of another case.
   assert.match(body('openQuickMatch'), /^function openQuickMatch\(\) \{\s*if \(keepOrDropEdits\(null, \(\) => latestRef\.current\.openQuickMatch\(\)\)\) return;/);
-  assert.match(body('startMatchForCase'), /const existing = matchForCase\(record, referralMatches\);\s*if \(keepOrDropEdits\(existing\?\.id \?\? null, \(\) => latestRef\.current\.startMatchForCase\(record, level\)\)\) return;/);
-  assert.match(body('startMatchFromAssessment'), /const existing = matchForCase\(record, referralMatches\);\s*(\/\/[^\n]*\n\s*)*if \(keepOrDropEdits\(existing\?\.id \?\? null, \(\) => latestRef\.current\.startMatchFromAssessment\(record, answers\)\)\) return;/);
+  assert.match(body('startMatchForCase'), /const existing = matchForCase\(record, referralMatches\);\s*if \(keepOrDropEdits\(existing\?\.id \?\? null, \(\) => latestRef\.current\.startMatchForCase\(record, level\), record\.id\)\) return;/);
+  assert.match(body('startMatchFromAssessment'), /const existing = matchForCase\(record, referralMatches\);\s*(\/\/[^\n]*\n\s*)*if \(keepOrDropEdits\(existing\?\.id \?\? null, \(\) => latestRef\.current\.startMatchFromAssessment\(record, answers\), record\.id\)\) return;/);
   const choose = body('choosePlacementProgram');
   assert.match(choose, /if \(keepOrDropEdits\(match\.id, \(\) => latestRef\.current\.choosePlacementProgram\(view, partner, choice\)\)\) return;/);
   assert.ok(choose.indexOf('keepOrDropEdits(') < choose.indexOf('setPlacementCompareId(null);\n    //'), 'asked while the answers are still up: Cancel leaves them there');
@@ -725,7 +725,7 @@ check('the case file saves EVERY field still being typed, not only the first', (
   assert.equal(caseFields.paymentStatusAfter({ quotedAmount: null, paidAmount: 500 }, { paidAmount: 0 }), 'none');
 
   const flush = body('flushPendingCaseFields');
-  assert.match(flush, /const \{ edits, problems \} = pendingCaseEdits\(record, fields, parseWholeDollars\);[\s\S]{0,300}saveCaseFieldEdits\(record, edits\);/);
+  assert.match(flush, /const \{ edits, problems \} = pendingCaseEdits\(record, waiting, parseWholeDollars\);[\s\S]{0,700}saveCaseFieldEdits\(record, edits\);/);
   // A waiting save takes only what was left when it was asked (a snapshot per
   // case), never a field typed since, and typing in another case never throws
   // away a case's waiting text (confirming audit, 2026-11-29).
@@ -1008,6 +1008,40 @@ check('words fit the platform, counts fit their number, and nothing is said twic
   const fab = app.match(/fab: \{ position: 'absolute', right: 18, bottom: (\d+), width: 54, height: (\d+),/);
   const under = app.match(/scrollContentUnderFab: \{ paddingBottom: (\d+) \},/);
   assert.ok(fab && under && Number(under[1]) >= Number(fab[1]) + Number(fab[2]) + 12, 'the list can scroll its last row clear of the button');
+});
+
+check('client audit 2026-11-30: a new match, Ask programs on a sample, the label prompt, the case file amounts, double taps', () => {
+  // A new match not saved yet (a case's, or a quick match) with criteria typed is asked about before another replaces it.
+  const model = read('src/app/model/match.ts');
+  assert.match(model, /useEffect\(\(\) => \{\s*if \(newFormBaselineRef\.current\?\.load === matchFormLoadsRef\.current\) return;\s*newFormBaselineRef\.current = \{ load: matchFormLoadsRef\.current, fields: formFields \};\s*\}\);/, 'the baseline is the form as first shown after a load');
+  assert.match(model, /const newFormEdited = !selectedMatchId && Boolean\(\s*newFormBaseline && newFormBaseline\.load === matchFormLoadsRef\.current && matchFieldsDiffer\(formFields, newFormBaseline\.fields\),\s*\);/, 'only a new form, only once its baseline is taken');
+  assert.match(model, /const newEditsRef = useRef\(false\);\s*newEditsRef\.current = newFormEdited;/);
+  const ask = body('askDropNewMatch');
+  assert.match(ask, /if \(targetMatchId === null && targetCaseId === pendingCaseMatchId\) return false;/, 'the same new match (its case, or Quick match on a quick match) stays as typed');
+  assert.match(ask, /Alert\.alert\('Discard the new match\?',/);
+  assert.deepEqual([...ask.matchAll(/text: '([^']+)'/g)].map((found) => found[1]), ['Cancel', 'Don’t save'], 'no Save: a quick match has no case');
+  assert.match(ask, /onPress: \(\) => \{ newEditsRef\.current = false; applyMatchToForm\(null\); go\(\); \}/, 'Don’t save clears it, so nothing asks again on the way');
+  // Ask programs on a sample: blocked before the match is saved (a write and a count).
+  const sheet = body('openPlacementSheet');
+  assert.ok(sheet.indexOf("blockedForSample('ask_programs', { ...formSampleTarget") >= 0
+    && sheet.indexOf("blockedForSample('ask_programs', { ...formSampleTarget") < sheet.indexOf('await currentOrSavedMatch()'), 'the sample guard comes before the save');
+  // "Use it anyway" on the family-name label: the composer presents once the Alert has gone (as the license path does).
+  assert.match(read('src/app/model/packets.ts'), /\{ text: 'Use it anyway', onPress: \(\) => afterSheetCloses\(\(\) => \{ void openPacketComposer\(partner, score, licenseChecked, licenseOverride, true\); \}\) \},/);
+  // A waiting save never takes a field of the same case being typed again now, and an unreadable amount is not left in the input.
+  const flush = body('flushPendingCaseFields');
+  assert.match(flush, /const typing = pendingCaseFieldsRef\.current\?\.caseId === caseId \? pendingCaseFieldsRef\.current : null;\s*const waiting: PendingCaseFields = \{ \.\.\.fields \};\s*if \(typing\) for \(const field of \['summary', 'quoted', 'paid'\] as const\) if \(typing\[field\] !== undefined\) delete waiting\[field\];/);
+  assert.match(flush, /if \(problems\.length\) \{\s*setCaseFieldResets\(/);
+  const modal = read('src/app/sheets/CaseDetailModal.tsx');
+  assert.match(modal, /key=\{`quoted-\$\{record\.quotedAmount \?\? 'none'\}-\$\{caseFieldResets\[`\$\{record\.id\}:quoted`\] \?\? 0\}`\}/);
+  assert.match(modal, /key=\{`paid-\$\{record\.paidAmount\}-\$\{caseFieldResets\[`\$\{record\.id\}:paid`\] \?\? 0\}`\}/);
+  // Double taps: an invitation in flight is known at once; a sample removal in flight survives Home remounting.
+  const card = read('src/lib/ProgramInviteCard.tsx');
+  assert.match(card, /async function send\(channel: 'email' \| 'link'\) \{\s*if \(sending\.current\) return;\s*sending\.current = true;/);
+  assert.match(card, /\} finally \{\s*sending\.current = false;/);
+  const banner = read('src/lib/SampleBanner.tsx');
+  assert.match(banner, /^let removalInFlight: \{ userId: string; run: Promise<string \| null> \} \| null = null;/m, 'kept outside the component');
+  assert.match(banner, /async function remove\(\) \{\s*if \(runningRemoval\(userId\)\) return;/);
+  assert.match(banner, /const running = runningRemoval\(userId\);\s*if \(running\) return running;/, 'a second start joins the one running');
 });
 
 check('the test runs with the others, and the change is written down', () => {

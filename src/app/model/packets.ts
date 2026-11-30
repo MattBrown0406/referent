@@ -230,7 +230,8 @@ export function usePacketActions(
         `"${matchClientLabel.trim()}" is in this family's case. The packet goes to a program, so use initials or a private label instead.`,
         [
           { text: 'Change the label', style: 'cancel' },
-          { text: 'Use it anyway', onPress: () => { void openPacketComposer(partner, score, licenseChecked, licenseOverride, true); } },
+          // The composer presents once the Alert has finished going away (as above).
+          { text: 'Use it anyway', onPress: () => afterSheetCloses(() => { void openPacketComposer(partner, score, licenseChecked, licenseOverride, true); }) },
         ],
       );
       return;

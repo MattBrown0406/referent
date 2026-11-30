@@ -52,7 +52,7 @@ export function CaseDetailModal({ app }: { app: AppModel }) {
     setCasePaymentForm, timelineDraft, setTimelineDraft, timelineKind, setTimelineKind, quickNoteContact, docLabel, setDocLabel, docUploading,
     docView, caseNextStepCaseId, members, businessData, assessmentCaseId, setAssessmentCaseId, familyAssessmentCaseId, setFamilyAssessmentCaseId,
     setLevelOfCareSeed, activeUserId, refreshBusiness, refreshAfterServerChange, caseAssessments, activeCase,
-    notePendingCaseField, flushPendingCaseFields, closeCase,
+    notePendingCaseField, flushPendingCaseFields, caseFieldResets, closeCase,
     openBenefitsEditor, openVobRequest, openVobAnswer, changeCaseStatus, selectCasePaymentStatus, removeCaseContact, openOutreachForCase,
     contactAction, addTimelineEntry, pickCaseDocument, viewCaseDocument, removeCaseDocument, startMatchForCase, teamWorkspace, pickCaseAssignee,
     pickFollowUpAssignee, followUpAssigneeLabel, timelineMetaLine, openCaseNextStep, sampleIdx, partnerById,
@@ -253,7 +253,7 @@ export function CaseDetailModal({ app }: { app: AppModel }) {
                 <View style={{ flex: 1 }}>
                   <Text style={styles.infoLabel}>Quoted</Text>
                   <TextInput
-                    key={`quoted-${record.quotedAmount ?? 'none'}`}
+                    key={`quoted-${record.quotedAmount ?? 'none'}-${caseFieldResets[`${record.id}:quoted`] ?? 0}`}
                     defaultValue={record.quotedAmount != null ? String(record.quotedAmount) : ''}
                     onChangeText={(text) => notePendingCaseField(record.id, 'quoted', text)}
                     onBlur={() => flushPendingCaseFields()}
@@ -267,7 +267,7 @@ export function CaseDetailModal({ app }: { app: AppModel }) {
                 <View style={{ flex: 1 }}>
                   <Text style={styles.infoLabel}>Paid</Text>
                   <TextInput
-                    key={`paid-${record.paidAmount}`}
+                    key={`paid-${record.paidAmount}-${caseFieldResets[`${record.id}:paid`] ?? 0}`}
                     defaultValue={record.paidAmount ? String(record.paidAmount) : ''}
                     onChangeText={(text) => notePendingCaseField(record.id, 'paid', text)}
                     onBlur={() => flushPendingCaseFields()}

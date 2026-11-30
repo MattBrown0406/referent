@@ -80,8 +80,11 @@ attached or removed automatically, and no migration touches these rows.
   (`keepOrDropEdits`). A program chosen for the match already on the form
   leaves the form as it is. A new match not saved yet, and a quick match,
   stay on the form as typed: coming in again from the same case (or Quick
-  match) shows them again; they are replaced, unasked, when another case's
-  match is opened. Leaving by a tab keeps changes too (the screen says
+  match) shows them again. With criteria typed (anything that differs from
+  the form as it was first shown: blank, or the case's hints), every other
+  way of replacing them asks "Discard the new match?" with Cancel or Don't
+  save (no Save: a quick match has no case; Cancel, then save it on the
+  Match screen). Leaving by a tab keeps changes too (the screen says
   "Changes not saved yet", with Undo changes).
 - **"Changes not saved yet" means typed here.** The form remembers what it
   was loaded from or last saved as (its baseline) and is compared with
