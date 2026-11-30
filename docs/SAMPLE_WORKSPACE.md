@@ -177,7 +177,11 @@ How the database does it (migration section 8):
   that is not JSON, or any value but `1` all mean no, and none of them is
   an error.
 - A RESTRICTIVE row-level rule named `<table>: sample rows on request`, for
-  every command, on the five root tables: `NOT is_sample OR (SELECT
+  every command and for the client roles only (`TO anon, authenticated`:
+  the service role skips row-level security, and any other role is not
+  granted the two functions a rule calls, so a rule reaching it would make
+  every read fail with "permission denied for function"), on the five root
+  tables: `NOT is_sample OR (SELECT
   sample_rows_visible())`. The sub-select makes it one read of the header a
   statement, not one a row.
 - The same on the six child tables a client loads whole (not one case or

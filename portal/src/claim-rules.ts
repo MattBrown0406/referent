@@ -236,14 +236,15 @@ export function reviewMessage(reason: string): string {
     already_manages: 'This account already manages another listing.',
     address_opted_out: 'We could not send a code to that address. Use another address at your program.',
     too_many_codes: 'Too many codes were sent today, so no code was sent.',
+    code_bounced: 'A code we sent for this request could not be delivered, so no more codes are sent.',
     listing_unavailable: 'The listing is not live right now.',
   };
   return why[reason] ? `${lead} ${why[reason]}` : lead;
 }
 
-/** Reasons a different address at the program could still fix. */
+/** Reasons a different address at the program could still fix. website_confirmed: no code went while the website was unchecked, and now one can. */
 export function canRetryWithEmail(reason: string): boolean {
-  return ['', 'no_work_email', 'free_mail', 'domain_mismatch', 'address_opted_out', 'code_not_confirmed'].includes(reason);
+  return ['', 'no_work_email', 'free_mail', 'domain_mismatch', 'address_opted_out', 'code_not_confirmed', 'website_confirmed'].includes(reason);
 }
 
 export type ClaimOutcome =

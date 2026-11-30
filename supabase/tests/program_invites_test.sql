@@ -11,7 +11,7 @@
 -- This file is never pasted into production.
 
 BEGIN;
-SELECT plan(229);
+SELECT plan(251);
 
 -- a1 is the platform admin. b1, b2 and b3 own practices a month old (b3 has
 -- not confirmed its own email). b4's practice is new today. c1..c7 and
@@ -174,6 +174,34 @@ UPDATE public.global_partners SET website = 'https://aspen-new.example/' WHERE i
 SELECT set_config('request.jwt.claim.sub', '', true);
 SELECT is(public.program_claim_auto_reason('d7000000-0000-0000-0000-0000000000f1', 'aspen-new.example', NULL), 'website_unconfirmed',
   'a staff save that leaves the domain as it was is not a confirmation');
+-- A page that becomes a home page on the same domain is a change, the same page written another way is not.
+SELECT set_config('request.jwt.claim.sub', 'b2000000-0000-0000-0000-0000000000f1', true);
+UPDATE public.global_partners SET website = 'https://bighost.example' WHERE id = 'df000000-0000-0000-0000-0000000000f1';
+SELECT is((SELECT by_staff::text || ':' || (changed_by = 'b2000000-0000-0000-0000-0000000000f1')::text FROM public.listing_website_changes
+            WHERE global_partner_id = 'df000000-0000-0000-0000-0000000000f1'), 'false:true',
+  'a practice turning a page on a larger site into that site''s home page is a change of website');
+SELECT set_config('request.jwt.claim.sub', '', true);
+UPDATE public.global_partners SET website = 'https://bighost.example/pathhouse' WHERE id = 'df000000-0000-0000-0000-0000000000f1';
+SELECT set_config('request.jwt.claim.sub', 'b2000000-0000-0000-0000-0000000000f1', true);
+UPDATE public.global_partners SET website = 'HTTP://www.BigHost.example/PathHouse/#top' WHERE id = 'df000000-0000-0000-0000-0000000000f1';
+SELECT set_config('request.jwt.claim.sub', '', true);
+SELECT is((SELECT by_staff FROM public.listing_website_changes WHERE global_partner_id = 'df000000-0000-0000-0000-0000000000f1'), true,
+  'the same page written another way (capitals, http, www, a slash, a fragment) is not');
+-- A claimant's proposed website that staff approve in the directory review queue stays the claimant's.
+INSERT INTO public.global_partners (id, name, organization, types, city, state, status, website, email)
+VALUES ('d0000000-0000-0000-0000-0000000000f1', 'Intake', 'Fir Lane', ARRAY['Inpatient'], 'Bend', 'OR', 'active', 'firlane.example', 'info@firlane.example');
+INSERT INTO public.directory_review_requests (kind, global_partner_id, org_id, requested_by, proposed)
+VALUES ('identity_edit', 'd0000000-0000-0000-0000-0000000000f1', current_setting('test.org_b2')::uuid, 'b2000000-0000-0000-0000-0000000000f1',
+        jsonb_build_object('website', 'https://firlane-new.example'));
+SELECT set_config('request.jwt.claim.sub', 'a1000000-0000-0000-0000-0000000000f1', true);
+SELECT is(public.resolve_directory_review_request((SELECT id FROM public.directory_review_requests WHERE global_partner_id = 'd0000000-0000-0000-0000-0000000000f1'), true),
+  'approved', 'staff approve a claimant''s change of website');
+SELECT set_config('request.jwt.claim.sub', '', true);
+SELECT is((SELECT by_staff::text || ':' || (changed_by = 'b2000000-0000-0000-0000-0000000000f1')::text FROM public.listing_website_changes
+            WHERE global_partner_id = 'd0000000-0000-0000-0000-0000000000f1'), 'false:true',
+  'the new website is recorded as the claimant''s: approving the request is not a check of the website');
+SELECT is(public.program_claim_auto_reason('d0000000-0000-0000-0000-0000000000f1', 'firlane-new.example', NULL), 'website_unconfirmed',
+  'so it holds claims until staff confirm it');
 SELECT set_config('request.jwt.claim.sub', 'b2000000-0000-0000-0000-0000000000f1', true);
 SET LOCAL ROLE authenticated;
 SELECT throws_ok($$ SELECT public.confirm_listing_website('d7000000-0000-0000-0000-0000000000f1', 'aspen-new.example') $$, '42501', NULL, 'a practice cannot confirm a website');
@@ -571,6 +599,55 @@ SELECT is(public.my_program_claim_progress() ->> 'review_reason', 'code_not_conf
 SELECT is(public.cancel_program_claim_request(), true, 'the request can still be cancelled');
 RESET ROLE;
 
+-- Limits that a few free accounts cannot use to stop a program, or everybody, from claiming by code.
+-- Accounts 71..77 each have a (cancelled) request, and pg_temp.lim_code stands for a code sent for one.
+INSERT INTO auth.users (id, email, email_confirmed_at)
+SELECT ('7' || n || '000000-0000-0000-0000-0000000000f1')::uuid, 'lim' || n || '@example.test', now() FROM generate_series(1, 7) n;
+INSERT INTO public.program_claim_requests (user_id, global_partner_id, contact_name, status)
+SELECT ('7' || n || '000000-0000-0000-0000-0000000000f1')::uuid, 'dd000000-0000-0000-0000-0000000000f1', 'Lim', 'cancelled' FROM generate_series(1, 7) n;
+CREATE FUNCTION pg_temp.lim(p_n integer) RETURNS uuid LANGUAGE sql AS $$ SELECT ('7' || p_n || '000000-0000-0000-0000-0000000000f1')::uuid $$;
+CREATE FUNCTION pg_temp.lim_code(p_n integer, p_listing uuid, p_email text) RETURNS void LANGUAGE sql AS $$
+  INSERT INTO public.program_claim_codes (request_id, user_id, global_partner_id, email, email_hash)
+  SELECT r.id, r.user_id, p_listing, p_email, public.program_email_hash(p_email) FROM public.program_claim_requests r WHERE r.user_id = pg_temp.lim(p_n)
+$$;
+SELECT pg_temp.lim_code(1, 'dd000000-0000-0000-0000-0000000000f1', m || '@pineflat.example') FROM unnest(ARRAY['a', 'b', 'c']) m;
+SELECT is(public.program_claim_code_problem(pg_temp.lim(1), 'dd000000-0000-0000-0000-0000000000f1', 'd@pineflat.example'), 'too_many_codes',
+  'one account gets three codes a day for one listing, whatever the addresses');
+SELECT is(public.program_claim_code_problem(pg_temp.lim(1), 'de000000-0000-0000-0000-0000000000f1', 'e@west.pineflat.example'), NULL,
+  'and can still ask for another listing (five a day in all)');
+SELECT pg_temp.lim_code(n, 'dd000000-0000-0000-0000-0000000000f1', 'x' || n || '@pineflat.example') FROM generate_series(2, 5) n;
+SELECT is(public.program_claim_code_problem(pg_temp.lim(6), 'dd000000-0000-0000-0000-0000000000f1', 'y6@pineflat.example'), 'too_many_codes',
+  'codes for one listing go to at most five accounts a day, however few codes each asked for');
+SELECT is(public.program_claim_code_problem(pg_temp.lim(2), 'dd000000-0000-0000-0000-0000000000f1', 'y2@pineflat.example'), NULL,
+  'an account already counted for the listing keeps its own limits');
+UPDATE public.program_claim_codes SET bounced_at = now() WHERE user_id = pg_temp.lim(5);
+SELECT is(public.program_claim_code_problem(pg_temp.lim(6), 'dd000000-0000-0000-0000-0000000000f1', 'y6@pineflat.example'), NULL,
+  'an account whose code bounced (a made-up address) does not count against the listing');
+SELECT is(public.program_claim_code_problem(pg_temp.lim(5), 'de000000-0000-0000-0000-0000000000f1', 'z5@west.pineflat.example'), 'code_bounced',
+  'and gets no more codes for any listing');
+SET LOCAL ROLE service_role;
+SELECT is(public.program_email_bounced('re_code_1', 'Ana@JuniperRidge.example', 'bounced'), true, 'Resend reports that a code email bounced');
+RESET ROLE;
+SELECT is((SELECT public.program_claim_code_problem(c.user_id, 'd9000000-0000-0000-0000-0000000000f1', 'ana2@willow.example') || ':' || (c.bounced_at IS NOT NULL)::text
+             FROM public.program_claim_codes c WHERE c.user_id = 'c1000000-0000-0000-0000-0000000000f1'), 'code_bounced:true',
+  'the code reads bounced, and the account that asked for it gets no more codes');
+SELECT ok(public.program_claim_reason_label('code_bounced') LIKE '%bounced%no more codes%', 'staff read why in plain words');
+-- Everybody: past 300 codes a day an account gets at most two, past 1,000 nobody gets one.
+INSERT INTO public.program_claim_codes (request_id, user_id, global_partner_id, email, email_hash)
+SELECT r.id, r.user_id, 'd2000000-0000-0000-0000-0000000000f1', 'f' || n || '@fill.example', public.program_email_hash('f' || n || '@fill.example')
+  FROM public.program_claim_requests r, generate_series(1, 300) n WHERE r.user_id = pg_temp.lim(7);
+SELECT is(public.program_claim_code_problem(pg_temp.lim(6), 'de000000-0000-0000-0000-0000000000f1', 'q1@west.pineflat.example'), NULL,
+  'a busy day does not stop an account''s first code');
+SELECT pg_temp.lim_code(6, 'de000000-0000-0000-0000-0000000000f1', 'q' || n || '@west.pineflat.example') FROM generate_series(1, 2) n;
+SELECT is(public.program_claim_code_problem(pg_temp.lim(6), 'de000000-0000-0000-0000-0000000000f1', 'q3@west.pineflat.example'), 'too_many_codes',
+  'but past 300 codes in a day an account gets at most two');
+INSERT INTO public.program_claim_codes (request_id, user_id, global_partner_id, email, email_hash)
+SELECT r.id, r.user_id, 'd2000000-0000-0000-0000-0000000000f1', 'g' || n || '@fill.example', public.program_email_hash('g' || n || '@fill.example')
+  FROM public.program_claim_requests r, generate_series(1, 700) n WHERE r.user_id = pg_temp.lim(7);
+SELECT is(public.program_claim_code_problem('c9000000-0000-0000-0000-0000000000f1', 'de000000-0000-0000-0000-0000000000f1', 'r@west.pineflat.example'), 'too_many_codes',
+  'and past 1,000 nobody gets one');
+DELETE FROM public.program_claim_codes WHERE user_id IN (SELECT pg_temp.lim(n) FROM generate_series(1, 7) n);
+
 -- Each reason, from the portal's call (c3 asks, cancels, asks again).
 SELECT set_config('request.jwt.claim.sub', 'c3000000-0000-0000-0000-0000000000f1', true);
 SET LOCAL ROLE authenticated;
@@ -589,19 +666,17 @@ SELECT throws_ok($$ SELECT public.start_program_claim('d1000000-0000-0000-0000-0
 RESET ROLE;
 SELECT is((SELECT count(*)::integer FROM public.program_claim_codes WHERE user_id = 'c3000000-0000-0000-0000-0000000000f1'), 0, 'none of them was sent a code');
 
--- A website a practice set: the address is still proved, then ReferralFit decides.
+-- A website a practice set: no code goes to its domain until ReferralFit has checked it.
 SELECT set_config('request.jwt.claim.sub', 'c4000000-0000-0000-0000-0000000000f1', true);
 SET LOCAL ROLE authenticated;
-SELECT is(public.start_program_claim('d7000000-0000-0000-0000-0000000000f1', 'Pat', 'Owner', '', '', 'pat@aspen-new.example', NULL) ->> 'outcome', 'code_sent',
-  'a held listing still sends the code');
+SELECT is(public.start_program_claim('d7000000-0000-0000-0000-0000000000f1', 'Pat', 'Owner', '', '', 'pat@aspen-new.example', NULL) - 'request_id',
+  jsonb_build_object('outcome', 'review', 'reason', 'website_unconfirmed'),
+  'a listing whose website a practice set sends no code to that domain: the request goes to ReferralFit');
+SELECT is(public.program_claim_send_code('pat@aspen-new.example') - 'request_id',
+  jsonb_build_object('outcome', 'review', 'reason', 'website_unconfirmed', 'kept', true), 'asking again sends nothing either');
 RESET ROLE;
-SET LOCAL ROLE service_role;
-SELECT set_config('test.code4', (SELECT data ->> 'code' FROM public.email_outbox_claim(20) WHERE kind = 'program_claim_code' AND email = 'pat@aspen-new.example'), true);
-RESET ROLE;
-SET LOCAL ROLE authenticated;
-SELECT is(public.program_claim_check_code(current_setting('test.code4')) - 'request_id',
-  jsonb_build_object('outcome', 'review', 'reason', 'website_unconfirmed'), 'the right code proves the address, and the request goes to ReferralFit');
-RESET ROLE;
+SELECT is((SELECT count(*)::integer FROM public.program_claim_codes WHERE user_id = 'c4000000-0000-0000-0000-0000000000f1'), 0,
+  'no code row, so no email to a domain only a practice vouches for');
 SELECT is((SELECT count(*)::integer FROM public.center_members WHERE user_id = 'c4000000-0000-0000-0000-0000000000f1'), 0, 'nothing is handed over');
 SELECT ok((SELECT o.not_before <= now() FROM public.email_outbox o JOIN public.program_claim_requests r ON r.id::text = o.data ->> 'claim_request_id'
             WHERE o.kind = 'claim_request' AND r.user_id = 'c4000000-0000-0000-0000-0000000000f1'), 'ReferralFit''s email is let go now');
@@ -611,15 +686,15 @@ CREATE TEMP TABLE admin_mail ON COMMIT DROP AS SELECT * FROM public.email_outbox
 RESET ROLE;
 SELECT is((SELECT string_agg((data ->> 'listing_name') || ':' || (data ->> 'email_confirmed') || ':' || (data ->> 'verified_by') || ':' || (data ->> 'website_unconfirmed')
                              || ':' || ((data ->> 'review') LIKE '%not by ReferralFit%'), ' ' ORDER BY data ->> 'listing_name')
-             FROM admin_mail WHERE kind = 'claim_request'), 'Aspen Sober Living:true:code:true:true Willow Detox:false::false:false',
-  'ReferralFit''s email says why each waiting request needs a person, how an address was proved, and that the website is not confirmed');
+             FROM admin_mail WHERE kind = 'claim_request'), 'Aspen Sober Living:false::true:true Willow Detox:false::false:false',
+  'ReferralFit''s email says why each waiting request needs a person, that nothing was proved, and that the website is not confirmed');
 SELECT is((SELECT count(*)::integer FROM admin_mail WHERE kind = 'claim_request' AND data ? 'email_matches_website'), 0,
   'and nothing about the account''s unconfirmed sign-in email');
 SELECT set_config('request.jwt.claim.sub', 'a1000000-0000-0000-0000-0000000000f1', true);
 SET LOCAL ROLE authenticated;
 SELECT is((SELECT review_reason || '|' || verified_email || '|' || verified_by || '|' || website_unconfirmed || '|' || auto_claims_off || '|' || (review_label LIKE '%not by ReferralFit%')
-             FROM public.list_program_claim_requests() WHERE listing_name = 'Aspen Sober Living'), 'website_unconfirmed|pat@aspen-new.example|code|true|false|true',
-  'the queue shows why it needs a person, the address that was proved and how, and that the website is not confirmed');
+             FROM public.list_program_claim_requests() WHERE listing_name = 'Aspen Sober Living'), 'website_unconfirmed|||true|false|true',
+  'the queue shows why it needs a person, that no address was proved, and that the website is not confirmed');
 SELECT is((SELECT string_agg(review_reason || '/' || verified_by || '/' || website_unconfirmed, ',' ORDER BY review_reason) FROM public.list_program_claim_requests() WHERE listing_name = 'Willow Detox'),
   'no_work_email//false', 'and the reason for each other waiting request, with nothing proved');
 SELECT is((SELECT count(*)::integer FROM public.list_program_claim_requests() q WHERE q.email_matches_website IS DISTINCT FROM false), 0,
@@ -636,11 +711,21 @@ SELECT ok(public.program_listing_website_trusted('d7000000-0000-0000-0000-000000
   'from then on ReferralFit stands behind that website: for claims and for where it emails');
 SELECT is(public.program_claim_auto_reason('d7000000-0000-0000-0000-0000000000f1', 'aspen-new.example', 'c4000000-0000-0000-0000-0000000000f1'), NULL,
   'a person who proves an address there is approved without staff');
+SELECT set_config('request.jwt.claim.sub', 'c4000000-0000-0000-0000-0000000000f1', true);
+SET LOCAL ROLE authenticated;
+SELECT is(public.program_claim_send_code('pat@aspen-new.example') ->> 'outcome', 'code_sent', 'and the waiting program can now ask for a code');
+RESET ROLE;
 SELECT set_config('request.jwt.claim.sub', 'b2000000-0000-0000-0000-0000000000f1', true);
 UPDATE public.global_partners SET website = 'https://aspen-third.example' WHERE id = 'd7000000-0000-0000-0000-0000000000f1';
 SELECT is(public.program_claim_auto_reason('d7000000-0000-0000-0000-0000000000f1', 'aspen-third.example', NULL), 'website_unconfirmed',
   'a new website from outside ReferralFit clears the confirmation');
 UPDATE public.global_partners SET website = 'https://aspen-new.example' WHERE id = 'd7000000-0000-0000-0000-0000000000f1';
+UPDATE public.program_claim_codes SET created_at = created_at - interval '2 minutes' WHERE user_id = 'c4000000-0000-0000-0000-0000000000f1';
+SELECT set_config('request.jwt.claim.sub', 'c4000000-0000-0000-0000-0000000000f1', true);
+SET LOCAL ROLE authenticated;
+SELECT is(public.program_claim_send_code('pat@aspen-new.example') - 'request_id',
+  jsonb_build_object('outcome', 'review', 'reason', 'website_unconfirmed', 'kept', true), 'and from then on no more codes go there');
+RESET ROLE;
 SELECT set_config('request.jwt.claim.sub', 'a1000000-0000-0000-0000-0000000000f1', true);
 SET LOCAL ROLE authenticated;
 SELECT is(public.decide_program_claim_request((SELECT id FROM public.list_program_claim_requests() WHERE listing_name = 'Aspen Sober Living'), true, ''), 'approved',
@@ -837,6 +922,14 @@ SELECT is(public.approve_center_claim_request((SELECT id FROM public.center_clai
 RESET ROLE;
 SELECT ok((SELECT has_function_privilege('authenticated', p.oid, 'EXECUTE') AND NOT has_function_privilege('anon', p.oid, 'EXECUTE')
              FROM pg_proc p WHERE p.oid = 'public.approve_center_claim_request(uuid)'::regprocedure), 'with the grants it had');
+
+-- A listing nobody manages any more: automatic claims go off, and only staff turn them back on.
+SELECT ok(NOT public.program_listing_auto_claims_off('d3000000-0000-0000-0000-0000000000f1') AND NOT public.program_listing_auto_claims_off('d6000000-0000-0000-0000-0000000000f1'),
+  'a managed listing has automatic claims on');
+UPDATE public.global_partners SET owner_org_id = NULL WHERE id = 'd3000000-0000-0000-0000-0000000000f1';
+DELETE FROM public.center_members WHERE user_id = 'c8000000-0000-0000-0000-0000000000f1';
+SELECT ok(public.program_listing_auto_claims_off('d3000000-0000-0000-0000-0000000000f1') AND public.program_listing_auto_claims_off('d6000000-0000-0000-0000-0000000000f1'),
+  'once its workspace lets it go, or its last program account leaves, automatic claims for it are off');
 
 -- ===========================================================================
 -- G. ACLs

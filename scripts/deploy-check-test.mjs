@@ -109,11 +109,27 @@ check('the workflow runs only after Quality passed on main, checks before and af
   assert.match(workflow, /for fn in \$FUNCTIONS; do\s*\n\s*supabase functions deploy "\$fn"/);
   // Only the tested tip of main.
   assert.match(workflow, /tip="\$\(git ls-remote origin refs\/heads\/main \| cut -f1\)"\s*\n\s*if \[ "\$sha" != "\$tip" \]; then\s*\n\s*echo "current=false"/, 'an older commit is never deployed');
-  assert.match(workflow, /select\(\.name == "verify" and \.conclusion == "success"\)/, 'a manual run still needs Quality to have passed on that commit');
+  // A manual run still needs Quality to have passed on that commit: the Quality workflow's own push run on main, not any check named verify.
+  assert.doesNotMatch(workflow, /check-runs/, 'a check run named verify (which any workflow or pull request can report) is not proof');
+  assert.match(workflow, /gh api "repos\/\$GITHUB_REPOSITORY\/actions\/runs\?head_sha=\$sha&event=push&branch=main&per_page=100" --paginate/);
+  assert.match(workflow, /select\(\(\.path \| startswith\("\.github\/workflows\/quality\.yml"\)\) and \.name == "Quality" and \.conclusion == "success"\)/);
+  assert.match(workflow, /permissions:\s*\n\s*contents: read\s*\n\s*actions: read\s*\n/, 'it may read workflow runs and nothing more');
   const gated = workflow.split('- uses: actions/setup-node@')[1];
   assert.equal((gated.match(/if: steps\.setup\.outputs\.configured == 'true' && steps\.tip\.outputs\.current == 'true'/g) || []).length, (gated.match(/\n      - /g) || []).length + 1, 'every step after the tip check waits for it');
   assert.match(workflow, /configured=false/, 'without the secrets it does nothing and says so');
-  assert.match(workflow, /SUPABASE_ACCESS_TOKEN: \$\{\{ secrets\.DEPLOY_TOKEN \}\}\s*\n\s*SUPABASE_DB_PASSWORD: \$\{\{ secrets\.DATABASE_PASSWORD \}\}/, 'the two repository secrets, under the names they were saved with');
+  // The two repository secrets, under the names they were saved with, handed only to the steps that run the CLI against the project.
+  const steps = workflow.split('\n      - ').slice(1);
+  const jobHead = workflow.split('\n    steps:')[0];
+  assert.doesNotMatch(jobHead, /secrets\./, 'no secret is set for the whole job');
+  const withToken = steps.filter((step) => step.includes('SUPABASE_ACCESS_TOKEN: ${{ secrets.DEPLOY_TOKEN }}'));
+  const withPassword = steps.filter((step) => step.includes('SUPABASE_DB_PASSWORD: ${{ secrets.DATABASE_PASSWORD }}'));
+  assert.equal(withToken.length, 5, 'the token: link, the two history checks, the functions and the push');
+  assert.ok(withToken.every((step) => /\brun: [|]?\s*[\s\S]*supabase (link|migration list|functions deploy|db push)/.test(step)), 'only steps that run the CLI get the token');
+  assert.equal(withPassword.length, 4, 'the database password: not for deploying functions');
+  assert.ok(!withPassword.some((step) => step.includes('supabase functions deploy')));
+  assert.ok(steps.filter((step) => /secrets\./.test(step)).every((step) => withToken.includes(step) || /HAS_(DEPLOY_TOKEN|DATABASE_PASSWORD): \$\{\{ secrets\.\w+ != '' \}\}/.test(step)),
+    'every other step sees at most whether a secret is set');
+  assert.ok(!steps.find((step) => step.includes('id: tip')).includes('secrets.'), 'the tip check, which runs before anything is verified, never sees a secret');
   assert.doesNotMatch(workflow, /echo.*SUPABASE_(ACCESS_TOKEN|DB_PASSWORD)\b(?!.*secrets)/, 'no secret is printed');
 });
 

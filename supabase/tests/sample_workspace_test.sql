@@ -73,9 +73,9 @@ SELECT is(
 SELECT is(
   (SELECT string_agg(tablename, ',' ORDER BY tablename) FROM pg_policies
     WHERE schemaname = 'public' AND policyname = tablename || ': sample rows on request'
-      AND permissive = 'RESTRICTIVE' AND cmd = 'ALL' AND roles = '{public}'),
+      AND permissive = 'RESTRICTIVE' AND cmd = 'ALL' AND roles = '{anon,authenticated}'),
   'case_contacts,case_stage_history,cases,follow_ups,match_profiles,partners,program_credentials,referrals,touches,user_favorites,vob_requests',
-  'the five root tables and the six child tables a client loads whole each have the rule that hides sample rows, for every command and every role');
+  'the five root tables and the six child tables a client loads whole each have the rule that hides sample rows, for every command, for the client roles only');
 SELECT is(
   (SELECT count(*)::int FROM pg_policies WHERE schemaname = 'public' AND policyname LIKE '%: sample rows on request'
       AND (qual NOT LIKE '%( SELECT sample_rows_visible() AS sample_rows_visible)%' OR qual LIKE '%sample_row_is%')),

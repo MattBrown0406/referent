@@ -159,7 +159,9 @@ locked, for the address the request proved, and binds only on "nothing".
    claim by itself, however long ago it was set. There is no waiting period
    that runs out.
 8. **Automatic claims are not off** for the listing (they go off when staff
-   remove a manager, and stay off until staff turn them on).
+   remove a manager, and when a listing somebody managed is left with no
+   manager: its workspace lets it go or is deleted, or its last program
+   account leaves or is deleted. They stay off until staff turn them on).
 9. **Nobody else is waiting for the listing**: no practice has an open
    request to manage it, and no other program account has a waiting
    request. If one does, both wait for Matt. An automatic approval never
@@ -176,21 +178,29 @@ requests, with the reason shown, and Matt is emailed as before.
 | `no_website` | The listing has no website to check an email against. |
 | `shared_website` | The listing's website is on a shared site (a site builder, a social page, a government or school site), so an email cannot prove who they are. |
 | `website_page` | The listing's website is a page on a larger site (something follows the site's name), so an email at that site cannot prove who they are. |
-| `website_unconfirmed` | The listing's website was set by a practice, not by ReferralFit, and nobody at ReferralFit has confirmed it. Open it and check it is the program's real website before you decide. |
-| `website_confirmed` | You confirmed the listing's website after this request was made. Approve it if they proved an address at that website. |
+| `website_unconfirmed` | The listing's website was set by a practice or a listing's manager, not by ReferralFit, and nobody at ReferralFit has confirmed it. Open it and check it is the program's real website before you decide. |
+| `website_confirmed` | You confirmed the listing's website after this request was made. Approve it if they proved an address at that website. If they did not, they can now ask for a code from the portal. |
 | `auto_claims_off` | Automatic claims are off for this listing (a manager was removed, or you turned them off). Call the main number on the program's website before approving. |
 | `workspace_claim_waiting` | A practice also asked to manage this listing. |
 | `other_request_waiting` | Another account also asked to manage this listing. Decide which one is the program. |
 | `code_not_confirmed` | A code was sent to their email at the program, and they have not entered it. |
 | `address_opted_out` | That address asked not to get email from ReferralFit, so no code was sent. |
 | `too_many_codes` | Too many codes were sent today, so no code was sent. |
+| `code_bounced` | A code sent for this account bounced (the address does not exist) or was marked as spam, so no more codes are sent for it. |
 | `already_claimed`, `already_manages`, `listing_unavailable` | Another account manages it, this account manages another, or the listing is not live. |
 
 For the four reasons where the address is at the listing's website and a
 person must still decide (`website_unconfirmed`, `auto_claims_off`,
-`workspace_claim_waiting`, `other_request_waiting`), the code still goes out
-(or the emailed link still counts), so the queue shows what was proved, for
-example "Proved by a code sent to pat@program.com". When ReferralFit has
+`workspace_claim_waiting`, `other_request_waiting`), an emailed invitation's
+link still counts as proof, so the queue shows what was proved. For three
+of them the code still goes out too, for example "Proved by a code sent to
+pat@program.com". **For `website_unconfirmed` no code goes out**: the domain
+is only a practice's (or a claimant's) word, so ReferralFit does not send
+mail there on a stranger's request. The request waits for Matt with nothing
+proved. When he taps **Website confirmed**, the request reads
+`website_confirmed` and the portal offers the program "send a code" again:
+the code now goes, and a right code approves it as usual (or Matt approves
+it by hand). When an emailed link proved the address and ReferralFit has
 not confirmed the website, the line under it says so: "That address is at
 the website now on the listing, which ReferralFit has not confirmed." The
 same words are in Matt's email. Nothing calls an unconfirmed website "the
@@ -209,11 +219,26 @@ Matt approves the listing), the seed workspace's edits, and a claimant
 editing its own listing. There was no record of who set it.
 
 The migration adds `listing_website_changes`: one row per listing, written
-by a trigger whenever the website's domain changes (or a listing is created
-with one): when, whether **staff** did it, and whether staff **confirmed** it
+by a trigger whenever the website changes (or a listing is created with
+one): when, whether **staff** did it, and whether staff **confirmed** it
 since. Staff means a platform admin, or no signed-in user at all (the SQL
-editor, a migration). Listings that practices submitted before the migration
-are backfilled as not set by staff, not confirmed.
+editor, a migration).
+
+- A change is a new domain **or a new page** on it: `bighost.com/juniper` to
+  `bighost.com` is a change (a page on a larger site became a home page that
+  can match an address). The same website written another way (capitals,
+  `http` or `https`, `www`, a trailing slash, a `#fragment`) is not.
+- A platform admin **approving a claimant's proposed website** in the
+  directory review queue (an `identity_edit`) records it as the
+  claimant's, not as staff's: approving that request is not a check of
+  the website. Only **Website confirmed** is.
+- Backfilled as not set by staff, not confirmed: every listing whose
+  website may have come from outside ReferralFit before the migration. One
+  a practice submitted, one a workspace owns or a program account manages
+  (claimants edit their own listing), and one made by a signed-in account
+  that is not a platform admin. A workspace with a platform admin in it
+  counts as staff. Listings ReferralFit made itself (the seed, the SQL
+  editor) are not backfilled and count as staff's.
 
 **Rule:** a website set or changed by anyone else never approves a claim
 until a platform admin taps **Website confirmed** for that listing. This is
@@ -331,19 +356,47 @@ you": ReferralFit does not say the practice works with the program.
 | A code | 8 digits, 30 minutes, 5 tries, kept only as a hash |
 | Where a code goes | Only to an address at the listing's website (rules 2 to 6). Nobody else can be mailed through this |
 | New code | One a minute. Asking for a new one retires the old one |
-| One account | 5 codes a day |
+| One account | 5 codes a day, at most 3 of them for one listing |
+| An account whose code bounced or was marked as spam | No more codes (for 30 days, while the code row is kept) |
 | One address (without its `+tag`) | 3 codes a day |
-| One listing | 10 codes a day |
-| All together | 300 a day |
+| One listing | Codes for at most 5 accounts a day. An account whose code bounced is not counted, and an account already counted keeps its own limits |
+| All together | Past 300 codes in a day, an account gets at most 2 that day. Past 1,000, none |
 
-With 8 digits, 5 tries per code and 10 codes a day per listing, guessing a
-code is a 1 in 2,000,000 chance per listing per day.
+**Why these limits.** Accounts are free and "Confirm email" is off in
+production, so a limit that a few accounts can fill is a switch anyone can
+press. The old limits (10 codes a listing, 300 in all) let two accounts send
+ten codes to made-up addresses at a program's domain and push that program
+to Matt's queue for the day, and about sixty accounts stop claiming by code
+for everybody. Now:
+
+- A listing counts **accounts**, not codes, so filling it takes five
+  accounts, and a code to a made-up address bounces: the bounce takes that
+  account out of the listing's count and ends codes for it. To fill a
+  listing, five accounts must each send codes to **real** mailboxes at the
+  program, at most 3 a mailbox a day, which the program sees.
+- The day's total stops **the accounts driving it**: past 300 codes, each
+  account gets two that day (a person who mistyped their address can still
+  try again), not five. The hard stop for everybody is 1,000 a day, a
+  ceiling on cost and on referralfit.com's sending reputation, about a
+  hundred times a normal day. Reaching it takes hundreds of accounts, each
+  stopped after a code or two by the bounce rule.
+- Nothing here stops a program for good: a request that cannot get a code
+  waits for Matt, as before.
+
+Without the Resend webhook (see Deploy) bounces are not recorded, and the
+limits fall back to counting accounts.
+
+Guessing: a listing's codes come from at most 5 accounts with 3 codes each
+(15 codes, 5 tries each), so guessing a code is about a 1 in 1,300,000 chance
+per listing per day, and only for codes the guesser never sees (sent to the
+program's real mailboxes, 3 a mailbox a day).
 
 **Bounces.** Resend tells the function when an email bounced for good or was
 marked as spam (a signed webhook, see Deploy). The address is added to the
 "never email again" list, the invitation reads failed and counts toward the
 practice's two in 30 days, and a spam complaint also ends invitation emails
-for that listing. Without the webhook, an address the provider refuses
+for that listing. A code that bounced or was marked as spam reads bounced,
+and the account that asked for it gets no more codes (`code_bounced`). Without the webhook, an address the provider refuses
 outright still marks the invitation failed, but only opting out adds it to
 the list.
 
@@ -709,8 +762,13 @@ the count, and that a sample program never gets the card.
 - A code email that the provider refuses is not shown as failed in the
   portal. The page offers "Send a new code".
 - The website rule knows only about changes since the migration, plus the
-  listings practices submitted before it. A website that staff copied from
-  a practice by hand counts as staff's.
+  listings backfilled above. A website that staff copied from a practice
+  by hand, or typed into a listing a claimant later edited only in other
+  fields, counts as staff's.
+- Invitation emails still go to the address on the listing while its
+  website is unconfirmed (that address came with the listing Matt approved),
+  and an emailed link opened from it still counts as proof. Only codes to
+  the website's domain wait for Website confirmed.
 - Website confirmed is offered only on a waiting request. There is no list
   of unconfirmed websites to work through ahead of time.
 - Remove this manager is offered for automatic approvals of the last 90

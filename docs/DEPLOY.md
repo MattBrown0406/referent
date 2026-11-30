@@ -27,10 +27,18 @@ deployed for a pull request, a branch, a failed Quality run, or a commit
 that is no longer the tip of `main` (re-running an old Quality run deploys
 nothing; the run for the newest commit deploys). A manual run (Actions,
 Deploy, Run workflow) deploys `main`'s tip, and only if Quality passed on
-it.
+it. "Passed" means the Quality workflow's own run
+(`.github/workflows/quality.yml`) for a push of that exact commit to `main`
+finished with success, read from the Actions API. A check named `verify`
+on the commit is not enough: any workflow, or a pull request's run, can
+report one.
 
 The repository is public, so the logs of these runs are public. They never
-print a secret. A migration that fails prints the database's error, which
+print a secret. The two secrets are handed only to the steps that run the
+Supabase CLI against the project (connect, the two history checks, the
+functions, the push; the functions step gets the access token only), never
+to the whole job, the checkout, the tip check or the setup actions. The
+first step sees only whether each secret is set. A migration that fails prints the database's error, which
 can quote a value from the row that failed: keep that in mind when a
 migration rewrites real data.
 
