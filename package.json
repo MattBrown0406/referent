@@ -62,6 +62,7 @@
         "expo-constants",
         "expo-contacts",
         "expo-crypto",
+        "expo-document-picker",
         "expo-file-system",
         "expo-font",
         "expo-image-picker",
