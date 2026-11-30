@@ -17,7 +17,7 @@ import { type BedFor } from '../../lib/beds';
 import { overlayOpen } from '../../lib/overlay';
 import { IS_WEB } from '../../lib/web-layout';
 import {
-  caseIdForMatch, formTargetCurrent, matchForCase, matchFormStanding, matchLabelFromCaseTitle, savedMatchFields, type AttachReason,
+  caseIdForMatch, formTargetCurrent, matchFieldsDiffer, matchForCase, matchFormStanding, matchLabelFromCaseTitle, savedMatchFields, type AttachReason,
   type MatchFields,
 } from '../../lib/case-hub';
 import type { LevelOfCareSeed } from '../../lib/LevelOfCareSheet';
@@ -222,6 +222,27 @@ export function useMatchActions(
   const unsavedEditsRef = useRef(false);
   unsavedEditsRef.current = matchFormEdited;
 
+  // A new match not saved yet (a case's, or a quick match) has no saved copy
+  // to compare with. Its starting point is the form as first shown after it
+  // was set up (applyMatchToForm counts every load): blank, or the case's
+  // hints. All the setters of one handler land in one render, so the hints
+  // (initials label, state, insurance, budget, answers) are part of it. It is
+  // taken once that render is on screen; until then nothing reads as typed.
+  const newFormBaselineRef = useRef<{ load: number; fields: MatchFields } | null>(null);
+  useEffect(() => {
+    if (newFormBaselineRef.current?.load === matchFormLoadsRef.current) return;
+    newFormBaselineRef.current = { load: matchFormLoadsRef.current, fields: formFields };
+  });
+  const newFormBaseline = newFormBaselineRef.current;
+  const newFormEdited = !selectedMatchId && Boolean(
+    newFormBaseline && newFormBaseline.load === matchFormLoadsRef.current && matchFieldsDiffer(formFields, newFormBaseline.fields),
+  );
+  const newEditsRef = useRef(false);
+  newEditsRef.current = newFormEdited;
+  // The form load a match start was last counted for: Quick match coming
+  // back to the quick match being worked on is not another start.
+  const countedStartLoadRef = useRef(-1);
+
   // Changed elsewhere with nothing typed here: the form follows the saved
   // match, wherever the newer copy came from (a refresh, a live update), so
   // old criteria are never shown as the match or written back over it.
@@ -265,8 +286,12 @@ export function useMatchActions(
   // changes are saved or given up; false means there is nothing to lose and
   // the caller goes on. `targetMatchId`: the match about to load (null for a
   // blank form); the same match staying on the form loses nothing.
-  function keepOrDropEdits(targetMatchId: string | null, go: () => void): boolean {
+  // `targetCaseId`: the case a new (blank) form is for, null for a quick match.
+  // A new match not saved yet with criteria typed is asked about too
+  // (askDropNewMatch below), unless the same new match stays on the form.
+  function keepOrDropEdits(targetMatchId: string | null, go: () => void, targetCaseId: string | null = null): boolean {
     const onForm = selectedMatchIdRef.current;
+    if (!onForm && newEditsRef.current) return askDropNewMatch(targetMatchId, targetCaseId, go);
     if (!unsavedEditsRef.current || !onForm || onForm === targetMatchId) return false;
     Alert.alert('Save your changes?', 'You changed the match that is open and did not save it.', [
       { text: 'Cancel', style: 'cancel' },
@@ -285,14 +310,40 @@ export function useMatchActions(
     return true;
   }
 
+  // A new match not saved yet, with criteria typed, about to be replaced:
+  // coming back to the same one (its case's Find programs, or Quick match on
+  // a quick match) keeps it as typed. Anything else asks first: Cancel, or
+  // Don't save. Save is not offered (a quick match has no case to save to);
+  // Cancel leaves it on the form to save from the Match screen.
+  function askDropNewMatch(targetMatchId: string | null, targetCaseId: string | null, go: () => void): boolean {
+    if (targetMatchId === null && targetCaseId === pendingCaseMatchId) return false;
+    const what = pendingCaseMatchId ? `The new match for ${matchCase?.title || 'this case'}` : 'The quick match you were working on';
+    Alert.alert('Discard the new match?', `${what} has not been saved. To keep it, tap Cancel and save it first.`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Don’t save',
+        style: 'destructive',
+        // Cleared now, so nothing asks about it again on the way (a prompt
+        // further on, such as "Update the saved match?", included).
+        onPress: () => { newEditsRef.current = false; applyMatchToForm(null); go(); },
+      },
+    ]);
+    return true;
+  }
+
   // Quick match on Home: the same screen with no case attached. A quick
   // match still being worked on stays as it was; anything else on the form
   // (a case's match) is cleared first, after asking about changes to it
-  // that were not saved.
+  // that were not saved. Only a fresh form is a match started: one cleared
+  // here, or a blank one not counted yet (never each time Quick match is
+  // opened again on the same quick match).
   function openQuickMatch() {
     if (keepOrDropEdits(null, () => latestRef.current.openQuickMatch())) return;
-    countUse('match_started');
     if (selectedMatchId || pendingCaseMatchId) applyMatchToForm(null);
+    if (countedStartLoadRef.current !== matchFormLoadsRef.current) {
+      countedStartLoadRef.current = matchFormLoadsRef.current;
+      countUse('match_started');
+    }
     setTab('match');
   }
 
@@ -472,6 +523,7 @@ export function useMatchActions(
   function startNewReferralMatch() {
     countUse('match_started');
     applyMatchToForm(null);
+    countedStartLoadRef.current = matchFormLoadsRef.current; // Quick match coming back to it is not another start
     requestAnimationFrame(() => matchClientLabelRef.current?.focus());
   }
 
@@ -678,6 +730,10 @@ export function useMatchActions(
   // and the sheet lists the programs in the order on screen.
   async function openPlacementSheet() {
     if (!requireMatchCase('ask')) return;
+    // Never for a sample match or case, nor a sample program: checked before
+    // the match is saved (a write and a count), as the packet and Assign &
+    // refer are. Checked again below on the match as saved.
+    if (blockedForSample('ask_programs', { ...formSampleTarget, partners: matches.map((score) => score.partner) }, sampleIdx)) return;
     const openings = screenOpenings();
     const saved = await currentOrSavedMatch();
     if (!saved) return;
@@ -803,14 +859,16 @@ export function useMatchActions(
   // and not saved yet (changes to its saved match, or its new match); a
   // saved match changed elsewhere meanwhile loads again when nothing was
   // typed here. Coming from another case's match with changes not saved
-  // asks first (Save, Don't save, Cancel).
+  // asks first (Save, Don't save, Cancel); from a new match not saved yet
+  // (another case's, or a quick match) with criteria typed, it asks too
+  // (Don't save, Cancel).
   //
   // `level` (Level-of-care assessment: "Find programs at this level"):
   // the chosen level goes on the match form as its level of care, exactly as
   // if picked by hand. Nothing else changes; the practitioner saves as usual.
   function startMatchForCase(record: CaseRecord, level?: PlacementLevel) {
     const existing = matchForCase(record, referralMatches);
-    if (keepOrDropEdits(existing?.id ?? null, () => latestRef.current.startMatchForCase(record, level))) return;
+    if (keepOrDropEdits(existing?.id ?? null, () => latestRef.current.startMatchForCase(record, level), record.id)) return;
     // Opening the case's saved match again, or coming back to a new one
     // still being typed, is not a match started: only a new one is counted.
     const unsavedForCase = !existing && !selectedMatchId && pendingCaseMatchId === record.id;
@@ -854,7 +912,7 @@ export function useMatchActions(
     const existing = matchForCase(record, referralMatches);
     // Another case's match is on the form with changes not saved: that is
     // settled first, before anything is said about this case's match.
-    if (keepOrDropEdits(existing?.id ?? null, () => latestRef.current.startMatchFromAssessment(record, answers))) return;
+    if (keepOrDropEdits(existing?.id ?? null, () => latestRef.current.startMatchFromAssessment(record, answers), record.id)) return;
     const fill = () => {
       countUse('match_from_assessment');
       const text = `${record.title} ${record.summary}`;

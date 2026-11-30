@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, StyleSheet, Text, TouchableOpacity, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import {
@@ -28,28 +28,69 @@ type Props = {
   style?: StyleProp<ViewStyle>;
 };
 
+// The removal running now, kept outside the banner: Home is mounted again on
+// every tab change, so a banner's own state forgets a removal still running,
+// and a second "Remove sample data" would remove (and tell the app, which
+// counts sample_removed) twice. A banner mounted meanwhile shows it as busy
+// and its outcome. Resolves to the problem to show, or null when removed.
+let removalInFlight: { userId: string; run: Promise<string | null> } | null = null;
+
+function runningRemoval(userId: string): Promise<string | null> | null {
+  return removalInFlight && removalInFlight.userId === userId ? removalInFlight.run : null;
+}
+
+function startRemoval(userId: string, onRemoved: Props['onRemoved']): Promise<string | null> {
+  const running = runningRemoval(userId);
+  if (running) return running;
+  const run = (async (): Promise<string | null> => {
+    try {
+      const removed = await removeSampleData(userId);
+      await onRemoved(removed);
+      return null;
+    } catch (error) {
+      return (error as Error)?.message || 'The sample data could not be removed. Try again.';
+    }
+  })();
+  const entry = { userId, run };
+  removalInFlight = entry;
+  void run.finally(() => { if (removalInFlight === entry) removalInFlight = null; });
+  return run;
+}
+
 export default function SampleBanner({ visible, userId, onRemoved, style }: Props) {
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(() => Boolean(runningRemoval(userId)));
   const [problem, setProblem] = useState<string | null>(null);
+  const mounted = useRef(true);
+
+  // Mounted again while a removal runs: busy until it ends, then its outcome.
+  useEffect(() => {
+    mounted.current = true;
+    const running = runningRemoval(userId);
+    if (running) {
+      setBusy(true);
+      void running.then((next) => {
+        if (!mounted.current) return;
+        setProblem(next);
+        setBusy(false);
+      });
+    }
+    return () => { mounted.current = false; };
+  }, [userId]);
 
   if (!visible) return null;
 
   async function remove() {
-    if (busy) return;
+    if (runningRemoval(userId)) return;
     setBusy(true);
     setProblem(null);
-    try {
-      const removed = await removeSampleData(userId);
-      await onRemoved(removed);
-    } catch (error) {
-      setProblem((error as Error)?.message || 'The sample data could not be removed. Try again.');
-    } finally {
-      setBusy(false);
-    }
+    const next = await startRemoval(userId, onRemoved);
+    if (!mounted.current) return;
+    setProblem(next);
+    setBusy(false);
   }
 
   function ask() {
-    if (busy) return;
+    if (busy || runningRemoval(userId)) return;
     Alert.alert(SAMPLE_REMOVE_CONFIRM_TITLE, SAMPLE_REMOVE_CONFIRM_BODY, [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Remove', style: 'destructive', onPress: () => { void remove(); } },

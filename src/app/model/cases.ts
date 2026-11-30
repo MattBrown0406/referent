@@ -283,6 +283,11 @@ export function useCaseFile(
   // field the person has started typing since (which would save it half
   // typed, and remount the input under their fingers).
   const flushRetryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Per case and amount field ("<caseId>:quoted"): bumped when what was
+  // typed there could not be read as an amount and was not saved. It is part
+  // of the input's key, so the input shows the saved amount again rather
+  // than the unreadable text (the alert says why).
+  const [caseFieldResets, setCaseFieldResets] = useState<Record<string, number>>({});
   function flushPendingCaseFields(tries = 0, takeTyped = true) {
     if (takeTyped && pendingCaseFieldsRef.current) {
       deferCaseFields(pendingCaseFieldsRef.current);
@@ -303,9 +308,23 @@ export function useCaseFile(
     queue.delete(caseId);
     const record = cases.find((item) => item.id === caseId);
     if (record) {
-      const { edits, problems } = pendingCaseEdits(record, fields, parseWholeDollars);
+      // A field of this case being typed again right now is not taken from
+      // the waiting save: the newer text supersedes it and is saved on its
+      // own when that field is left. Saving the older text would change the
+      // input's key and put it back under the person's fingers.
+      const typing = pendingCaseFieldsRef.current?.caseId === caseId ? pendingCaseFieldsRef.current : null;
+      const waiting: PendingCaseFields = { ...fields };
+      if (typing) for (const field of ['summary', 'quoted', 'paid'] as const) if (typing[field] !== undefined) delete waiting[field];
+      const { edits, problems } = pendingCaseEdits(record, waiting, parseWholeDollars);
       if (problems.includes('quoted')) Alert.alert('Check the quote', WHOLE_DOLLARS_HINT);
       if (problems.includes('paid')) Alert.alert('Check the amount paid', WHOLE_DOLLARS_HINT);
+      if (problems.length) {
+        setCaseFieldResets((current) => {
+          const next = { ...current };
+          for (const field of problems) next[`${caseId}:${field}`] = (next[`${caseId}:${field}`] ?? 0) + 1;
+          return next;
+        });
+      }
       saveCaseFieldEdits(record, edits);
     }
     // Another case still waiting (rare): its turn comes once this save is done.
@@ -559,7 +578,7 @@ export function useCaseFile(
   }
 
   return {
-    activeCase, openCase, notePendingCaseField, flushPendingCaseFields,
+    activeCase, openCase, notePendingCaseField, flushPendingCaseFields, caseFieldResets,
     closeCase, applyCaseEvent, saveCasePayment, openCaseById, promptNextStepIfNone, openCaseNextStep, openNextStepForCase,
   };
 }
