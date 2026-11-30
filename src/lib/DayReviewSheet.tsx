@@ -598,7 +598,10 @@ export default function DayReviewSheet({
 
   async function chooseFile() {
     if (busy || voiceActive || pickingRef.current) return;
-    pickingRef.current = true;
+    // On the iPhone one chooser at a time. On the web the chooser settles an
+    // earlier one itself (a browser that never says it was cancelled would
+    // otherwise leave this held for good).
+    pickingRef.current = Platform.OS !== 'web';
     let file: ConversationFile | null = null;
     try {
       file = await pickConversationFile();

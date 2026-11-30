@@ -187,7 +187,7 @@ check(() => {
   assert.match(sheet, /function dropImport\(\) \{\s*importIdRef\.current \+= 1;/, 'a dropped reading changes nothing when it finishes');
   assert.match(sheet, /if \(!current\(\)\) return;\s*if \(failed\)/);
   assert.match(sheet, /transcriptionRef\.current = job;\s*if \(stopRequestedRef\.current\) job\.stop\(\);/, 'Stop tapped before the reading started still stops it');
-  assert.match(sheet, /if \(busy \|\| voiceActive \|\| pickingRef\.current\) return;\s*pickingRef\.current = true;/, 'one chooser at a time');
+  assert.match(sheet, /if \(busy \|\| voiceActive \|\| pickingRef\.current\) return;[\s\S]{0,260}?pickingRef\.current = Platform\.OS !== 'web';/, 'one chooser at a time');
   assert.doesNotMatch(sheet, /onPress=\{close\}|onRequestClose=\{close\}/, 'close is never handed an event as its argument');
 }, 'sheet wiring');
 
