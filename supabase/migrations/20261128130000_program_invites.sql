@@ -212,8 +212,27 @@ CREATE TABLE IF NOT EXISTS public.listing_website_changes (
 ALTER TABLE public.listing_website_changes ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.listing_website_changes FROM PUBLIC, anon, authenticated, service_role;
 
--- A staff save that leaves the domain as it was changes nothing here: it is
--- not a confirmation. Only confirm_listing_website is.
+-- What follows a website's host, lower case, without a fragment and without
+-- slashes at either end: '' for a home page, 'juniper' for
+-- bighost.example/juniper/, '?id=7' for a query.
+CREATE OR REPLACE FUNCTION public.program_website_path(p_website text)
+RETURNS text
+LANGUAGE sql IMMUTABLE
+SET search_path = pg_catalog
+AS $$
+  SELECT regexp_replace(regexp_replace(split_part(regexp_replace(w, '^[^/?#]*', ''), '#', 1), '^/+', ''), '/+$', '')
+    FROM (SELECT regexp_replace(lower(btrim(coalesce(p_website, ''), ' ' || chr(9) || chr(10) || chr(13))), '^[a-z][a-z0-9+.-]*://', '') AS w) x
+$$;
+REVOKE ALL ON FUNCTION public.program_website_path(text) FROM PUBLIC, anon, authenticated, service_role;
+
+-- A change is a new domain or a new page on it (bighost.example/juniper to
+-- bighost.example is a change: a page became a home page). The same website
+-- written another way (capitals, http or https, www, a trailing slash) is
+-- not, and a staff save that leaves it as it was is not a confirmation. Only
+-- confirm_listing_website is. A platform admin approving a claimant's
+-- proposed website (an identity_edit in the directory review queue) records
+-- the claimant's website, not a staff one: approving that request is not a
+-- check of the website.
 CREATE OR REPLACE FUNCTION public.track_listing_website_change()
 RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER
@@ -221,11 +240,27 @@ SET search_path = public
 AS $$
 DECLARE
   v_new text := public.directory_website_domain(NEW.website);
+  v_staff boolean := auth.uid() IS NULL OR public.is_platform_admin();
+  v_by uuid := auth.uid();
+  v_claimant uuid;
 BEGIN
-  IF TG_OP = 'UPDATE' AND v_new = public.directory_website_domain(OLD.website) THEN RETURN NULL; END IF;
+  IF TG_OP = 'UPDATE' AND v_new = public.directory_website_domain(OLD.website)
+     AND public.program_website_path(NEW.website) = public.program_website_path(OLD.website) THEN
+    RETURN NULL;
+  END IF;
   IF TG_OP = 'INSERT' AND v_new = '' THEN RETURN NULL; END IF;
+  IF v_staff AND TG_OP = 'UPDATE' THEN
+    SELECT r.requested_by INTO v_claimant FROM public.directory_review_requests r
+     WHERE r.kind = 'identity_edit' AND r.global_partner_id = NEW.id AND r.status = 'pending'
+       AND r.proposed ? 'website' AND (r.proposed ->> 'website') IS NOT DISTINCT FROM NEW.website
+     LIMIT 1;
+    IF FOUND THEN
+      v_staff := false;
+      v_by := v_claimant;
+    END IF;
+  END IF;
   INSERT INTO public.listing_website_changes (global_partner_id, changed_at, by_staff, changed_by)
-  VALUES (NEW.id, now(), auth.uid() IS NULL OR public.is_platform_admin(), auth.uid())
+  VALUES (NEW.id, now(), v_staff, v_by)
   ON CONFLICT (global_partner_id) DO UPDATE
     SET changed_at = excluded.changed_at, by_staff = excluded.by_staff, changed_by = excluded.changed_by,
         confirmed_at = NULL, confirmed_by = NULL;
@@ -237,15 +272,24 @@ DROP TRIGGER IF EXISTS global_partners_track_website ON public.global_partners;
 CREATE TRIGGER global_partners_track_website AFTER INSERT OR UPDATE OF website ON public.global_partners
   FOR EACH ROW EXECUTE FUNCTION public.track_listing_website_change();
 
--- Listings a practice submitted before this migration: their website came
--- from that practice, at the time the listing was made. A workspace with a
--- platform admin in it (ReferralFit's own) counts as staff.
+-- Listings whose website may have come from outside ReferralFit before this
+-- migration: one a practice submitted, one a workspace owns or a program
+-- account manages (a claimant edits its own listing), and one made by a
+-- signed-in account that is not a platform admin. Each counts as set, at
+-- the time the listing was made, by somebody other than staff. A workspace
+-- with a platform admin in it (ReferralFit's own) counts as staff.
 INSERT INTO public.listing_website_changes (global_partner_id, changed_at, by_staff)
 SELECT g.id, g.created_at, false
   FROM public.global_partners g
- WHERE g.suggested_by_org_id IS NOT NULL AND public.directory_website_domain(g.website) <> ''
-   AND NOT EXISTS (SELECT 1 FROM public.org_members m JOIN public.platform_admins a ON a.user_id = m.user_id
-                    WHERE m.org_id = g.suggested_by_org_id)
+ WHERE public.directory_website_domain(g.website) <> ''
+   AND ((g.suggested_by_org_id IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM public.org_members m JOIN public.platform_admins a ON a.user_id = m.user_id
+                          WHERE m.org_id = g.suggested_by_org_id))
+        OR (g.owner_org_id IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM public.org_members m JOIN public.platform_admins a ON a.user_id = m.user_id
+                             WHERE m.org_id = g.owner_org_id))
+        OR EXISTS (SELECT 1 FROM public.center_members c WHERE c.global_partner_id = g.id)
+        OR (g.created_by IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.platform_admins a WHERE a.user_id = g.created_by)))
 ON CONFLICT (global_partner_id) DO NOTHING;
 
 -- The website on the listing is ReferralFit's word: staff set it, or staff
@@ -309,6 +353,43 @@ AS $$
 $$;
 REVOKE ALL ON FUNCTION public.program_listing_stop_invites(uuid) FROM PUBLIC, anon, authenticated, service_role;
 
+-- A listing that somebody managed and nobody manages any more (its workspace
+-- let it go or was deleted, its last program account left or was deleted)
+-- had its words and maybe its website written by that manager. So automatic
+-- claims for it go off, as when staff remove a manager, and only staff turn
+-- them back on (section 9).
+CREATE OR REPLACE FUNCTION public.program_listing_orphaned()
+RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_id uuid;
+BEGIN
+  IF TG_TABLE_NAME = 'global_partners' THEN
+    v_id := NEW.id;
+  ELSE
+    v_id := OLD.global_partner_id;
+  END IF;
+  IF public.global_listing_is_claimed(v_id) THEN RETURN NULL; END IF;
+  INSERT INTO public.program_listing_controls (global_partner_id, auto_claims_off_at, auto_claims_off_by)
+  SELECT g.id, now(), auth.uid() FROM public.global_partners g WHERE g.id = v_id
+  ON CONFLICT (global_partner_id) DO UPDATE
+    SET auto_claims_off_at = coalesce(public.program_listing_controls.auto_claims_off_at, excluded.auto_claims_off_at),
+        auto_claims_off_by = CASE WHEN public.program_listing_controls.auto_claims_off_at IS NULL THEN excluded.auto_claims_off_by
+                                  ELSE public.program_listing_controls.auto_claims_off_by END;
+  RETURN NULL;
+END
+$$;
+REVOKE ALL ON FUNCTION public.program_listing_orphaned() FROM PUBLIC, anon, authenticated, service_role;
+DROP TRIGGER IF EXISTS global_partners_orphaned ON public.global_partners;
+CREATE TRIGGER global_partners_orphaned AFTER UPDATE OF owner_org_id ON public.global_partners
+  FOR EACH ROW WHEN (OLD.owner_org_id IS NOT NULL AND NEW.owner_org_id IS NULL)
+  EXECUTE FUNCTION public.program_listing_orphaned();
+DROP TRIGGER IF EXISTS center_members_orphaned ON public.center_members;
+CREATE TRIGGER center_members_orphaned AFTER DELETE ON public.center_members
+  FOR EACH ROW EXECUTE FUNCTION public.program_listing_orphaned();
+
 -- ===========================================================================
 -- 3. The decision
 -- ===========================================================================
@@ -357,8 +438,11 @@ $$;
 REVOKE ALL ON FUNCTION public.program_claim_auto_reason(uuid, text, uuid) FROM PUBLIC, anon, authenticated, service_role;
 
 -- Reasons that hold a claim for a person although the address is at the
--- listing's website. A code still goes out for these, so ReferralFit sees
--- the address proved when it decides.
+-- listing's website. An emailed invitation's link still counts as proof for
+-- these, and a code still goes out for all but website_unconfirmed, so
+-- ReferralFit sees the address proved when it decides. No code goes to a
+-- domain that only a practice or a claimant vouches for
+-- (program_claim_verify).
 CREATE OR REPLACE FUNCTION public.program_claim_reason_holds(p_reason text)
 RETURNS boolean
 LANGUAGE sql IMMUTABLE
@@ -382,8 +466,8 @@ AS $$
     WHEN 'no_website' THEN 'The listing has no website to check an email against.'
     WHEN 'shared_website' THEN 'The listing''s website is on a shared site (a site builder, a social page, a government or school site), so an email cannot prove who they are.'
     WHEN 'website_page' THEN 'The listing''s website is a page on a larger site (something follows the site''s name), so an email at that site cannot prove who they are.'
-    WHEN 'website_unconfirmed' THEN 'The listing''s website was set by a practice, not by ReferralFit, and nobody at ReferralFit has confirmed it. Open it and check it is the program''s real website before you decide.'
-    WHEN 'website_confirmed' THEN 'You confirmed the listing''s website after this request was made. Approve it if they proved an address at that website.'
+    WHEN 'website_unconfirmed' THEN 'The listing''s website was set by a practice or a listing''s manager, not by ReferralFit, and nobody at ReferralFit has confirmed it. Open it and check it is the program''s real website before you decide.'
+    WHEN 'website_confirmed' THEN 'You confirmed the listing''s website after this request was made. Approve it if they proved an address at that website. If they did not, they can now ask for a code from the portal.'
     WHEN 'auto_claims_off' THEN 'Automatic claims are off for this listing (a manager was removed, or you turned them off). Call the main number on the program''s website before approving.'
     WHEN 'workspace_claim_waiting' THEN 'A practice also asked to manage this listing.'
     WHEN 'other_request_waiting' THEN 'Another account also asked to manage this listing. Decide which one is the program.'
@@ -393,6 +477,7 @@ AS $$
     WHEN 'code_not_confirmed' THEN 'A code was sent to their email at the program, and they have not entered it.'
     WHEN 'address_opted_out' THEN 'That address asked not to get email from ReferralFit, so no code was sent.'
     WHEN 'too_many_codes' THEN 'Too many codes were sent today, so no code was sent.'
+    WHEN 'code_bounced' THEN 'A code sent for this account bounced (the address does not exist) or was marked as spam, so no more codes are sent for it.'
     ELSE 'It could not be checked automatically.' END
 $$;
 REVOKE ALL ON FUNCTION public.program_claim_reason_label(text) FROM PUBLIC, anon, authenticated, service_role;
@@ -880,7 +965,8 @@ ALTER TABLE public.program_claim_requests ADD CONSTRAINT program_claim_requests_
 
 -- code_hash: sha256 of the row id and the eight digits, set when the email
 -- is made ready. The address is kept on this short-lived row so a confirmed
--- request can record which address was proved.
+-- request can record which address was proved. bounced_at: Resend reported
+-- that this code's email bounced for good or was marked as spam.
 CREATE TABLE IF NOT EXISTS public.program_claim_codes (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   request_id uuid NOT NULL REFERENCES public.program_claim_requests(id) ON DELETE CASCADE,
@@ -892,15 +978,31 @@ CREATE TABLE IF NOT EXISTS public.program_claim_codes (
   attempts integer NOT NULL DEFAULT 0,
   created_at timestamptz NOT NULL DEFAULT now(),
   expires_at timestamptz NOT NULL DEFAULT now() + interval '30 minutes',
-  used_at timestamptz
+  used_at timestamptz,
+  bounced_at timestamptz
 );
 CREATE INDEX IF NOT EXISTS program_claim_codes_request_idx ON public.program_claim_codes (request_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS program_claim_codes_created_idx ON public.program_claim_codes (created_at);
+CREATE INDEX IF NOT EXISTS program_claim_codes_user_idx ON public.program_claim_codes (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS program_claim_codes_listing_idx ON public.program_claim_codes (global_partner_id, created_at DESC);
 ALTER TABLE public.program_claim_codes ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.program_claim_codes FROM PUBLIC, anon, authenticated, service_role;
 
 -- Why no code can go to this address now, or NULL. Counted under a lock so
--- parallel calls cannot slip past a limit.
+-- parallel calls cannot slip past a limit. Accounts are free, so no limit
+-- here lets a few accounts stop a program, or everybody, from claiming by
+-- code (docs/PROGRAM_INVITES.md, Limits):
+--   an account: 5 codes a day, 3 of them for one listing, and none at all
+--     once a code it asked for bounced or was marked as spam (made-up
+--     addresses bounce, so each account gets about one)
+--   a mailbox: 3 a day
+--   a listing: codes for at most 5 accounts a day, an account whose code
+--     bounced not counted, and an account already counted keeps its own
+--     limits (so filling it takes 5 accounts sending to real mailboxes)
+--   everybody: past 300 codes in a day an account gets at most 2 that day
+--     (the accounts driving the total stop, a person retrying a typo does
+--     not), and past 1,000 nobody gets one (a ceiling on cost and on
+--     referralfit.com's sending reputation)
 CREATE OR REPLACE FUNCTION public.program_claim_code_problem(p_user uuid, p_global_id uuid, p_email text)
 RETURNS text
 LANGUAGE plpgsql SECURITY DEFINER
@@ -908,14 +1010,23 @@ SET search_path = public
 AS $$
 DECLARE
   v_hash bytea := public.program_email_hash(p_email);
+  v_day timestamptz := now() - interval '24 hours';
+  v_mine integer;
+  v_mine_here integer;
+  v_all integer;
 BEGIN
   IF public.program_email_suppressed(v_hash) THEN RETURN 'address_opted_out'; END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended('program_claim_code:all', 0));
-  IF (SELECT count(*) FROM public.program_claim_codes c WHERE c.user_id = p_user AND c.created_at > now() - interval '24 hours') >= 5
-     OR (SELECT count(*) FROM public.program_claim_codes c WHERE c.email_hash = v_hash AND c.created_at > now() - interval '24 hours') >= 3
-     OR (SELECT count(*) FROM public.program_claim_codes c
-          WHERE c.global_partner_id = p_global_id AND c.created_at > now() - interval '24 hours') >= 10
-     OR (SELECT count(*) FROM public.program_claim_codes c WHERE c.created_at > now() - interval '24 hours') >= 300 THEN
+  IF EXISTS (SELECT 1 FROM public.program_claim_codes c WHERE c.user_id = p_user AND c.bounced_at IS NOT NULL) THEN
+    RETURN 'code_bounced';
+  END IF;
+  SELECT count(*), count(*) FILTER (WHERE c.global_partner_id = p_global_id) INTO v_mine, v_mine_here
+    FROM public.program_claim_codes c WHERE c.user_id = p_user AND c.created_at > v_day;
+  SELECT count(*) INTO v_all FROM public.program_claim_codes c WHERE c.created_at > v_day;
+  IF v_mine >= 5 OR v_mine_here >= 3 OR v_all >= 1000 OR (v_all >= 300 AND v_mine >= 2)
+     OR (SELECT count(*) FROM public.program_claim_codes c WHERE c.email_hash = v_hash AND c.created_at > v_day) >= 3
+     OR (v_mine_here = 0 AND (SELECT count(DISTINCT c.user_id) FROM public.program_claim_codes c
+                               WHERE c.global_partner_id = p_global_id AND c.created_at > v_day AND c.bounced_at IS NULL) >= 5) THEN
     RETURN 'too_many_codes';
   END IF;
   RETURN NULL;
@@ -1044,8 +1155,11 @@ REVOKE ALL ON FUNCTION public.program_claim_issue_code(uuid, text) FROM PUBLIC, 
 -- that brings it, and never again after the listing has been claimed, so it
 -- cannot be passed on or used again after staff remove a manager. Then a
 -- code to p_work_email. A code goes only to an address section 3 accepts for
--- this listing, so this never mails anyone else. p_strict: a limit raises
--- instead of sending the request to review.
+-- this listing, so this never mails anyone else, and never while the
+-- listing's website is one ReferralFit has not checked (website_unconfirmed:
+-- the domain is only a practice's or a claimant's word, so the request waits
+-- for staff, who can confirm the website, after which a code can go).
+-- p_strict: a limit raises instead of sending the request to review.
 CREATE OR REPLACE FUNCTION public.program_claim_verify(p_request_id uuid, p_work_email text, p_invite_id uuid, p_strict boolean)
 RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER
@@ -1075,12 +1189,13 @@ BEGIN
     END IF;
   END IF;
   v_reason := public.program_claim_auto_reason(r.global_partner_id, public.program_email_domain(v_email), r.user_id);
-  IF v_reason IS NULL OR public.program_claim_reason_holds(v_reason) THEN
+  IF v_reason IS NULL OR (public.program_claim_reason_holds(v_reason) AND v_reason <> 'website_unconfirmed') THEN
     v_reason := public.program_claim_code_problem(r.user_id, r.global_partner_id, v_email);
     IF v_reason IS NULL THEN
       RETURN public.program_claim_issue_code(r.id, v_email);
     ELSIF coalesce(p_strict, false) THEN
       RAISE EXCEPTION '%', CASE v_reason WHEN 'address_opted_out' THEN 'We could not send a code to that address. Use another address at your program.'
+                                         WHEN 'code_bounced' THEN 'A code sent for this request could not be delivered, so no more codes are sent. ReferralFit will review your request.'
                                          ELSE 'Too many codes were sent today. Try again tomorrow, or wait for ReferralFit to review your request.' END
         USING ERRCODE = '54000';
     END IF;
@@ -1560,7 +1675,8 @@ REVOKE ALL ON FUNCTION public.email_outbox_prepare(uuid) FROM PUBLIC, anon, auth
 -- good, or was marked as spam: that address is never emailed again. Only
 -- for an email this feature sent, and only for the address it went to. A
 -- spam complaint about an invitation also ends invitation emails for that
--- listing, from any practice.
+-- listing, from any practice. A code's bounce or complaint also ends codes
+-- for the account that asked for it.
 CREATE OR REPLACE FUNCTION public.program_email_bounced(p_provider_id text, p_email text, p_reason text)
 RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER
@@ -1583,7 +1699,10 @@ BEGIN
     RETURNING i.global_partner_id INTO v_listing;
     v_known := FOUND;
   ELSE
-    v_known := EXISTS (SELECT 1 FROM public.program_claim_codes c WHERE c.id::text = o.data ->> 'code_id' AND c.email_hash = v_hash);
+    -- The account that asked for it gets no more codes (program_claim_code_problem).
+    UPDATE public.program_claim_codes c SET bounced_at = coalesce(c.bounced_at, now())
+     WHERE c.id::text = o.data ->> 'code_id' AND c.email_hash = v_hash;
+    v_known := FOUND;
   END IF;
   IF NOT v_known THEN RETURN false; END IF;
   INSERT INTO public.program_email_suppressions (email_hash, reason) VALUES (v_hash, v_why)

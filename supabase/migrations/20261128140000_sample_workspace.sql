@@ -1047,8 +1047,11 @@ $$;
 --
 -- This is a row-level rule (RESTRICTIVE: it can only take rows away from
 -- what the workspace rules already allow, so the header can never show
--- anyone a row of another workspace). It binds the clients, which are the
--- roles row-level security applies to. It does not bind the database's own
+-- anyone a row of another workspace). It binds the clients, anon and
+-- authenticated, and names them on each rule: the service role skips
+-- row-level security, and any other role (one made later, a dashboard or
+-- reporting login) is not granted the two functions a rule calls, so a rule
+-- reaching it would fail every read with "permission denied for function". It does not bind the database's own
 -- functions: remove_sample_data, account deletion, joining a practice, the
 -- senders and the statistics see sample rows as before, header or not.
 
@@ -1092,23 +1095,23 @@ GRANT EXECUTE ON FUNCTION public.sample_parent_ids(text) TO anon, authenticated,
 -- row cannot be read, changed or deleted, and a row that would be hidden
 -- (a follow-up on a sample case) cannot be added.
 DROP POLICY IF EXISTS "partners: sample rows on request" ON public.partners;
-CREATE POLICY "partners: sample rows on request" ON public.partners AS RESTRICTIVE FOR ALL
+CREATE POLICY "partners: sample rows on request" ON public.partners AS RESTRICTIVE FOR ALL TO anon, authenticated
   USING (NOT is_sample OR (SELECT public.sample_rows_visible()))
   WITH CHECK (NOT is_sample OR (SELECT public.sample_rows_visible()));
 DROP POLICY IF EXISTS "cases: sample rows on request" ON public.cases;
-CREATE POLICY "cases: sample rows on request" ON public.cases AS RESTRICTIVE FOR ALL
+CREATE POLICY "cases: sample rows on request" ON public.cases AS RESTRICTIVE FOR ALL TO anon, authenticated
   USING (NOT is_sample OR (SELECT public.sample_rows_visible()))
   WITH CHECK (NOT is_sample OR (SELECT public.sample_rows_visible()));
 DROP POLICY IF EXISTS "referrals: sample rows on request" ON public.referrals;
-CREATE POLICY "referrals: sample rows on request" ON public.referrals AS RESTRICTIVE FOR ALL
+CREATE POLICY "referrals: sample rows on request" ON public.referrals AS RESTRICTIVE FOR ALL TO anon, authenticated
   USING (NOT is_sample OR (SELECT public.sample_rows_visible()))
   WITH CHECK (NOT is_sample OR (SELECT public.sample_rows_visible()));
 DROP POLICY IF EXISTS "match_profiles: sample rows on request" ON public.match_profiles;
-CREATE POLICY "match_profiles: sample rows on request" ON public.match_profiles AS RESTRICTIVE FOR ALL
+CREATE POLICY "match_profiles: sample rows on request" ON public.match_profiles AS RESTRICTIVE FOR ALL TO anon, authenticated
   USING (NOT is_sample OR (SELECT public.sample_rows_visible()))
   WITH CHECK (NOT is_sample OR (SELECT public.sample_rows_visible()));
 DROP POLICY IF EXISTS "follow_ups: sample rows on request" ON public.follow_ups;
-CREATE POLICY "follow_ups: sample rows on request" ON public.follow_ups AS RESTRICTIVE FOR ALL
+CREATE POLICY "follow_ups: sample rows on request" ON public.follow_ups AS RESTRICTIVE FOR ALL TO anon, authenticated
   USING (NOT is_sample OR (SELECT public.sample_rows_visible()))
   WITH CHECK (NOT is_sample OR (SELECT public.sample_rows_visible()));
 
@@ -1122,23 +1125,23 @@ CREATE POLICY "follow_ups: sample rows on request" ON public.follow_ups AS RESTR
 -- assessments, placement decisions) are only ever read for one case or
 -- match the client already holds, and it cannot hold a hidden one.
 DROP POLICY IF EXISTS "case_contacts: sample rows on request" ON public.case_contacts;
-CREATE POLICY "case_contacts: sample rows on request" ON public.case_contacts AS RESTRICTIVE FOR ALL
+CREATE POLICY "case_contacts: sample rows on request" ON public.case_contacts AS RESTRICTIVE FOR ALL TO anon, authenticated
   USING ((SELECT public.sample_rows_visible()) OR case_id <> ALL ((SELECT public.sample_parent_ids('cases'))::uuid[]));
 DROP POLICY IF EXISTS "case_stage_history: sample rows on request" ON public.case_stage_history;
-CREATE POLICY "case_stage_history: sample rows on request" ON public.case_stage_history AS RESTRICTIVE FOR ALL
+CREATE POLICY "case_stage_history: sample rows on request" ON public.case_stage_history AS RESTRICTIVE FOR ALL TO anon, authenticated
   USING ((SELECT public.sample_rows_visible()) OR case_id <> ALL ((SELECT public.sample_parent_ids('cases'))::uuid[]));
 DROP POLICY IF EXISTS "vob_requests: sample rows on request" ON public.vob_requests;
-CREATE POLICY "vob_requests: sample rows on request" ON public.vob_requests AS RESTRICTIVE FOR ALL
+CREATE POLICY "vob_requests: sample rows on request" ON public.vob_requests AS RESTRICTIVE FOR ALL TO anon, authenticated
   USING ((SELECT public.sample_rows_visible()) OR case_id <> ALL ((SELECT public.sample_parent_ids('cases'))::uuid[]));
 DROP POLICY IF EXISTS "touches: sample rows on request" ON public.touches;
-CREATE POLICY "touches: sample rows on request" ON public.touches AS RESTRICTIVE FOR ALL
+CREATE POLICY "touches: sample rows on request" ON public.touches AS RESTRICTIVE FOR ALL TO anon, authenticated
   USING ((SELECT public.sample_rows_visible()) OR partner_id <> ALL ((SELECT public.sample_parent_ids('partners'))::uuid[]));
 DROP POLICY IF EXISTS "program_credentials: sample rows on request" ON public.program_credentials;
-CREATE POLICY "program_credentials: sample rows on request" ON public.program_credentials AS RESTRICTIVE FOR ALL
+CREATE POLICY "program_credentials: sample rows on request" ON public.program_credentials AS RESTRICTIVE FOR ALL TO anon, authenticated
   USING ((SELECT public.sample_rows_visible()) OR partner_id IS NULL
          OR partner_id <> ALL ((SELECT public.sample_parent_ids('partners'))::uuid[]));
 DROP POLICY IF EXISTS "user_favorites: sample rows on request" ON public.user_favorites;
-CREATE POLICY "user_favorites: sample rows on request" ON public.user_favorites AS RESTRICTIVE FOR ALL
+CREATE POLICY "user_favorites: sample rows on request" ON public.user_favorites AS RESTRICTIVE FOR ALL TO anon, authenticated
   USING ((SELECT public.sample_rows_visible()) OR target_type <> 'partner'
          OR target_id <> ALL ((SELECT public.sample_parent_ids('partners'))::uuid[]));
 

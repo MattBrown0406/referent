@@ -406,7 +406,7 @@ check(() => {
   const lead = 'We could not verify automatically: ReferralFit will review your request, usually within one business day, and email you.';
   assert.equal(portal.reviewMessage('something_new'), lead);
   for (const reason of ['no_work_email', 'free_mail', 'domain_mismatch', 'no_website', 'shared_website', 'website_page', 'website_unconfirmed', 'website_confirmed',
-    'auto_claims_off', 'workspace_claim_waiting', 'other_request_waiting', 'already_claimed', 'already_manages', 'address_opted_out', 'too_many_codes', 'listing_unavailable']) {
+    'auto_claims_off', 'workspace_claim_waiting', 'other_request_waiting', 'already_claimed', 'already_manages', 'address_opted_out', 'too_many_codes', 'code_bounced', 'listing_unavailable']) {
     assert.ok(portal.reviewMessage(reason).startsWith(`${lead} `) && portal.reviewMessage(reason).length > lead.length + 10, reason);
     assert.match(migration, new RegExp(`WHEN '${reason}' THEN`), `${reason} has a label for ReferralFit's queue too`);
   }
@@ -414,6 +414,10 @@ check(() => {
   assert.doesNotMatch(portal.reviewMessage('website_changed_recently'), /website/, 'the 30-day hold is gone');
   assert.equal(portal.canRetryWithEmail('free_mail'), true);
   assert.equal(portal.canRetryWithEmail('no_website'), false, 'another address would not help');
+  assert.equal(portal.canRetryWithEmail('website_unconfirmed'), false, 'no code goes while ReferralFit has not checked the website');
+  assert.equal(portal.canRetryWithEmail('website_confirmed'), true, 'once staff confirm it, the program can ask for a code');
+  assert.match(migration, /IF v_reason IS NULL OR \(public\.program_claim_reason_holds\(v_reason\) AND v_reason <> 'website_unconfirmed'\) THEN\s+v_reason := public\.program_claim_code_problem/,
+    'the database sends no code to the domain of a website it has not checked');
   assert.match(portal.noCodeMessage('free_mail'), /^No code was sent/);
 });
 check(() => {
@@ -528,6 +532,13 @@ function topLevelStatements(sql) {
   }
   check(() => assert.match(migration, /ALTER TABLE public\.email_outbox DROP CONSTRAINT IF EXISTS email_outbox_kind_check;/));
   check(() => assert.match(migration, /ON CONFLICT \(global_partner_id\) DO NOTHING;/, 'the backfill does not repeat'));
+  check(() => {
+    const backfill = statements.find((statement) => statement.includes('INSERT INTO public.listing_website_changes (global_partner_id, changed_at, by_staff)\nSELECT g.id, g.created_at, false')) || '';
+    for (const source of ['g.suggested_by_org_id IS NOT NULL', 'g.owner_org_id IS NOT NULL', 'FROM public.center_members c WHERE c.global_partner_id = g.id',
+      'g.created_by IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.platform_admins a WHERE a.user_id = g.created_by)']) {
+      assert.ok(backfill.includes(source), `the backfill marks as not checked a website that may have come from outside ReferralFit: ${source}`);
+    }
+  });
 
   // Grants.
   for (const table of ['listing_website_changes', 'program_listing_controls', 'program_email_suppressions', 'program_email_stop_tokens', 'program_invites', 'program_claim_codes']) {
