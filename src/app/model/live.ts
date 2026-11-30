@@ -15,7 +15,7 @@ import { BedOptions, typesForPartner } from '../../lib/matching';
 import { describeError } from '../../lib/errors';
 import { overlayOpen } from '../../lib/overlay';
 import { caseIdForMatch } from '../../lib/case-hub';
-import { readSharedNote, useIncomingShare } from '../../lib/share-receiver';
+import { discardSharedFile, readSharedNote, useIncomingShare } from '../../lib/share-receiver';
 import { shareKey, SHARE_UNREADABLE_MESSAGE, type SharedNote, type SharedPayload } from '../../lib/share-intake';
 import { fetchListingBeds } from '../../lib/directory';
 import { parseWholeDollars } from '../../lib/business';
@@ -201,7 +201,8 @@ export function useLiveData(
       return undefined;
     }
     if (pendingShare.userId && pendingShare.userId !== userId) {
-      // Shared while another account was signed in here: never shown to this one.
+      // Shared while another account was signed in here: never shown to this one (a shared file's copy goes).
+      pendingShares.filter((share) => share.userId && share.userId !== userId).forEach((share) => { void discardSharedFile(share); });
       setPendingShares((current) => current.filter((share) => !share.userId || share.userId === userId));
       return undefined;
     }

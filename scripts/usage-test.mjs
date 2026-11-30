@@ -43,7 +43,7 @@ const reportSource = read('src/lib/usage-report.ts');
 const APP = [...features.APP_USAGE_FEATURES];
 const SERVER = [...features.SERVER_USAGE_FEATURES];
 const ALL = [...features.USAGE_FEATURES];
-assert.equal(ALL.length, 36, '36 feature keys');
+assert.equal(ALL.length, 37, '37 feature keys');
 assert.equal(new Set(ALL).size, ALL.length, 'each key once');
 for (const key of ALL) assert.match(key, /^[a-z][a-z0-9_]{2,39}$/, `${key}: short lowercase snake_case (the database checks the same pattern)`);
 assert.deepEqual(SERVER, ['assessment_received'], 'one key is counted by the server only');
@@ -663,6 +663,7 @@ const WIRING = [
   ['recorder_connected', 'src/lib/DayReviewSheet.tsx', 'connect', /const status = await connectRecorder\(recorder, userId, options\);\s*countUse\('recorder_connected'\);/],
   ['recorder_connected', `${MODEL}/session.ts`, null, /void finishWebConnect\(userId\)\.then\(\(done\) => \{\s*if \(!done \|\| generation !== authGenerationRef\.current\) return;\s*countUse\('recorder_connected'\);/],
   ['share_received', `${MODEL}/live.ts`, null, /void readSharedNote\(payload\)\.then\(\(note\) => \{\s*if \(!note\) \{[\s\S]{0,120}return;\s*\}\s*countUse\('share_received'\);/],
+  ['conversation_file', 'src/lib/DayReviewSheet.tsx', 'importFile', /const \{ parts, left \} = splitTranscript\(text\);\s*countUse\('conversation_file'\);/],
   ['voice_note', 'src/lib/voice-note.ts', null, /const text = joinSpoken\(session\.committed, session\.interim\);\s*if \(text\) countUse\('voice_note'\);\s*sessionRef\.current = null;/],
   ['assessment_sent', 'src/lib/FamilyAssessmentSheet.tsx', 'send', /const sent = await sendFamilyAssessment\(caseId, who, address, how === 'email'\);\s*countUse\('assessment_sent'\);/],
   ['case_brief_shared', 'src/lib/FamilyAssessmentSheet.tsx', 'shareBrief', /const shared = await Share\.share\(\{ message: body \}\);\s*if \(shareHappened\(shared\)\) countUse\('case_brief_shared'\);/],

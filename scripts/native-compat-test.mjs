@@ -55,6 +55,9 @@ for (const [packageName, expectedVersion] of [
   ['expo-mail-composer', expected.expoMailComposer],
   // Partner import: iOS's contact picker only (no address book access).
   ['expo-contacts', expected.expoContacts],
+  // Add a conversation: the Files sheet. 57.0.1 predates expo-modules-core
+  // 57.0.7; later 57.0.x may link symbols it lacks (as expo-contacts did).
+  ['expo-document-picker', '57.0.1'],
 ]) {
   assert.equal(
     packageJson.dependencies[packageName],
@@ -73,7 +76,7 @@ for (const [packageName, expectedVersion] of [
 // does not have, and iOS kills the app at launch (expo-contacts 57.0.8 did).
 const bundled = JSON.parse(await readFile(new URL('../node_modules/expo/bundledNativeModules.json', import.meta.url), 'utf8'));
 // expo-linking and expo-constants (Share to ReferralFit) are held there too.
-for (const name of ['expo-contacts', 'expo-constants', 'expo-linking']) {
+for (const name of ['expo-contacts', 'expo-constants', 'expo-linking', 'expo-document-picker']) {
   const range = bundled[name] || '';
   const base = range.replace(/^[~^]/, '');
   assert.equal(packageJson.dependencies[name], base, `${name} must be the version expo bundles (${range}), not a later prebuild`);

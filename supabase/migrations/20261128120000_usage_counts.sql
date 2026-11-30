@@ -66,6 +66,7 @@ INSERT INTO public.usage_features (feature, source) VALUES
   ('recorder_connected', 'app'),
   ('share_received', 'app'),
   ('voice_note', 'app'),
+  ('conversation_file', 'app'),
   ('assessment_sent', 'app'),
   ('case_brief_shared', 'app'),
   ('card_read', 'app'),

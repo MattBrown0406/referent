@@ -155,7 +155,7 @@ check(() => {
   assert.match(app, /setPendingShares\(\(current\) => \[\.\.\.current, \{ \.\.\.note, id, userId, key \}\]\);/, 'a second share before the first is taken waits its turn (never replaces it)');
   assert.match(app, /onIncomingShareTaken=\{\(id\) => \{\s*setPendingShares\(\(current\) => current\.filter\(\(share\) => share\.id !== id\)\);/, 'only the one taken is let go');
   assert.match(app, /lastShareRef\.current\.key === taken\.key\) lastShareRef\.current = \{ \.\.\.lastShareRef\.current, at: Math\.min\(lastShareRef\.current\.at, Date\.now\(\) - 55_000\) \}/, 'once taken, the same text shared again on purpose opens again (only a double delivery seconds apart is dropped)');
-  assert.match(app, /if \(pendingShare\.userId && pendingShare\.userId !== userId\) \{[\s\S]{0,160}setPendingShares\(\(current\) => current\.filter\(\(share\) => !share\.userId \|\| share\.userId === userId\)\);/, 'never opened in another account');
+  assert.match(app, /if \(pendingShare\.userId && pendingShare\.userId !== userId\) \{[\s\S]{0,360}setPendingShares\(\(current\) => current\.filter\(\(share\) => !share\.userId \|\| share\.userId === userId\)\);/, 'never opened in another account');
   assert.match(app, /if \(anySheetOpenRef\.current \|\| overlayOpen\(\)\) \{[\s\S]{0,400}setShowDayReview\(true\);/, 'waits for a clear screen, like a notification tap');
   assert.match(app, /incomingShare=\{pendingShare && pendingShare\.userId !== null && pendingShare\.userId !== activeUserId \? null : pendingShare\}/, 'the sheet gets it only for its own account');
   assert.match(app, /if \(!userId\) \{[\s\S]{0,400}Sign in to review it/, 'signed out: it waits and says so');
@@ -171,7 +171,7 @@ check(() => {
 check(() => {
   const share = appJson.expo.plugins.find((plugin) => Array.isArray(plugin) && plugin[0] === 'expo-share-intent');
   assert.ok(share, 'the share extension plugin');
-  assert.deepEqual(share[1].iosActivationRules, { NSExtensionActivationSupportsText: true, NSExtensionActivationSupportsWebURLWithMaxCount: 1 }, 'text and links only: no photos, videos or other files');
+  assert.deepEqual(share[1].iosActivationRules, { NSExtensionActivationSupportsText: true, NSExtensionActivationSupportsWebURLWithMaxCount: 1, NSExtensionActivationSupportsFileWithMaxCount: 1 }, 'text, links and one file (a transcript or recording): no photos or videos');
   assert.equal(share[1].disableAndroid, true, 'no Android changes (the app is iPhone and iPad only)');
   const names = appJson.expo.plugins.map((plugin) => (Array.isArray(plugin) ? plugin[0] : plugin));
   assert.ok(names.indexOf('./plugins/share-extension-name') > names.indexOf('expo-share-intent'), 'the share sheet name is set after the extension is written');

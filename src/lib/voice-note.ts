@@ -20,7 +20,7 @@ import { REVIEW_TEXT_MAX } from './share-intake';
 import { countUse } from './usage';
 
 type SpeechNative = Pick<ExpoSpeechRecognitionModuleType,
-  'start' | 'stop' | 'abort' | 'requestPermissionsAsync' | 'isRecognitionAvailable' | 'supportsOnDeviceRecognition'>
+  'start' | 'stop' | 'abort' | 'requestPermissionsAsync' | 'requestSpeechRecognizerPermissionsAsync' | 'isRecognitionAvailable' | 'supportsOnDeviceRecognition'>
   & { addListener(event: string, listener: (payload: never) => void): { remove(): void } };
 
 function speechModule(): SpeechNative | null {
@@ -34,6 +34,13 @@ function speechModule(): SpeechNative | null {
 
 const native = speechModule();
 
+/** The speech module itself, for turning a chosen recording into text (audio-transcribe.ts). Null without it. */
+export function speechNative(): SpeechNative | null {
+  return native;
+}
+
+export type { SpeechNative };
+
 /** This build can take a voice note (iPhone, with the speech module in it). */
 export const voiceNotesSupported = Boolean(native);
 
@@ -45,7 +52,7 @@ const MAX_NOTE_MS = 30 * 60_000;
 // Stop asked for, but iOS never said it ended: give up waiting.
 const STOP_GRACE_MS = 3_000;
 // Words that are often misheard in this work (a hint to the recognizer only).
-const CONTEXT_WORDS = ['ReferralFit', 'Fieldy', 'Plaud', 'interventionist', 'intervention', 'detox', 'IOP', 'PHP', 'sober living', 'residential', 'Medicaid', 'Aetna', 'Cigna', 'BlueCross'];
+export const CONTEXT_WORDS = ['ReferralFit', 'Fieldy', 'Plaud', 'interventionist', 'intervention', 'detox', 'IOP', 'PHP', 'sober living', 'residential', 'Medicaid', 'Aetna', 'Cigna', 'BlueCross'];
 
 /** Final pieces and the piece still being heard, joined into one note (pure). */
 export function joinSpoken(...parts: string[]): string {

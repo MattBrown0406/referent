@@ -978,3 +978,74 @@ worked on the web (the Anthropic key is kept in the browser).
 Tests: `scripts/fieldy-test.mjs` (the web client, the return checks, what
 goes to the server and how it is joined, the tabs and sign-out wiring),
 `scripts/web-app-test.mjs`, `supabase/tests/day_review_recordings_test.sql`.
+
+## Add a conversation (2026-11-30, Matt approved)
+
+One way in for any recorder's file, so an interventionist does not need a
+Fieldy or Plaud connection (those stay, unchanged). Matt picked this from
+the "ground-up" list on 2026-11-30 and asked for it in build 1.5.
+
+### What the practitioner sees
+
+- **Choose a file** in Review notes (iPhone and web), beside Paste and
+  Voice note.
+  - **Transcripts** (iPhone and web): `.txt`, `.md`, captions `.vtt` / `.srt`
+    (Zoom, Teams, Otter, most recorders), Word `.docx`, and `.json` exports
+    (Fireflies-style turns, Whisper-style `text`). Captions lose their
+    timings and cue numbers and keep the speaker ("Sarah: …"); rolling
+    repeats are dropped.
+  - **Recordings** (iPhone only): `.m4a`, `.mp3`, `.wav`, `.aac`, `.caf`,
+    `.aiff`, `.flac`. Turned into text **on the iPhone only**
+    (`requiresOnDeviceRecognition: true`): Apple's servers stop after about a
+    minute of a file, and a family conversation is not sent there. An iPhone
+    that cannot do it on the phone is told to choose the transcript instead.
+    Progress shows the words so far; **Stop** keeps what is done. The screen
+    stays awake while it works (ExpoKeepAwake, already in every build).
+  - Not read: PDFs, video, `.doc`, `.rtf`, `.pages` (each gets a plain
+    "export it as…" message).
+- **Shared from another app**: the share extension now also accepts one
+  file (`NSExtensionActivationSupportsFileWithMaxCount: 1`). A shared
+  transcript or recording goes through the same import (Otter, Plaud's app,
+  Files, Voice Memos if it shares a file). Text and links behave as before.
+- **Parts**: one review reads 12,000 characters, so a long transcript is cut
+  into parts (at a paragraph, line, sentence or space), each with a
+  "From <file> (part 2 of 5):" line, at most 20 parts. Part 1 goes into the
+  box; after the review, **Read part 2 of 5** starts the next one (on the
+  notes screen it asks before replacing a part still in the box unchanged).
+  Notes already typed are never replaced: a part that does not fit waits,
+  and the sheet says why. Closing with parts left asks first.
+- Nothing is sent to the AI until **Find what's in it**, as for pasted notes.
+
+### Privacy
+
+- The file is read on the device. It is never uploaded or kept: the picker's
+  copy, the share extension's copy and the plain-named copy made for the
+  speech recognizer are deleted once read, read or not. A dropped share
+  (another account) deletes its copy too.
+- Only the words the practitioner sends with Find go to Anthropic on their
+  own key, exactly as before.
+- Usage count `conversation_file` (no name, no content).
+- Website privacy page needs a line for "Files you choose" (referralfit-web).
+
+### Pieces
+
+- `src/lib/conversation-import.ts`: pure rules (kinds, sizes, captions, Word
+  XML and bytes via fflate, JSON exports, parts, messages). Tested in
+  `scripts/conversation-import-test.mjs`.
+- `src/lib/conversation-file.ts`: picking (expo-document-picker 57.0.1 on the
+  iPhone, loaded only when its native module is in the build; a hidden file
+  input on the web, transcripts only), reading, the recording copy, deleting.
+  **No expo-document-picker config plugin**: it would add iCloud
+  entitlements (a new provisioning profile); importing a copy does not need them.
+- `src/lib/audio-transcribe.ts`: the speech module reading a file.
+- `src/lib/DayReviewSheet.tsx`: `chooseFile`, `importFile`, `placePart`,
+  `readNextPart`, `dropImport`; `voiceActive` now covers a file being read.
+- `src/lib/share-receiver.ts`: hands a shared transcript or recording on.
+
+### To check on a device (cannot be checked in a simulator)
+
+1. A Voice Memos recording (Save to Files, then Choose a file) of a few
+   minutes: text appears, Stop works, the screen stays on.
+2. Share an `.m4a` from Voice Memos straight to ReferralFit: does the
+   extension accept it? (iOS decides whether Voice Memos offers a file URL.)
+3. A Zoom `.vtt` and an Otter `.docx`.

@@ -83,7 +83,7 @@ SELECT is(
     'match_started', 'match_saved', 'match_from_assessment', 'explain_opened', 'explain_shared',
     'placement_request_sent', 'placement_answer_logged', 'packet_shared', 'referral_logged', 'outcome_logged',
     'follow_up_sent', 'ai_draft', 'day_review_run', 'day_review_approved', 'recorder_connected', 'share_received',
-    'voice_note', 'assessment_sent', 'case_brief_shared', 'card_read', 'level_of_care_rated', 'benefits_saved',
+    'voice_note', 'conversation_file', 'assessment_sent', 'case_brief_shared', 'card_read', 'level_of_care_rated', 'benefits_saved',
     'vob_requested', 'handoff_sent', 'intake_link_shared', 'directory_viewed', 'directory_submitted',
     'sample_removed', 'program_invited'
   ]) k),

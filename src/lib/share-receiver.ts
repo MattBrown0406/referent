@@ -12,7 +12,8 @@ import { Platform } from 'react-native';
 import type { ShareIntent } from 'expo-share-intent';
 import type { ShareIntentOptions } from 'expo-share-intent/build/ExpoShareIntentModule.types';
 
-import { isTextFile, sharedNote, type SharedFileText, type SharedNote, type SharedPayload } from './share-intake';
+import { conversationFileKind } from './conversation-import';
+import { sharedNote, type SharedNote, type SharedPayload } from './share-intake';
 
 type ShareHook = (options: ShareIntentOptions) => {
   hasShareIntent: boolean;
@@ -64,24 +65,33 @@ export function useIncomingShare(onShare: (payload: SharedPayload) => void): voi
 }
 
 /**
- * The note a share makes, reading a shared .txt file when that is what came
- * (copied into the app group by the extension). Every copied file is then
- * deleted, read or not: nothing shared stays on the phone outside the box.
+ * The note a share makes. Text and links go into the box as they are. A
+ * transcript or recording file (copied into the app group by the extension)
+ * is handed on whole, the first one ReferralFit reads, for Review notes to
+ * read like a chosen file; that copy is deleted once read there
+ * (conversation-file.ts discardFile). Every other copied file is deleted
+ * now: nothing shared stays on the phone outside the box.
  */
 export async function readSharedNote(payload: SharedPayload): Promise<SharedNote | null> {
   const files = (payload.files || []).filter((file) => file?.path);
-  const texts: SharedFileText[] = [];
-  if (isBlank(payload.text) && isBlank(payload.webUrl)) {
-    for (const file of files.filter(isTextFile).slice(0, 3)) {
-      try {
-        texts.push({ name: file.fileName || '', text: await FileSystem.readAsStringAsync(file.path!) });
-      } catch {
-        // Unreadable: treated as not shared.
-      }
-    }
+  const textFirst = !isBlank(payload.text) || !isBlank(payload.webUrl);
+  const handed = textFirst ? undefined : files.find((file) => conversationFileKind(file.fileName || file.path, file.mimeType));
+  await Promise.all(files.filter((file) => file !== handed).map((file) => FileSystem.deleteAsync(file.path!, { idempotent: true }).catch(() => undefined)));
+  if (handed) {
+    return {
+      text: '',
+      trimmed: false,
+      kind: 'file',
+      file: { uri: handed.path!, name: handed.fileName || '', mimeType: handed.mimeType ?? null, size: typeof handed.size === 'number' ? handed.size : null },
+    };
   }
-  await Promise.all(files.map((file) => FileSystem.deleteAsync(file.path!, { idempotent: true }).catch(() => undefined)));
-  return sharedNote(payload, texts);
+  return sharedNote(payload, []);
+}
+
+/** A shared file never read (the share was dropped): its copy goes. */
+export async function discardSharedFile(note: Pick<SharedNote, 'file'> | null | undefined): Promise<void> {
+  const uri = note?.file?.uri;
+  if (uri && uri.startsWith('file://')) await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => undefined);
 }
 
 function isBlank(value: string | null | undefined): boolean {

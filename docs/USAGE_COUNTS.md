@@ -144,6 +144,7 @@ by `scripts/usage-test.mjs`, so the three cannot drift apart.
 | `recorder_connected` | Recorders connected | Fieldy or Plaud is connected |
 | `share_received` | Notes shared in | something is shared into ReferralFit from another app |
 | `voice_note` | Voice notes | a voice note hears words |
+| `conversation_file` | Transcripts and recordings read | a chosen or shared transcript or recording file is read into Review notes |
 | `assessment_sent` | Family assessments sent | an assessment link is emailed or made |
 | `assessment_received` | Family assessments finished | a family submits one (counted by the server) |
 | `case_brief_shared` | Case briefs shared | a case brief is shared, copied or added to a packet |
@@ -193,7 +194,7 @@ drops its counts.
 4. **Verify** (read-only):
 
    ```sql
-   -- 36 keys, one of them counted by the server.
+   -- 37 keys, one of them counted by the server.
    SELECT count(*) AS features, count(*) FILTER (WHERE source = 'server') AS server_only
      FROM public.usage_features;
    -- Clients hold nothing on the tables (expected: every value false).
@@ -323,6 +324,7 @@ what is waiting; back in front it counts a new day's `app_opened`.
 | | `model/session.ts` | the `finishWebConnect(userId).then((done) => {` callback | After its `if (!done \|\| generation !== authGenerationRef.current) return;` (a browser coming back from the recorder's sign-in). |
 | `share_received` | `model/live.ts` | the `useIncomingShare((payload) => {` callback | Inside `readSharedNote(payload).then((note) => {`, after the `if (!note) {`...`return; }` block. |
 | `voice_note` | `src/lib/voice-note.ts` | `finishSession` (in `useVoiceNote`) | After `const text = joinSpoken(`...`)`: `if (text) countUse('voice_note');`. |
+| `conversation_file` | `src/lib/DayReviewSheet.tsx` | `importFile` | After `const { parts, left } = splitTranscript(text);`: `countUse('conversation_file');`. |
 | `assessment_sent` | `src/lib/FamilyAssessmentSheet.tsx` | `send` | After `const sent = await sendFamilyAssessment(`...`)`. |
 | `assessment_received` | (database) | trigger `family_assessments_usage_count` | Nothing to add. The app must not call `countUse` with it (the type does not allow it, and the server ignores it). |
 | `case_brief_shared` | `src/lib/FamilyAssessmentSheet.tsx` | `shareBrief` | After `const shared = await Share.share({ message: body });`, as `if (shareHappened(shared)) countUse(`...`)`. |
