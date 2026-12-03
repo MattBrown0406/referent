@@ -477,7 +477,11 @@ export function useCaseFile(
     // email, or meeting stamps first_touch_at once, which is what takes a
     // lead off NEW LEADS and feeds speed to lead. The next refresh re-reads
     // the authoritative value either way.
-    const isTouch = event.kind === 'call' || event.kind === 'text' || event.kind === 'email' || event.kind === 'meeting';
+    // A family's reply logged here ("Log a reply") reaches the family but is
+    // not the practice's own attempt: it is no first touch (as the server's
+    // trigger, migration 20261203100000).
+    const familyReply = event.kind === 'text' && event.body === 'Confirmed two-way contact: family replied';
+    const isTouch = !familyReply && (event.kind === 'call' || event.kind === 'text' || event.kind === 'email' || event.kind === 'meeting');
     setCases((current) => current.map((item) => item.id === event.caseId
       ? { ...item, updatedAt: event.occurredAt, firstReachedAt: item.firstReachedAt || (event.contactId && ((event.kind === 'call' && event.body.endsWith(' — talked')) || (event.kind === 'text' && event.body === 'Confirmed two-way contact: family replied')) ? event.occurredAt : undefined), firstTouchAt: isTouch && !item.firstTouchAt ? event.occurredAt : item.firstTouchAt }
       : item));
