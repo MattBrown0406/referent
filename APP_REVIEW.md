@@ -434,6 +434,143 @@ Home (`docs/CASE_HUB.md`). When that build is submitted, change these:
 - Nothing new is collected and nothing is sold: no App Privacy answer and no
   business-model answer changes.
 
+### 3e. Prepared: 1.5.0, 2026-12-03
+
+Version 1.5.0 created in App Store Connect through the API (release:
+automatically after approval, as 1.4.0). Contact and demo account copied from
+1.4.0. NOT submitted. Screenshots were carried over from 1.4.0 and still show
+the five-tab bar (see 3d). Build 1.5.0 (2) was started from `fa6de2e`.
+
+Before submitting: website privacy PR referralfit-web#6 merged and published;
+App Privacy gets "Usage Data > Product Interaction" (Analytics, linked to the
+user, not tracking) for usage counts (`docs/USAGE_COUNTS.md`); demo seed
+re-run close to submission (§1); new screenshots (four tabs).
+
+**Promotional text**
+
+```
+New in 1.5: everything starts from the case. Add a conversation from any recorder, track coaching and admission day, and keep every lead moving. Still free.
+```
+
+**What's New**
+
+```
+Everything starts from the case
+• The tabs are now Home, Cases, Directory and Referrals. Each case has one Placement card: Find programs, the saved match, the programs you asked and your referrals.
+• Quick match on Home looks up programs without a case. Placements in progress on Home show where each family stands.
+
+Add a conversation
+• Choose or share a transcript from Zoom, Otter, Fieldy, Plaud or any recorder (.txt, .vtt, .srt, .docx), or a Voice Memos recording. Recordings are turned into text on your iPhone and never uploaded. Review notes then finds the leads, notes and follow-ups for you to approve.
+
+Running your practice
+• Services for this family: coaching and intervention engagements, with sessions and the next appointment.
+• Admission day: the program, who confirmed, when the bed hold ends, arrival time, transport and a fallback call.
+• Cash received: dated receipts assigned to services, and balance decisions.
+• Callbacks go to the right family member, with their callback window and voicemail instructions. Only a real conversation or a reply from the family takes them off "still haven't reached".
+• Referrals from a program ask you to confirm the signed release before you share updates.
+
+Never lose a lead
+• Every open case needs a next step. "Needs a next step" on Today catches any that don't have one.
+• A lead that fails to save is kept on the phone and retried.
+• An alarm when a new lead's first call is due.
+
+Partners
+• Follow-ups with a reason, and promises you made to a partner stay on Today until you keep them.
+• Invite a partner program to claim its directory listing.
+
+New accounts
+• A new practice opens with a few sample cases and partners, marked Sample, so you can see the app working. One tap removes them.
+
+Also
+• Many reliability fixes.
+```
+
+**Notes for the reviewer**
+
+```
+ReferralFit is a free B2B tool for addiction-intervention practices, not offered to consumers or families. Nothing is sold in the app: no subscriptions, in-app purchases, or links to outside purchase.
+
+DEMO ACCOUNT: use the credentials in App Review Information. The demo workspace has fictional sample data and every feature. Sign in on the first screen.
+
+ACCOUNT CREATION: "Create account" on the sign-in screen (practice name, your name, email, password). Free. A new account opens with a few fictional cases and partners marked "Sample"; "Remove sample data" deletes them.
+
+ACCOUNT DELETION (5.1.1(v)): gear icon at the top right (Workspace and settings), "Delete account…", two confirmations. Please do not delete the demo account; create a throwaway account to test deletion.
+
+NEW IN 1.5:
+• NAVIGATION: the tabs are now Home, Cases, Directory, Referrals. Matching opens from a case ("Find programs" on the Placement card) or from "Quick match" on Home.
+• ADD A CONVERSATION (Home > Review notes): "Choose a file" opens the iOS Files picker; a transcript (.txt, .vtt, .srt, .docx, .json) or a recording can also be shared to ReferralFit from another app, such as Voice Memos. An audio recording is turned into text by iOS speech recognition ON THE DEVICE only (requiresOnDeviceRecognition); iOS asks for Speech Recognition permission the first time. The microphone is not used for files. The file is read once and the copy is deleted; ReferralFit never uploads or keeps the audio. Finding leads and notes in the text uses the practice's own Anthropic API key, as before.
+• SERVICES, RECEIPTS AND BALANCES (on a case, and Business): a practice's own records of the coaching and intervention services it provides to its own clients and the payments it received from them outside the app. They are notes, not payments: nothing is charged or processed in the app, and nothing is paid to ReferralFit.
+• ADMISSION DAY (on a case): the practice's notes for a placement day (program, bed hold, arrival, transport).
+• INVITE A PROGRAM (a partner's page, "Invite them to keep their listing current"): emails a treatment program a link to claim its directory listing on portal.referralfit.com. To try it, use an email address you can open.
+• Callbacks, partner follow-ups with a reason, and "Needs a next step" on Today. No setup.
+
+EARLIER FEATURES (unchanged):
+• REVIEW NOTES / AI DRAFTS: run on the practice's own Anthropic API key (Workspace and settings); a key is needed to try them; ReferralFit sells nothing and receives no payment for it. "Follow up" drafts work without a key.
+• FIELDY AND PLAUD (optional): "Connect" opens the recorder's own sign-in page (OAuth). The sign-in stays in the iPhone's keychain. A Fieldy or Plaud account is needed to try it.
+• SHARE TO REFERRALFIT and VOICE NOTE: shared text lands in Review notes; a voice note types what the user says with iOS speech recognition and the microphone is used only while recording. Audio is never saved or sent by ReferralFit.
+• FAMILY ASSESSMENT: on a case, sends the family a private intake link on portal.referralfit.com; the family signs a consent before sending.
+
+NOTIFICATIONS are optional, requested only after the user turns them on, and use generic text without client, family or program names.
+
+SHARED DIRECTORY: submissions are reviewed by ReferralFit staff; one from the demo account goes to our queue and is discarded.
+
+The "Square" and "PandaDoc" labels on a case are optional links to a practice's own client invoices and agreements, not a way to pay ReferralFit.
+```
+
+**Description**
+
+```
+ReferralFit is the working notebook of a professional intervention practice. It keeps the people, programs and promises of this work in one place, so no family waits on a call that was forgotten and no referral partner goes cold.
+
+Built by an interventionist with 22 years in the field, for the practices doing this work every day.
+
+TODAY
+Open the app and see what is due: new leads to call back, consults, beds to confirm, follow-ups you owe, and programs that answered your placement requests. Overdue items rise to the top, and any open case without a next step is flagged.
+
+CASES
+One record per family, from first call through consult, intervention, placement and aftercare: contacts, the timeline of calls and emails, documents, and the next step with a date on it. Track coaching and intervention services, sessions and receipts, and plan admission day: the program, who confirmed, the bed hold, arrival, transport and a fallback.
+
+REVIEW NOTES FROM YOUR DAY
+Paste your call notes, add a conversation from Zoom, Otter, Fieldy, Plaud or Voice Memos, share text from any app, or say a quick voice note. ReferralFit finds the new leads, case notes, follow-ups and referrals in it, and you approve each one before anything is saved. Recordings are turned into text on your iPhone. Runs on your own Anthropic account.
+
+FAMILY ASSESSMENT
+Send a family a private intake link in your practice's name. Their answers, a signed consent and their insurance card come back to the case, ready to match.
+
+MATCHING
+From a case, tap Find programs. ReferralFit ranks your partners by level of care, location, insurance, budget and therapy fit, and explains the order to the family in plain words.
+
+PLACEMENT REQUESTS
+Send one de-identified request to several ranked programs and compare their answers side by side: whether they can admit, how soon, and the daily rate. Programs cannot pay to be asked, and their answers never change your rankings.
+
+LEVEL OF CARE AND TRUE COST
+A short assessment across six areas recommends a level of care and writes out the rationale. Record the family's deductible and out-of-pocket maximum to estimate what a placement would cost them; never shared with programs, never used to rank.
+
+PROGRAM INTEGRITY
+Before you refer, see whether a program's state license, accreditation, LegitScript certification and NPI are on file and current.
+
+FOLLOW UP
+Every case and partner gets a follow-up rhythm. Tap Follow up for a ready draft to text, email or call from your own Messages or Mail. Keep the promises you make to partners on Today until they are done.
+
+REFERRALS AND HANDOFFS
+Track referrals sent and received. Send a program a private handoff link: they mark each step, and your reminder moves with them.
+
+DIRECTORY
+A shared, reviewed directory of treatment programs and professionals. Invite your partner programs to claim and update their listings. Nothing about your practice or your clients is shared.
+
+TEAM
+Invite colleagues into your workspace so everyone works from the same plan. New workspaces start with sample data you can remove in one tap.
+
+PRIVATE BY DESIGN
+Your workspace belongs to your practice alone. Other practices cannot see your partners, cases or notes. Lock the app with Face ID, and a cover keeps your cases out of the app switcher.
+
+FOR PROFESSIONALS
+ReferralFit is free for intervention practices, treatment-placement specialists and family coaches. Create your practice's account in the app. It is not a crisis service. If someone is in immediate danger, call 911; for a mental-health crisis, call or text 988.
+
+Privacy Policy: https://referralfit.com/privacy
+Terms of Use (EULA): https://referralfit.com/terms
+Support: https://referralfit.com/support
+```
+
 ## 4. What changed in the app for the resubmission
 
 - The app is free: a database switch (`free_launch_period()`) opens every

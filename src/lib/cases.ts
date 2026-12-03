@@ -583,6 +583,8 @@ export type NewLeadInput = {
   dueTime: string | null; // HH:MM 24h, device-local
   /** Optional: what the lead said, kept as the case summary (day review). */
   note?: string;
+  /** When the lead was taken (ISO). A lead saved late keeps its real time. */
+  capturedAt?: string;
 };
 
 // Mirrors lead_case_title() in the migration so the optimistic case card
@@ -647,6 +649,7 @@ export async function createLead(input: NewLeadInput, expectedUserId: string): P
       due_on: input.dueOn,
       due_time: input.dueTime ?? '',
       ...(input.note ? { note: input.note.slice(0, 2000) } : {}),
+      ...(input.capturedAt ? { captured_at: input.capturedAt } : {}),
     },
   }));
   // Until 20261024120000 is applied, the server saves "Calling about: son" as

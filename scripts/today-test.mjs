@@ -31,13 +31,15 @@ mkdirSync(tmpDir, { recursive: true });
 const Module = require('node:module');
 const originalResolve = Module._resolveFilename;
 Module._resolveFilename = function (request, ...args) {
-  if (request === 'expo-notifications' || request === 'react-native') {
+  if (request === 'expo-notifications' || request === 'react-native' || request === '@react-native-async-storage/async-storage') {
     return path.join(tmpDir, `${request.replace(/\//g, '_')}.js`);
   }
   return originalResolve.call(this, request, ...args);
 };
 writeFileSync(path.join(tmpDir, 'expo-notifications.js'), 'module.exports = {};');
 writeFileSync(path.join(tmpDir, 'react-native.js'), 'module.exports = { Platform: { OS: "ios" } };');
+writeFileSync(path.join(tmpDir, '@react-native-async-storage_async-storage.js'), 'const api = { getItem: async () => null, setItem: async () => undefined, removeItem: async () => undefined }; module.exports = api; module.exports.default = api;');
+transpileTo('src/lib/pending-leads.ts', 'pending-leads.js');
 
 const today = require(transpileTo('src/lib/today.ts', 'today.js'));
 const notifications = require(transpileTo('src/lib/notifications.ts', 'notifications.js'));

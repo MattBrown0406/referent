@@ -1,9 +1,11 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
 import type { Partner, Referral, ReferralMatch } from '../data';
 import type { CaseRecord } from './cases';
 import type { FollowUp } from './store';
+import { parsePendingLeads, pendingFirstCallFollowUps, pendingLeadsKey } from './pending-leads';
 
 // ─── Behavior ───────────────────────────────────────────────────────────────
 
@@ -438,7 +440,14 @@ async function replaceSchedule(input: NotificationInput, generation: number, own
   // New leads' first calls before anything else that is timed: the
   // speed-to-lead target is minutes, not days.
   const firstTouched = new Set((input.cases || []).filter((record) => record.firstTouchAt).map((record) => record.id));
-  for (const followUp of followUps) {
+  // Leads kept on the phone because their save failed still ring.
+  let waitingFirstCalls: FollowUp[] = [];
+  try {
+    waitingFirstCalls = pendingFirstCallFollowUps(parsePendingLeads(await AsyncStorage.getItem(pendingLeadsKey(ownerId))), input.followUps || []);
+  } catch {
+    waitingFirstCalls = [];
+  }
+  for (const followUp of [...followUps, ...waitingFirstCalls]) {
     if (remaining <= 0 || !isScheduleCurrent(generation, ownerId)) break;
     for (const when of firstCallAlarmTimes(followUp, now, Boolean(followUp.caseId && firstTouched.has(followUp.caseId)))) {
       if (remaining <= 0) break;

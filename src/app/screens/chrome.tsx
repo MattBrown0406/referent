@@ -24,7 +24,7 @@ export function renderHeader(app: AppModel, title?: string, back?: { text: strin
           </TouchableOpacity>
         ) : null}
         {/* With the sidebar, the brand is in the sidebar; a title stays. */}
-        {wideWeb || back ? null : <Image accessibilityLabel="ReferralFit partner network logo" source={require('../../../assets/icon-referent-symbiosis.png')} style={styles.brandMark} />}
+        {wideWeb || back ? null : <Image accessibilityLabel="ReferralFit logo" source={require('../../../assets/icon-referralfit.png')} style={styles.brandMark} />}
         {back || (wideWeb && !title) ? null : (
           <TouchableOpacity accessibilityLabel={title || 'ReferralFit'} activeOpacity={0.7} onLongPress={confirmSignOut} delayLongPress={1200}>
             <Text style={styles.brandName}>{title || 'ReferralFit'}</Text>

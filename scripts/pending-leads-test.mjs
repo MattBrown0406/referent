@@ -87,6 +87,14 @@ assert.deepEqual([pending.pendingLeadInput({ ...a, dueOn: '' }, '2026-11-27').du
 assert.equal(pending.pendingLeadLabel(a), 'Caller 1 — about Jake');
 assert.equal(pending.pendingLeadLabel({ ...a, draft: { ...a.draft, aboutFirstName: ' ' } }), 'Caller 1');
 
+// ─── First-call alarms for leads still waiting ───────────────────────────────
+const alarms = pending.pendingFirstCallFollowUps([a, b, { ...b, ids: { ...b.ids, caseId: 'x', followUpId: 'no-time' }, dueTime: null }], [{ id: b.ids.followUpId.toUpperCase() }]);
+assert.deepEqual(alarms.map((item) => [item.id, item.caseId, item.kind, item.status, item.dueOn, item.dueTime]), [[a.ids.followUpId, a.ids.caseId, 'first_call', 'open', '2026-11-26', '14:25']], 'a waiting lead keeps its first-call alarm; one already on the list or with no time adds none');
+const notifySource = readFileSync(path.join(repoRoot, 'src/lib/notifications.ts'), 'utf8');
+assert.match(notifySource, /pendingFirstCallFollowUps\(parsePendingLeads\(await AsyncStorage\.getItem\(pendingLeadsKey\(ownerId\)\)\)/, 'the reminder planner reads the waiting leads');
+assert.match(notifySource, /for \(const followUp of \[\.\.\.followUps, \.\.\.waitingFirstCalls\]\)/, 'and schedules their first calls');
+assert.equal(input.capturedAt, a.capturedAt || undefined, 'the retry sends when the lead was taken');
+
 // ─── App.tsx wiring ─────────────────────────────────────────────────────────
 const leadBody = appSource.slice(appSource.indexOf('function saveNewLead(draft: NewLeadDraft)'), appSource.indexOf('function openNewLeadSheet()'));
 assert.match(leadBody, /void writePendingLeadCopy\(leadUserId, pendingCopy\);\s*void settleOptimisticWrite\(/, 'the lead is on the device before the save is sent');

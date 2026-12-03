@@ -77,7 +77,8 @@ export default function PracticeFinance({
     (c) =>
       !c.isSample &&
       (all.some((r) => r.case_id === c.id && r.cash_state === 'review') ||
-        Math.round(revenueForCase(c, integrations).collected * 100) >
+        // Either way: a total corrected down leaves the old receipt counted.
+        Math.round(revenueForCase(c, integrations).collected * 100) !==
           all
             .filter(
               (r) =>
@@ -155,8 +156,9 @@ export default function PracticeFinance({
         <View>
           <Text style={styles.infoTitle}>Reconcile payment history</Text>
           <Text>
-            Some recorded totals lack dated transactions or have manual payments
-            to review. Check the case and its payment links.
+            Some recorded totals don't match their dated payments, or have
+            manual payments to review. Check the case and its payment links;
+            exclude a payment that was entered wrong.
           </Text>
           {needsDates.map((c) => (
             <Action key={c.id} label={c.title} onPress={() => open(c.id)} />

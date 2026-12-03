@@ -30,7 +30,7 @@ export function SideNav({ app }: { app: AppModel }) {
   return (
     <View style={styles.sideNav} accessibilityRole="tablist">
       <View style={styles.sideBrand}>
-        <Image accessibilityLabel="ReferralFit partner network logo" source={require('../../../assets/icon-referent-symbiosis.png')} style={styles.brandMark} />
+        <Image accessibilityLabel="ReferralFit logo" source={require('../../../assets/icon-referralfit.png')} style={styles.brandMark} />
         <Text style={styles.brandName}>ReferralFit</Text>
       </View>
       {NAV_ITEMS.map((item) => {

@@ -5,6 +5,7 @@
 // older build (no ExpoShareIntentModule or ExpoLinking module) never loads
 // expo-share-intent, whose import would need them. The web app has none of it.
 // Rules for the text itself: share-intake.ts. docs/DAY_REVIEW.md.
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { requireOptionalNativeModule } from 'expo';
 import * as FileSystem from 'expo-file-system/legacy';
 import { useEffect, useRef } from 'react';
@@ -60,6 +61,7 @@ export function useIncomingShare(onShare: (payload: SharedPayload) => void): voi
     if (!hasShareIntent) return;
     // A new object for each delivery, so a second one runs this again.
     resetRef.current(true);
+    rememberShareFolder(shareIntent as SharedPayload);
     onShareRef.current(shareIntent as SharedPayload);
   }, [hasShareIntent, shareIntent]);
 }
@@ -96,4 +98,46 @@ export async function discardSharedFile(note: Pick<SharedNote, 'file'> | null | 
 
 function isBlank(value: string | null | undefined): boolean {
   return !(typeof value === 'string' && value.trim());
+}
+
+// ─── Copies left in the app group ───────────────────────────────────────────
+// The share extension copies a shared file into the app group as
+// <UUID>.<ext>, and only ReferralFit deletes it. A share that was never taken
+// (signed out, Face ID up, the app closed) left that copy there for good, and
+// iOS never clears the app group. The folder is learned from the first share
+// (JS has no other way to it) and swept as the app starts.
+const SHARE_FOLDER_KEY = 'referralfit.shareFolder.v1';
+const SHARED_COPY_NAME = /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\.[A-Za-z0-9]{1,8}$/i;
+// Every file of a share delivered while the app runs is left alone (a copy
+// keeps the recording's own dates, so its age says nothing).
+const deliveredCopies = new Set<string>();
+
+function rememberShareFolder(payload: SharedPayload): void {
+  try {
+    for (const file of payload.files || []) if (file?.path) deliveredCopies.add(file.path);
+    const path = (payload.files || []).find((file) => file?.path?.startsWith('file://'))?.path;
+    if (!path) return;
+    const folder = path.slice(0, path.lastIndexOf('/') + 1);
+    if (folder.length > 'file://'.length) void AsyncStorage.setItem(SHARE_FOLDER_KEY, folder).catch(() => undefined);
+  } catch {
+    // Only a cleanup aid.
+  }
+}
+
+/**
+ * Deletes shared copies no share is waiting on. Run once, a while after the
+ * app starts, so a share that opened the app has been delivered first.
+ */
+export async function sweepSharedCopies(): Promise<void> {
+  if (!shareToAppSupported) return;
+  const folder = await AsyncStorage.getItem(SHARE_FOLDER_KEY).catch(() => null);
+  if (!folder || !folder.startsWith('file://') || !folder.endsWith('/')) return;
+  const names = await FileSystem.readDirectoryAsync(folder).catch(() => [] as string[]);
+  for (const name of names.filter((item) => SHARED_COPY_NAME.test(item))) {
+    const uri = `${folder}${name}`;
+    if (deliveredCopies.has(uri)) continue;
+    const info = await FileSystem.getInfoAsync(uri).catch(() => null);
+    if (!info?.exists || info.isDirectory) continue;
+    await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => undefined);
+  }
 }

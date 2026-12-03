@@ -240,7 +240,7 @@ export default function ClaimRequestQueue({ onBack, onCountChange }: Props) {
                   ) : null}
                   {item.listingPhone ? (
                     <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Call ${item.listingName}'s main number`} onPress={() => open(`tel:${item.listingPhone.replace(/[^0-9+]/g, '')}`)} style={styles.linkButton}>
-                      <Text style={styles.linkText}>Call the program's main number</Text>
+                      <Text style={styles.linkText} selectable>Call the program's main number: {item.listingPhone}</Text>
                     </TouchableOpacity>
                   ) : null}
                   {item.websiteUnconfirmed && item.website ? (
@@ -313,7 +313,7 @@ export default function ClaimRequestQueue({ onBack, onCountChange }: Props) {
                     ) : null}
                     {entry.listingPhone ? (
                       <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Call ${entry.listingName}'s main number`} onPress={() => open(`tel:${entry.listingPhone.replace(/[^0-9+]/g, '')}`)} style={styles.linkButton}>
-                        <Text style={styles.linkText}>Call the program's main number</Text>
+                        <Text style={styles.linkText} selectable>Call the program's main number: {entry.listingPhone}</Text>
                       </TouchableOpacity>
                     ) : null}
                   </View>

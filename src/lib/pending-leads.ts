@@ -1,5 +1,6 @@
 import type { LeadUrgency, NewLeadInput } from './cases';
 import type { NewLeadDraft } from './NewLeadSheet';
+import type { FollowUp } from './store';
 
 // ─── Leads that have not reached the server yet ─────────────────────────────
 // A New lead whose save failed keeps its draft and its ids for a retry
@@ -161,7 +162,29 @@ export function pendingLeadInput(lead: PendingLead, fallbackDueOn: string): NewL
     urgency: lead.draft.urgency,
     dueOn: lead.dueOn || fallbackDueOn,
     dueTime: lead.dueOn ? lead.dueTime : null,
+    capturedAt: lead.capturedAt || undefined,
   };
+}
+
+// The first calls of leads still waiting on the phone to be saved. A save
+// that failed takes its first-call step off the list on screen, which would
+// also cancel the lead's alarm; the reminder planner adds these back so the
+// alarm still rings at the lead's due time. Skipped once the step is on the
+// list (the lead was saved).
+export function pendingFirstCallFollowUps(leads: PendingLead[], onList: { id: string }[]): FollowUp[] {
+  const have = new Set(onList.map((item) => item.id.toLowerCase()));
+  return leads
+    .filter((lead) => lead.dueOn && lead.dueTime && !have.has(lead.ids.followUpId.toLowerCase()))
+    .map((lead) => ({
+      id: lead.ids.followUpId,
+      caseId: lead.ids.caseId,
+      title: 'First call',
+      dueOn: lead.dueOn,
+      dueTime: lead.dueTime as string,
+      status: 'open',
+      note: '',
+      kind: 'first_call',
+    }));
 }
 
 // Today's line for an unsaved lead: the caller, and who it is about.
