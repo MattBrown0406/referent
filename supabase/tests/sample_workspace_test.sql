@@ -4,7 +4,7 @@
 -- This file is never pasted into production.
 
 BEGIN;
-SELECT plan(128);
+SELECT plan(129);
 
 -- Actors. "The new build" sends sample_workspace: 1 with the practice name
 -- (signUpMetadata in src/lib/auth-flows.ts).
@@ -837,6 +837,19 @@ SELECT is(
       AND (SELECT prosrc FROM pg_proc WHERE oid = 'public.org_move_workspace_rows(uuid, uuid)'::regprocedure)
           !~ ('public[.]' || t.relname || '[[:space:]]')),
   NULL, 'no table that hangs on a workspace is forgotten when a practice is joined');
+-- The same for a table that hangs on a case's workspace (a (case_id, org_id)
+-- link to cases) rather than on orgs: its rows must either follow the case
+-- (ON UPDATE CASCADE) or be moved by org_move_workspace_rows, or joining a
+-- practice fails on the link (20261203100000).
+SELECT is(
+  (SELECT string_agg(DISTINCT t.relname, ', ' ORDER BY t.relname)
+     FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid
+    WHERE c.contype = 'f' AND c.confrelid = 'public.cases'::regclass
+      AND (SELECT a.attnum FROM pg_attribute a WHERE a.attrelid = c.conrelid AND a.attname = 'org_id') = ANY (c.conkey)
+      AND c.confupdtype <> 'c'
+      AND (SELECT prosrc FROM pg_proc WHERE oid = 'public.org_move_workspace_rows(uuid, uuid)'::regprocedure)
+          !~ ('public[.]' || t.relname || '[[:space:]]')),
+  NULL, 'no table linked to a case''s workspace is left behind when a practice is joined');
 
 SELECT set_config('request.jwt.claim.sub', '56000000-0000-0000-0000-0000000000d5', true);
 SET LOCAL ROLE authenticated;

@@ -5,7 +5,7 @@
 -- This file is never pasted into production.
 
 BEGIN;
-SELECT plan(66);
+SELECT plan(70);
 
 -- Actors
 --   c1  center account of the live program listing L1 (Juniper Ridge Recovery)
@@ -521,7 +521,21 @@ SET LOCAL ROLE authenticated;
 SELECT is((SELECT milestone FROM public.list_program_referrals() WHERE id=current_setting('test.scoped')::uuid),'family_reached','contact-only shows actual contact');
 SELECT ok((SELECT placed_with IS NULL AND consult IS NULL AND entered_treatment IS NULL FROM public.list_program_referrals() WHERE id=current_setting('test.scoped')::uuid),'contact scope hides destination and clinical milestones');
 RESET ROLE;
+-- One day of slack for the server's UTC date (20261203100000): a release
+-- valid through "yesterday" in UTC is still today during a US evening.
 UPDATE public.program_referrals SET release_until=CURRENT_DATE-1 WHERE id=current_setting('test.scoped')::uuid;
+SET LOCAL ROLE authenticated;
+SELECT is((SELECT milestone FROM public.list_program_referrals() WHERE id=current_setting('test.scoped')::uuid),'family_reached','a release valid through the previous UTC day still shares');
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub','b1000000-0000-0000-0000-0000000000b8',true);
+SELECT set_config('test.scoped_case',case_id::text,true) FROM public.program_referrals WHERE id=current_setting('test.scoped')::uuid;
+SET LOCAL ROLE authenticated;
+SELECT ok((SELECT share_progress FROM public.case_program_referral(current_setting('test.scoped_case')::uuid)),'the practice also sees it as shared');
+SELECT is(public.verify_program_release(current_setting('test.scoped')::uuid,CURRENT_DATE-1),true,'a release through the previous UTC day can be entered');
+SELECT throws_ok(format('SELECT public.verify_program_release(%L,%L)',current_setting('test.scoped'),CURRENT_DATE-2),'P0001','Enter an unexpired release date','an older release is refused');
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub','c1000000-0000-0000-0000-0000000000b8',true);
+UPDATE public.program_referrals SET release_until=CURRENT_DATE-2 WHERE id=current_setting('test.scoped')::uuid;
 SET LOCAL ROLE authenticated;
 SELECT is((SELECT milestone FROM public.list_program_referrals() WHERE id=current_setting('test.scoped')::uuid),'not_shared','expired release suppresses milestones');
 SELECT ok((SELECT reached_at IS NULL AND placed_with IS NULL FROM public.list_program_referrals() WHERE id=current_setting('test.scoped')::uuid),'expired release suppresses all details');
