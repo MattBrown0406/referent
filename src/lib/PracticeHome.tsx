@@ -5,11 +5,12 @@ import { readDueCoaching, usePracticeRead } from './practice-work';
 import { Action } from './PracticeCasePanel';
 
 export default function PracticeHome({ app }: { app: AppModel }) {
-  // Read again when the account changes or a case file opens or closes
-  // (where sessions are recorded), not on every sync of the case list; the
-  // list on screen stays while it reloads.
+  // Read again when the account or its practice changes, or a case file
+  // opens or closes (where sessions are recorded), not on every sync of the
+  // case list; the list on screen stays while it reloads.
   const data = usePracticeRead(readDueCoaching, [
     app.activeUserId,
+    app.teamWorkspace,
     app.activeCaseId,
   ], { keepWhileLoading: true });
   const visible = app.cases.filter(

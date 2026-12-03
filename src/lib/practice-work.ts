@@ -79,19 +79,21 @@ export function usePracticeRead<T>(
   deps: readonly unknown[],
   options: { keepWhileLoading?: boolean } = {},
 ) {
-  const [state, setState] = useState<{ data?: T; error?: string }>({});
+  const [state, setState] = useState<{ data?: T; error?: string; account?: unknown }>({});
   const [refresh, setRefresh] = useState(0);
+  // The first dependency is the account: what was read for another one is never kept.
+  const account = deps[0];
   useEffect(() => {
     let current = true;
-    // keepWhileLoading: what is on screen stays until the new answer comes
-    // (only where the data cannot belong to someone else: same account).
-    setState((previous) => (options.keepWhileLoading ? { data: previous.data } : {}));
+    // keepWhileLoading: what is on screen stays until the new answer comes,
+    // for the same account only.
+    setState((previous) => (options.keepWhileLoading && previous.account === account ? { data: previous.data, account } : { account }));
     load().then(
       (data) => {
-        if (current) setState({ data });
+        if (current) setState({ data, account });
       },
       (e) => {
-        if (current) setState({ error: e?.message || 'Unable to load.' });
+        if (current) setState({ error: e?.message || 'Unable to load.', account });
       },
     );
     return () => {

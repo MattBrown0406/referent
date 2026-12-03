@@ -105,7 +105,17 @@ export function useOutreachActions(
     // What a send settles is picked in the same 48-hour window the sheet
     // showed (currentOutreachStep), never the partner's whole cadence: a
     // step due weeks out is not closed by today's text.
-    const completed = sent.preserveOtherSteps ? null : followUpToComplete(followUps, sent.target, dueAfter(sent.sentAt, OUTREACH_INTERVAL_HOURS).dueOn, sent.startedFromId, { channel: sent.channel, contactId: sent.recipient.contactId, callResult: sent.callResult });
+    // A partner's routine reach-out (a plain touch) scheduled within its
+    // cadence is the exception: contacting them now is that reach-out, so it
+    // is settled rather than left to come back on Today later.
+    const routineTouch = sent.target.kind === 'partner'
+      ? followUps
+        .filter((row) => row.status === 'open' && row.kind === 'touch' && row.partnerId === (sent.target as { partnerId: string }).partnerId && !row.caseId && !row.referralId && row.dueOn <= planned.dueOn)
+        .sort((a, b) => a.dueOn.localeCompare(b.dueOn))[0]
+      : undefined;
+    const completed = sent.preserveOtherSteps ? null
+      : followUpToComplete(followUps, sent.target, dueAfter(sent.sentAt, OUTREACH_INTERVAL_HOURS).dueOn, sent.startedFromId, { channel: sent.channel, contactId: sent.recipient.contactId, callResult: sent.callResult })
+        ?? routineTouch ?? null;
     // Keep the owner of the step it replaces, while they are still on the team.
     const owner = completed?.assignedTo && members.some((member) => member.userId === completed.assignedTo?.toLowerCase())
       ? completed.assignedTo

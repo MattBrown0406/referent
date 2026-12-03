@@ -209,7 +209,7 @@ export default function PracticeCasePanel({
             {e.kind} · {e.finished ? 'Finished' : 'Active'} · {e.goal}
           </Text>
           <Text>
-            {e.used}/{e.purchased} sessions used ·{' '}
+            {e.purchased > 0 ? `${e.used}/${e.purchased} sessions used` : `${e.used} ${e.used === 1 ? 'session' : 'sessions'} used (open-ended)`} ·{' '}
             {sums(receipts.filter((r) => r.engagement_id === e.id))} received
           </Text>
           <Text>

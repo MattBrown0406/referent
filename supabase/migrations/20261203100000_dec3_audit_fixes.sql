@@ -240,7 +240,7 @@ ALTER TABLE public.case_engagements ADD CONSTRAINT case_engagements_used_check
 -- 6. Program releases: one day of slack for the server's UTC date
 -- ===========================================================================
 
--- Same as 20261202100000 except release_until >= CURRENT_DATE - 1.
+-- Same as 20261202100000 except release_until >= the latest US date (Honolulu): never a UTC date ahead of the practice's own day, and at most a few hours past it.
 CREATE OR REPLACE FUNCTION public.program_referral_rows(p_from uuid)
 RETURNS TABLE (
   id uuid, to_global_partner_id uuid, to_org_id uuid, to_display text, family_label text, created_at timestamptz,
@@ -276,18 +276,18 @@ AS $$
     LEFT JOIN LATERAL public.program_referral_milestones(pr.case_id) m ON true
     LEFT JOIN public.cases c ON c.id=pr.case_id
     CROSS JOIN LATERAL (SELECT CASE WHEN pr.scoped_consent THEN c.first_reached_at ELSE m.reached_at END AS reached) timing
-    CROSS JOIN LATERAL (SELECT (pr.contact_ok OR pr.destination_ok) AND pr.share_progress AND (NOT pr.scoped_consent OR pr.release_until >= CURRENT_DATE - 1) AND m.closed IS NOT NULL AS shared) s
+    CROSS JOIN LATERAL (SELECT (pr.contact_ok OR pr.destination_ok) AND pr.share_progress AND (NOT pr.scoped_consent OR pr.release_until >= (now() AT TIME ZONE 'Pacific/Honolulu')::date) AND m.closed IS NOT NULL AS shared) s
    WHERE pr.from_global_partner_id = p_from
 $$;
 
--- Same as 20261202100000 except release_until >= CURRENT_DATE - 1.
+-- Same as 20261202100000 except release_until >= the latest US date (Honolulu): never a UTC date ahead of the practice's own day, and at most a few hours past it.
 CREATE OR REPLACE FUNCTION public.case_program_referral(p_case_id uuid)
 RETURNS TABLE (id uuid, from_display text, share_progress boolean, created_at timestamptz,
                in_network boolean, logged boolean, can_log boolean, contact_ok boolean, destination_ok boolean, authorized_by text, scoped_consent boolean, release_until date)
 LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = public
 AS $$
-  SELECT pr.id, pr.from_display, pr.share_progress AND (NOT pr.scoped_consent OR coalesce(pr.release_until>=CURRENT_DATE - 1,false)), pr.created_at,
+  SELECT pr.id, pr.from_display, pr.share_progress AND (NOT pr.scoped_consent OR coalesce(pr.release_until>=(now() AT TIME ZONE 'Pacific/Honolulu')::date,false)), pr.created_at,
          p.id IS NOT NULL,
          EXISTS (SELECT 1 FROM public.referrals r
                   WHERE r.case_id = c.id AND r.org_id = c.org_id AND r.direction = 'inbound' AND r.partner_id = p.id),
@@ -302,11 +302,11 @@ AS $$
    LIMIT 1
 $$;
 
--- Same as 20261202100000 except a date before CURRENT_DATE - 1 is expired.
+-- Same as 20261202100000 except a date before the latest US date (Honolulu) is expired.
 CREATE OR REPLACE FUNCTION public.verify_program_release(p_id uuid,p_until date) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 BEGIN
- IF p_until IS NULL OR p_until<CURRENT_DATE - 1 THEN RAISE EXCEPTION 'Enter an unexpired release date'; END IF;
+ IF p_until IS NULL OR p_until<(now() AT TIME ZONE 'Pacific/Honolulu')::date THEN RAISE EXCEPTION 'Enter an unexpired release date'; END IF;
  UPDATE public.program_referrals SET release_until=p_until WHERE id=p_id AND to_org_id=public.current_org_id() AND scoped_consent AND (contact_ok OR destination_ok);
  IF NOT FOUND THEN RAISE EXCEPTION 'No authorized update scope'; END IF;
  RETURN public.set_program_referral_sharing_internal(p_id,true);
