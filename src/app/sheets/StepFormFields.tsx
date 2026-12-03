@@ -31,6 +31,9 @@ export function StepFormFields({ app }: { app: AppModel }) {
           );
         })}
       </View>
+      {stepForm.kind === 'promised_call' && (app.caseNextStepCaseId || app.nextStepCard?.caseId || app.doneCard?.caseId) ? (
+        <DropdownField label="PERSON TO CALL" value={stepForm.contactId || ''} icon="person-outline" onChange={contactId => setStepForm(current => ({ ...current, contactId }))} options={[{value: '',label: 'Choose a case contact'}, ...app.allCaseContacts.filter(c => c.caseId === (app.caseNextStepCaseId || app.nextStepCard?.caseId || app.doneCard?.caseId)).map(c => ({ value: c.id, label: c.name }))]} />
+      ) : null}
       {stepForm.kind === 'waiting_on' ? (
         <FormField label="WAITING ON" value={stepForm.waitingOn} onChangeText={(waitingOn) => setStepForm((current) => ({ ...current, waitingOn }))} placeholder="insurance verification, the wife's answer…" />
       ) : null}
@@ -43,7 +46,7 @@ export function StepFormFields({ app }: { app: AppModel }) {
       {stepForm.when === 'custom' ? (
         <DropdownField label="DATE" value={stepForm.customDate || customDateOptions[0]?.value || ''} icon="calendar-outline" onChange={(customDate) => setStepForm((current) => ({ ...current, customDate }))} options={customDateOptions} />
       ) : null}
-      {stepForm.kind === 'consult' ? (
+      {['consult','promised_call'].includes(stepForm.kind) ? (
         <View style={styles.timeEntryRow}>
           <View style={styles.timeInputField}>
             <FormField label="TIME (OPTIONAL)" value={stepForm.time} onChangeText={(time) => setStepForm((current) => ({ ...current, time: formatTwelveHourInput(time) }))} placeholder="9:00" keyboardType="number-pad" />

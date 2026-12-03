@@ -25,6 +25,7 @@ export const URGENCY_CHOICES = ['none', 'immediate_danger'] as const;
 export type Urgency = (typeof URGENCY_CHOICES)[number];
 
 export type IntakeLead = {
+  callback_preference?: string;
   caller_name: string;
   phone: string;
   email: string;
@@ -99,7 +100,7 @@ export function wantsJson(method: string, url: URL, contentType: string | null):
 // A real submission is well under 1 KB; anything bigger is not read.
 export const MAX_JSON_BYTES = 8 * 1024;
 
-const JSON_FIELDS = ['caller_name', 'phone', 'email', 'about_relationship', 'about_first_name', 'urgency', 'company'] as const;
+const JSON_FIELDS = ['caller_name', 'phone', 'email', 'about_relationship', 'about_first_name', 'urgency', 'company', 'callback_window', 'voicemail'] as const;
 
 // The JSON body as the form fields parseSubmission reads, so every rule
 // (honeypot, limits, validation) applies unchanged. Only string values are
@@ -174,6 +175,7 @@ export function parseSubmission(form: URLSearchParams): ParsedSubmission {
   return {
     kind: 'lead',
     lead: {
+      ...((form.get('callback_window') || form.get('voicemail')) && {callback_preference: [field(form, 'callback_window', 120), ['No voicemail','Voicemail OK'].includes(form.get('voicemail') || '') ? form.get('voicemail') : ''].filter(Boolean).join(' · ')}),
       caller_name: callerName,
       phone,
       email,
@@ -320,6 +322,10 @@ ${errorMessage ? `<div class="alert" role="alert">${escapeHtml(errorMessage)}</d
     <input type="text" id="caller_name" name="caller_name" required maxlength="120" autocomplete="name">
     <label for="phone">Your phone number</label>
     <input type="tel" id="phone" name="phone" required maxlength="40" autocomplete="tel" inputmode="tel">
+    <label for="callback_window">Best time to call, including time zone (optional)</label>
+    <input id="callback_window" name="callback_window" maxlength="120" placeholder="Weekdays, noon–1 Pacific">
+    <label for="voicemail">Voicemail preference</label>
+    <select id="voicemail" name="voicemail"><option value="">Choose (optional)</option><option>No voicemail</option><option>Voicemail OK</option></select>
     <label for="email">Email (optional)</label>
     <input type="email" id="email" name="email" maxlength="254" autocomplete="email" inputmode="email">
     <div class="row">

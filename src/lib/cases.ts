@@ -72,6 +72,8 @@ export type CaseRecord = {
   // marks a case that arrived as a lead (New lead quick-add or the intake
   // link); first_touch_at is stamped by a trigger on the first logged call,
   // text, email, or meeting and never moves. Both feed speed-to-lead.
+  firstReachedAt?: string;
+  callbackPreference?: string;
   firstTouchAt?: string; // ISO timestamptz
   leadCapturedAt?: string; // ISO timestamptz
   leadUrgency?: LeadUrgency;
@@ -146,6 +148,8 @@ type CaseRow = {
   quoted_amount: number | null;
   paid_amount: number | null;
   match_profile_id: string | null;
+  first_reached_at?: string | null;
+  callback_preference?: string | null;
   first_touch_at?: string | null;
   lead_captured_at?: string | null;
   lead_urgency?: string | null;
@@ -203,6 +207,8 @@ function mapCaseRow(row: CaseRow): CaseRecord {
     quotedAmount: row.quoted_amount,
     paidAmount: row.paid_amount ?? 0,
     matchProfileId: row.match_profile_id || undefined,
+    firstReachedAt: row.first_reached_at ?? undefined,
+    callbackPreference: row.callback_preference ?? undefined,
     firstTouchAt: row.first_touch_at || undefined,
     leadCapturedAt: row.lead_captured_at || undefined,
     leadUrgency: row.lead_urgency === 'immediate_danger' ? 'immediate_danger' : undefined,

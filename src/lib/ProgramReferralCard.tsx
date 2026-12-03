@@ -6,11 +6,12 @@
 // no program referred, offline, or on a server without program referrals.
 
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, StyleSheet, Switch, TextInput, Text, TouchableOpacity, View } from 'react-native';
 
 import { OfflineError } from './errors';
 import {
   fetchCaseProgramReferral,
+  verifyProgramRelease,
   ledgerAction,
   localDateOf,
   logProgramReferral,
@@ -37,11 +38,13 @@ type Props = {
 export default function ProgramReferralCard({ caseId, onLedgerChanged }: Props) {
   const [referral, setReferral] = useState<CaseProgramReferral | null>(null);
   const [busy, setBusy] = useState(false);
+  const [until,setUntil]=useState('');
   const [logging, setLogging] = useState(false);
 
   useEffect(() => {
     let live = true;
     setReferral(null);
+    setUntil('');
     fetchCaseProgramReferral(caseId)
       .then((result) => { if (live) setReferral(result.referral); })
       .catch(() => { /* Offline or a server error: the card stays hidden. */ });
@@ -52,6 +55,14 @@ export default function ProgramReferralCard({ caseId, onLedgerChanged }: Props) 
 
   function toggle(next: boolean) {
     if (!referral || busy) return;
+    if(next && referral.scope){
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(until)) {Alert.alert('Verify the signed release','Enter the date through which you have verified authorization.');return;}
+      const current=referral;
+      Alert.alert('Verify release on file', 'Confirm that the signed release covers this recipient, the permissions shown and the date entered. A referral itself is not a release.', [
+        {text:'Cancel',style:'cancel'},
+        {text:'Verified · enable',onPress:async()=>{setBusy(true);try{await verifyProgramRelease(current.id,until);setReferral(shown=>shown?.id===current.id?{...shown,shareProgress:true,scope:{...current.scope!,until}}:shown);}catch(e){Alert.alert('Sharing not changed',(e as Error).message);}finally{setBusy(false);}}}
+      ]);return;
+    }
     const previous = referral;
     setReferral({ ...referral, shareProgress: next });
     setBusy(true);
@@ -93,17 +104,21 @@ export default function ProgramReferralCard({ caseId, onLedgerChanged }: Props) 
     <View style={styles.card} accessibilityLabel={`Referred by ${referral.fromDisplay}`}>
       <Text style={styles.label}>Referred by a program</Text>
       <Text style={styles.program}>{referral.fromDisplay}</Text>
+      {referral.scope && (referral.scope.contact || referral.scope.destination) && !referral.shareProgress && <>
+        <Text>Verify the signed release before enabling updates. Share through (YYYY-MM-DD):</Text>
+        <TextInput accessibilityLabel="Verified release end date" placeholder="YYYY-MM-DD" value={until} onChangeText={setUntil}/>
+      </>}
       <View style={styles.row}>
         <Text style={styles.rowText}>Sharing progress with {referral.fromDisplay}</Text>
         <Switch
           accessibilityLabel={`Share progress with ${referral.fromDisplay}`}
           value={referral.shareProgress}
-          disabled={busy}
+          disabled={busy || (!!referral.scope && !referral.scope.contact && !referral.scope.destination)}
           onValueChange={toggle}
           trackColor={{ true: COLORS.forest }}
         />
       </View>
-      <Text style={styles.help}>{sharingExplanation(referral.fromDisplay, referral.shareProgress)}</Text>
+      <Text style={styles.help}>{referral.scope ? `Authorized by ${referral.scope.by} · ${localDateOf(referral.createdAt)}. Introduction allowed. Contact confirmation: ${referral.scope.contact ? 'allowed' : 'private'}. Destination: ${referral.scope.destination ? 'allowed' : 'private'}. Updates ${referral.shareProgress ? 'enabled through '+referral.scope.until : 'off'}.` : sharingExplanation(referral.fromDisplay, referral.shareProgress)}</Text>
       {referral.logged ? (
         <Text style={styles.logged}>In your referral history as an inbound referral from {referral.fromDisplay}.</Text>
       ) : action !== 'none' ? (

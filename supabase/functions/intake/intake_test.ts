@@ -62,6 +62,11 @@ Deno.test('parseSubmission accepts a plain submission and normalizes whitespace'
   });
 });
 
+Deno.test('caller callback window and no-voicemail preference survive intake parsing', () => {
+  const parsed=parseSubmission(new URLSearchParams({caller_name:'Example',phone:'5035550111',callback_window:' After 5 Pacific ',voicemail:'No voicemail'}));
+  assert(parsed.kind==='lead');
+  assertEquals(intakeRpcLead({...parsed,suspected:false}).callback_preference,'After 5 Pacific · No voicemail');
+});
 Deno.test('parseSubmission defaults urgency to none and email to blank', () => {
   const parsed = parseSubmission(new URLSearchParams({ caller_name: 'Dan', phone: '5415550177' }));
   assertEquals(parsed.kind, 'lead');

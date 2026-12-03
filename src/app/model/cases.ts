@@ -5,7 +5,7 @@ import { describeError } from '../../lib/errors';
 import { type OutreachSheetRequest } from '../../lib/OutreachSheet';
 import { initialCaseFollowUp } from '../../lib/outreach';
 import { parseWholeDollars, WHOLE_DOLLARS_HINT } from '../../lib/business';
-import { openCallOrText } from '../../lib/phone-actions';
+import { openCallOrText, outcomeSuffix } from '../../lib/phone-actions';
 import { IS_WEB } from '../../lib/web-layout';
 import { FollowUp, isServerUnreachable, loadCaseFile, loadCaseList } from '../../lib/store';
 import { countUse } from '../../lib/usage';
@@ -478,7 +478,7 @@ export function useCaseFile(
     // the authoritative value either way.
     const isTouch = event.kind === 'call' || event.kind === 'text' || event.kind === 'email' || event.kind === 'meeting';
     setCases((current) => current.map((item) => item.id === event.caseId
-      ? { ...item, updatedAt: event.occurredAt, firstTouchAt: isTouch && !item.firstTouchAt ? event.occurredAt : item.firstTouchAt }
+      ? { ...item, updatedAt: event.occurredAt, firstReachedAt: item.firstReachedAt || (event.contactId && ((event.kind === 'call' && event.body.endsWith(' — talked')) || (event.kind === 'text' && event.body === 'Confirmed two-way contact: family replied')) ? event.occurredAt : undefined), firstTouchAt: isTouch && !item.firstTouchAt ? event.occurredAt : item.firstTouchAt }
       : item));
   }
 
@@ -1207,6 +1207,12 @@ export function useCaseTimeline(
   const { failCaseChange } = caseEdits;
   // One-tap contact action: open the dialer/messages/mail AND log the
   // timeline event, then offer the skippable quick note.
+  async function confirmReply(contact: CaseContact) {
+    if(!activeCase)return;
+    const event: CaseEvent = {id:makeId('e'),caseId:activeCase.id,kind:'text',body:'Confirmed two-way contact: family replied',contactId:contact.id,occurredAt:new Date().toISOString()};
+    try {await logCaseEvent(event.caseId,event.kind,event.body,{contactId:contact.id},event.id);applyCaseEvent(event);}
+    catch(e){Alert.alert('Reply not saved',(e as Error).message);}
+  }
   async function contactAction(contact: CaseContact, kind: 'call' | 'text' | 'email') {
     if (!activeCase) return;
     const target = kind === 'call' ? contact.phone.replace(/[^\d+]/g, '') : kind === 'text' ? contact.phone.replace(/[^\d+]/g, '') : contact.email;
@@ -1214,6 +1220,7 @@ export function useCaseTimeline(
       Alert.alert('Nothing to send to', kind === 'email' ? 'This contact has no email address.' : 'This contact has no phone number.');
       return;
     }
+    let suffix = '';
     if (kind === 'email') {
       try {
         const url = `mailto:${target}`;
@@ -1226,7 +1233,7 @@ export function useCaseTimeline(
       }
       // A browser says nothing about whether a mail app opened (a computer
       // may have none): ask, as for a call or a text.
-      if (IS_WEB) {
+      {
         const sent = await new Promise<boolean>((resolve) => {
           Alert.alert(`Email ${contact.name}`, `${target}\n\nYour email app should open. Log it here once it is sent.`, [
             { text: 'Not now', style: 'cancel', onPress: () => resolve(false) },
@@ -1237,6 +1244,7 @@ export function useCaseTimeline(
       }
     } else {
       const opened = await openCallOrText(kind, contact.phone, contact.name);
+      suffix = outcomeSuffix(opened);
       if (opened === 'declined') return;
       if (opened === 'failed') {
         Alert.alert('Unable to open', 'This device could not open that action. Nothing was logged.');
@@ -1249,7 +1257,7 @@ export function useCaseTimeline(
       id: eventId,
       caseId: activeCase.id,
       kind,
-      body: `${verbs[kind]} ${contact.name}${contact.relationship ? ` (${contact.relationship})` : ''}`,
+      body: `${verbs[kind]} ${contact.name}${contact.relationship ? ` (${contact.relationship})` : ''}${suffix}`,
       contactId: contact.id,
       occurredAt: new Date().toISOString(),
     };
@@ -1427,7 +1435,7 @@ export function useCaseTimeline(
   }
 
   return {
-    contactAction, saveQuickNote, addTimelineEntry, pickCaseDocument, viewCaseDocument, removeCaseDocument,
+    confirmReply, contactAction, saveQuickNote, addTimelineEntry, pickCaseDocument, viewCaseDocument, removeCaseDocument,
   };
 }
 

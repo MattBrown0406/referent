@@ -125,6 +125,16 @@ Deno.serve(async (request) => {
       throw receiptError;
     }
 
+    if (externalId && (candidateType === 'payment' || candidateType === 'refund') && status === 'completed' && amountCents != null && currency) {
+      const timeline = objectValue(objectValue(candidate.card_details).card_payment_timeline);
+      const occurred = (candidateType === 'payment' && timeline.captured_at) || candidate.updated_at || payload.created_at || candidate.created_at;
+      if (typeof occurred !== 'string' || !Number.isFinite(Date.parse(occurred))) throw new Error('Square transaction date missing');
+      const cash = await supabase.from('practice_square_cash').upsert({
+        owner_id: referentOwnerId, type: candidateType, external_id: externalId, order_id: candidate.order_id || null,
+        payment_id: candidate.payment_id || null, occurred_at: occurred, cents: amountCents, currency,
+      }, {onConflict:'owner_id,type,external_id', ignoreDuplicates:true});
+      if (cash.error) throw cash.error;
+    }
     if (externalId && candidateType) {
       const patch: Json = {
         status,

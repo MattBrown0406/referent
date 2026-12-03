@@ -5,7 +5,7 @@
 -- This file is never pasted into production.
 
 BEGIN;
-SELECT plan(59);
+SELECT plan(66);
 
 -- Actors
 --   c1  center account of the live program listing L1 (Juniper Ridge Recovery)
@@ -232,10 +232,10 @@ SELECT is(
   'every member of the practice gets the new-lead push'
 );
 SELECT ok(
-  (SELECT family_label = 'Maria (mother)' AND consent_attested_at IS NOT NULL AND share_progress
+  (SELECT family_label = 'Maria (mother)' AND consent_attested_at IS NOT NULL AND NOT share_progress AND scoped_consent AND NOT destination_ok
           AND from_user_id = 'c1000000-0000-0000-0000-0000000000b8' AND to_org_id = current_setting('test.org_p')::uuid
      FROM public.program_referrals WHERE id = current_setting('test.ref1')::uuid),
-  'the referral records the label the program typed, the consent, and sharing on by default'
+  'the referral records the label the program typed, the consent, and no updates by default, even from older portals'
 );
 
 SELECT set_config('request.jwt.claim.sub', 'c2000000-0000-0000-0000-0000000000b8', true);
@@ -248,10 +248,14 @@ SELECT throws_ok(
 RESET ROLE;
 
 -- ===========================================================================
--- D. Milestones the program sees
+-- D. Milestones for a historical (pre-scoped) referral
 -- ===========================================================================
 
 SELECT set_config('request.jwt.claim.sub', 'c1000000-0000-0000-0000-0000000000b8', true);
+SET LOCAL ROLE authenticated;
+RESET ROLE;
+-- Model a referral that already existed at migration time, with bundled consent.
+UPDATE public.program_referrals SET scoped_consent=false,contact_ok=true,destination_ok=true,share_progress=true WHERE id=current_setting('test.ref1')::uuid;
 SET LOCAL ROLE authenticated;
 SELECT ok(
   (SELECT milestone = 'received' AND shared AND reached_at IS NULL AND NOT consult AND NOT entered_treatment AND placed_with IS NULL
@@ -322,6 +326,8 @@ SELECT set_config('test.ref4', public.program_refer_family('d5000000-0000-0000-0
 RESET ROLE;
 
 SELECT set_config('request.jwt.claim.sub', '', true);
+UPDATE public.program_referrals SET scoped_consent=false,contact_ok=true,destination_ok=true,share_progress=true
+ WHERE id IN (current_setting('test.ref2')::uuid,current_setting('test.ref3')::uuid,current_setting('test.ref4')::uuid);
 UPDATE public.cases c SET first_touch_at = c.created_at + interval '60 minutes', status = 'lost'
   FROM public.program_referrals pr WHERE pr.id = current_setting('test.ref2')::uuid AND c.id = pr.case_id;
 UPDATE public.program_referrals SET case_id = NULL WHERE id = current_setting('test.ref3')::uuid;
@@ -495,5 +501,29 @@ SELECT is(
   'nothing reached the practice that switched referrals off'
 );
 
+RESET ROLE;
+UPDATE public.orgs SET accepts_program_referrals=true WHERE id=current_setting('test.org_p')::uuid;
+SELECT set_config('request.jwt.claim.sub','c1000000-0000-0000-0000-0000000000b8',true);
+-- Use a distinct sender even if an earlier test filled the daily cap.
+DELETE FROM public.program_referrals WHERE from_global_partner_id='d1000000-0000-0000-0000-0000000000b8' AND case_id IS NULL;
+SET LOCAL ROLE authenticated;
+SELECT set_config('test.scoped',public.program_refer_family_scoped('d5000000-0000-0000-0000-0000000000b8','New','5035550148','','','','none','',true,true,false,'A. Caller')::text,true);
+SELECT is((SELECT milestone FROM public.list_program_referrals() WHERE id=current_setting('test.scoped')::uuid),'not_shared','introduction does not release updates');
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub','b1000000-0000-0000-0000-0000000000b8',true);
+UPDATE public.cases SET first_reached_at=now() WHERE id=(SELECT case_id FROM public.program_referrals WHERE id=current_setting('test.scoped')::uuid);
+SET LOCAL ROLE authenticated;
+SELECT throws_ok(format('SELECT public.set_program_referral_sharing(%L,true)',current_setting('test.scoped')), 'P0001','Verify the current release before sharing','older switches cannot bypass verification');
+SELECT is(public.verify_program_release(current_setting('test.scoped')::uuid,CURRENT_DATE+1),true,'practice confirms a current release');
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub','c1000000-0000-0000-0000-0000000000b8',true);
+SET LOCAL ROLE authenticated;
+SELECT is((SELECT milestone FROM public.list_program_referrals() WHERE id=current_setting('test.scoped')::uuid),'family_reached','contact-only shows actual contact');
+SELECT ok((SELECT placed_with IS NULL AND consult IS NULL AND entered_treatment IS NULL FROM public.list_program_referrals() WHERE id=current_setting('test.scoped')::uuid),'contact scope hides destination and clinical milestones');
+RESET ROLE;
+UPDATE public.program_referrals SET release_until=CURRENT_DATE-1 WHERE id=current_setting('test.scoped')::uuid;
+SET LOCAL ROLE authenticated;
+SELECT is((SELECT milestone FROM public.list_program_referrals() WHERE id=current_setting('test.scoped')::uuid),'not_shared','expired release suppresses milestones');
+SELECT ok((SELECT reached_at IS NULL AND placed_with IS NULL FROM public.list_program_referrals() WHERE id=current_setting('test.scoped')::uuid),'expired release suppresses all details');
 SELECT * FROM finish();
 ROLLBACK;

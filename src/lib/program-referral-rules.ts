@@ -7,6 +7,7 @@ export type CaseProgramReferral = {
   id: string;
   fromDisplay: string;
   shareProgress: boolean;
+  scope?: {contact:boolean;destination:boolean;by:string;until:string};
   createdAt: string;
   /** The program is a partner in this workspace (migration 20261108180000; false on an older server). */
   inNetwork: boolean;
@@ -41,6 +42,7 @@ export function caseProgramReferralFromRow(data: unknown): CaseProgramReferral |
   return {
     id: row.id,
     fromDisplay: typeof row.from_display === 'string' && row.from_display.trim() ? row.from_display.trim() : 'A treatment program',
+    ...(row.scoped_consent ? {scope:{contact:row.contact_ok === true,destination:row.destination_ok === true,by:String(row.authorized_by || ''),until:String(row.release_until || '')}} : {}),
     shareProgress: row.share_progress !== false,
     createdAt: typeof row.created_at === 'string' ? row.created_at : '',
     inNetwork: row.in_network === true,

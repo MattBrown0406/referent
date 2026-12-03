@@ -429,7 +429,7 @@ export function uniqueIntegrations(integrations: CaseIntegration[]): CaseIntegra
 // linked by hand never overrides what the case records: its status and
 // amounts are typed, not reported by Square. A lost case owes nothing
 // (outstanding 0); what it was quoted stays in Quoted.
-function revenueForCase(record: CaseRecord, integrations: CaseIntegration[]): CaseRevenue {
+export function revenueForCase(record: CaseRecord, integrations: CaseIntegration[]): CaseRevenue {
   const lost = record.status === 'lost';
   const squareInvoices = integrations.filter((item) => item.caseId === record.id
     && item.provider === 'square' && item.recordType === 'invoice' && item.amountCents != null

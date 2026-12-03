@@ -7,6 +7,7 @@ export function FormField({ label, value, onChangeText, placeholder, keyboardTyp
     <View style={styles.formField}>
       <Text style={styles.fieldLabel}>{label}</Text>
       <TextInput
+        accessibilityLabel={label}
         ref={inputRef}
         value={value}
         onChangeText={onChangeText}

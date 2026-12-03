@@ -114,7 +114,7 @@ export default function ProgramReferrals({ onNotice, onError }: Props) {
     setBusy(true);
     setProblem('');
     try {
-      const { error } = await supabase.rpc('program_refer_family', { p_to_global_id: target.global_partner_id, ...checked.payload });
+      const { error } = await supabase.rpc('program_refer_family_scoped', { p_to_global_id: target.global_partner_id, ...checked.payload });
       if (error) throw error;
       onNotice(`Sent to ${target.display_name}. It arrives as a new lead, and they will call the family.`);
       setTarget(null);
@@ -173,6 +173,9 @@ export default function ProgramReferrals({ onNotice, onError }: Props) {
               <input type="checkbox" checked={form.consent} onChange={(e) => setForm({ ...form, consent: e.target.checked })} />
               {CONSENT_TEXT}
             </label>
+            <label>Name on the release (required for updates)<input maxLength={160} value={form.authorizedBy || ''} onChange={e => setForm({...form,authorizedBy:e.target.value})}/></label>
+            <label className="check"><input type="checkbox" checked={!!form.contactOK} onChange={e => setForm({...form,contactOK:e.target.checked})}/>They authorize this program to receive confirmation of contact.</label>
+            <label className="check"><input type="checkbox" checked={!!form.destinationOK} onChange={e => setForm({...form,destinationOK:e.target.checked})}/>The person whose placement would be disclosed has authorized this program to receive the destination. Record the applicable release before selecting.</label>
             {problem ? <div className="error">{problem}</div> : null}
             <div className="actions">
               <button type="submit" disabled={busy || !form.consent}>{busy ? 'Sending' : 'Send referral'}</button>
@@ -217,9 +220,7 @@ export default function ProgramReferrals({ onNotice, onError }: Props) {
       <div className="card referrals">
         <h2>Your referrals</h2>
         <p className="help">
-          You see milestones while the practice shares progress, and if the client enters treatment,
-          the program they entered, so you can help coordinate care. ReferralFit never shares anything
-          else from the practice's file.
+          An introduction alone does not authorize updates. For new referrals, the practice must verify a signed release before sharing confirmation of contact or the treatment destination. Only the authorized information is shown. Older referrals keep their existing sharing settings.
         </p>
         {referrals.length ? (
           <ul className="requests">

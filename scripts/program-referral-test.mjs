@@ -38,6 +38,7 @@ const read = (rel) => readFileSync(path.join(repoRoot, rel), 'utf8');
 const portal = require(transpileTo('portal/src/program-referral-rules.ts', 'portal/program-referral-rules.js'));
 const app = require(transpileTo('src/lib/program-referral-rules.ts', 'lib/program-referral-rules.js'));
 const migration = read('supabase/migrations/20261108140000_program_referrals.sql');
+const latest = read('supabase/migrations/20261202100000_practice_workflows.sql');
 
 let checks = 0;
 function check(label, actual, expected) {
@@ -56,8 +57,10 @@ function ok(label, value) {
     relationship: 'mother', aboutFirstName: 'Alex', note: ' Called us. ', consent: true };
   check('a complete form becomes the RPC arguments', validateReferral(good), { payload: {
     p_caller_first_name: 'Maria', p_phone: '(503) 555-0101', p_email: 'maria@example.test', p_relationship: 'mother',
-    p_about_first_name: 'Alex', p_urgency: 'none', p_note: 'Called us.', p_consent: true,
+    p_about_first_name: 'Alex', p_urgency: 'none', p_note: 'Called us.', p_consent: true, p_contact_ok: false, p_destination_ok: false, p_authorized_by: 'Maria',
   } });
+  ok('a destination disclosure needs an explicit authorizer', 'problem' in validateReferral({...good, destinationOK:true}));
+  check('contact is not destination consent', validateReferral({...good,contactOK:true,authorizedBy:'Maria'}).payload.p_destination_ok,false);
   check('danger is the immediate_danger urgency', validateReferral({ ...good, danger: true }).payload.p_urgency, 'immediate_danger');
   ok('consent is required', 'problem' in validateReferral({ ...good, consent: false }));
   ok('a name is required', 'problem' in validateReferral({ ...good, callerName: '  ' }));
@@ -68,7 +71,7 @@ function ok(label, value) {
   ok('a long relationship is refused', 'problem' in validateReferral({ ...good, relationship: 'x'.repeat(61) }));
   ok('a long note is refused', 'problem' in validateReferral({ ...good, note: 'x'.repeat(1001) }));
   check('the consent line is Matt\'s wording', portal.CONSENT_TEXT,
-    'The family asked us to share these details with this interventionist, and agreed we may be kept informed of their progress and placement.');
+    'The family asked us to introduce them to this interventionist.');
   ok('the safety line names 911 and 988', /911/.test(portal.SAFETY_TEXT) && /988/.test(portal.SAFETY_TEXT));
 }
 
@@ -145,14 +148,14 @@ function ok(label, value) {
   ok('the case file shows the referral card, keyed by case', /<ProgramReferralCard\s+key=\{record\.id\}\s+caseId=\{record\.id\}/.test(readAppSource()));
   ok('Workspace shows the settings card', /<ProgramReferralSettingsCard visible=\{visible\} \/>/.test(read('src/lib/WorkspaceScreen.tsx')));
   const ui = read('portal/src/ProgramReferrals.tsx');
-  for (const name of ['program_referral_targets', 'program_refer_family', 'list_program_referrals', 'program_referral_stats']) {
-    ok(`the portal calls ${name}, which the migration defines`, ui.includes(`'${name}'`) && migration.includes(`FUNCTION public.${name}(`));
+  for (const name of ['program_referral_targets', 'program_refer_family_scoped', 'list_program_referrals', 'program_referral_stats']) {
+    ok(`the portal calls ${name}, which the migration defines`, ui.includes(`'${name}'`) && (migration + latest).includes(`FUNCTION public.${name}(`));
   }
   const api = read('src/lib/program-referrals.ts');
   for (const name of ['case_program_referral', 'set_program_referral_sharing', 'program_referral_settings', 'set_accepts_program_referrals']) {
-    ok(`the app calls ${name}, which the migration defines`, api.includes(`'${name}'`) && migration.includes(`FUNCTION public.${name}(`));
+    ok(`the app calls ${name}, which the migration defines`, api.includes(`'${name}'`) && (migration + latest).includes(`FUNCTION public.${name}(`));
   }
-  const refer = /FUNCTION public\.program_refer_family\(([^)]*)\)/.exec(migration)[1];
+  const refer = /FUNCTION public\.program_refer_family_scoped\(([^)]*)\)/.exec(latest)[1];
   const params = [...refer.matchAll(/(p_[a-z_]+)/g)].map((match) => match[1]);
   const payload = Object.keys(portal.validateReferral({ ...portal.emptyReferralForm(), callerName: 'A', phone: '5035550101', consent: true }).payload);
   check('the form sends every argument the RPC takes, plus the listing', [...payload, 'p_to_global_id'].sort(), [...params].sort());

@@ -50,7 +50,7 @@ export function useOutreachActions(
   function openOutreachForCase(record: CaseRecord, origin: 'root' | 'case', startedFrom?: FollowUp, contactId?: string) {
     const contacts = allCaseContacts.filter((item) => item.caseId === record.id);
     const target = caseTarget(record);
-    setOutreach({ origin, target, recipients: caseRecipients(contacts), initialRecipientKey: contactId, startedFrom: startedFrom ?? currentOutreachStep(target) });
+    setOutreach({ origin, target, callbackPreference: record.callbackPreference, recipients: caseRecipients(contacts), initialRecipientKey: contactId ?? startedFrom?.contactId, startedFrom: startedFrom ?? currentOutreachStep(target) });
   }
 
   function openOutreachForPartner(partner: Partner, origin: 'root' | 'partner', startedFrom?: FollowUp) {
@@ -94,7 +94,7 @@ export function useOutreachActions(
     const userId = activeUserId;
     const sentAtIso = sent.sentAt.toISOString();
     const planned = nextOutreachFollowUp({ id: makeId('f'), target: sent.target, sentAt: sent.sentAt });
-    const completed = followUpToComplete(followUps, sent.target, planned.dueOn, sent.startedFromId);
+    const completed = followUpToComplete(followUps, sent.target, planned.dueOn, sent.startedFromId, { channel: sent.channel, contactId: sent.recipient.contactId, callResult: sent.callResult });
     // Keep the owner of the step it replaces, while they are still on the team.
     const owner = completed?.assignedTo && members.some((member) => member.userId === completed.assignedTo?.toLowerCase())
       ? completed.assignedTo

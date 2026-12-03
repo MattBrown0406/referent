@@ -22,7 +22,7 @@ export function ContactPickSheet({ app }: { app: AppModel }) {
                 const pick = contactPick;
                 setContactPick(null);
                 const opened = await openCallOrText(pick.action, contact.phone, contact.name);
-                if (opened === 'done') logCardContactRef.current(pick.card, pick.action, contact, { deferNoteSheet: true });
+                if (opened !== 'declined' && opened !== 'failed') logCardContactRef.current(pick.card, pick.action, contact, { deferNoteSheet: true, result: opened });
                 else if (opened === 'failed') Alert.alert('Unable to open', 'This device could not open that action. Nothing was logged.');
               }}>
                 <View style={{ flex: 1 }}>
