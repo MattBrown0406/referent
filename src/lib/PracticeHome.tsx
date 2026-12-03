@@ -5,11 +5,14 @@ import { readDueCoaching, usePracticeRead } from './practice-work';
 import { Action } from './PracticeCasePanel';
 
 export default function PracticeHome({ app }: { app: AppModel }) {
+  // Read again when the account or its practice changes, or a case file
+  // opens or closes (where sessions are recorded), not on every sync of the
+  // case list; the list on screen stays while it reloads.
   const data = usePracticeRead(readDueCoaching, [
     app.activeUserId,
+    app.teamWorkspace,
     app.activeCaseId,
-    app.cases,
-  ]);
+  ], { keepWhileLoading: true });
   const visible = app.cases.filter(
     (c) =>
       !c.isSample &&
@@ -23,7 +26,9 @@ export default function PracticeHome({ app }: { app: AppModel }) {
       c.leadCapturedAt &&
       c.firstTouchAt &&
       !c.firstReachedAt &&
-      ['inquiry', 'deciding', 'consult'].includes(c.status),
+      // A case past inquiry has talked to the practice (older builds logged
+      // calls with no outcome, so firstReachedAt can be missing for them).
+      c.status === 'inquiry',
   );
   const due = (data.data || []).filter((e) =>
     visible.some((c) => c.id === e.case_id),

@@ -120,11 +120,12 @@ export default function PracticeCasePanel({
           !e.goal.trim() ||
           !/^\d{1,4}$/.test(e.purchased) ||
           !/^\d{1,4}$/.test(e.used) ||
-          +e.used > +e.purchased ||
+          // 0 purchased is open-ended: any number used (as practice_coaching_due reads it).
+          (+e.purchased > 0 && +e.used > +e.purchased) ||
           +e.purchased > 1000
         )
           throw Error(
-            'Enter a goal and valid session counts. Used sessions cannot exceed those purchased.',
+            'Enter a goal and valid session counts. Used sessions cannot exceed those purchased (0 purchased means open-ended).',
           );
         const payload = {
           kind: e.kind,
@@ -208,7 +209,7 @@ export default function PracticeCasePanel({
             {e.kind} · {e.finished ? 'Finished' : 'Active'} · {e.goal}
           </Text>
           <Text>
-            {e.used}/{e.purchased} sessions used ·{' '}
+            {e.purchased > 0 ? `${e.used}/${e.purchased} sessions used` : `${e.used} ${e.used === 1 ? 'session' : 'sessions'} used (open-ended)`} ·{' '}
             {sums(receipts.filter((r) => r.engagement_id === e.id))} received
           </Text>
           <Text>

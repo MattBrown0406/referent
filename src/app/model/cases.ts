@@ -6,7 +6,7 @@ import { describeError } from '../../lib/errors';
 import { type OutreachSheetRequest } from '../../lib/OutreachSheet';
 import { initialCaseFollowUp } from '../../lib/outreach';
 import { parseWholeDollars, WHOLE_DOLLARS_HINT } from '../../lib/business';
-import { openCallOrText, outcomeSuffix } from '../../lib/phone-actions';
+import { openCallOrText, outcomeSuffix, untilAppInFront } from '../../lib/phone-actions';
 import { IS_WEB } from '../../lib/web-layout';
 import { FollowUp, isServerUnreachable, loadCaseFile, loadCaseList, logContactActivity } from '../../lib/store';
 import { countUse } from '../../lib/usage';
@@ -477,7 +477,11 @@ export function useCaseFile(
     // email, or meeting stamps first_touch_at once, which is what takes a
     // lead off NEW LEADS and feeds speed to lead. The next refresh re-reads
     // the authoritative value either way.
-    const isTouch = event.kind === 'call' || event.kind === 'text' || event.kind === 'email' || event.kind === 'meeting';
+    // A family's reply logged here ("Log a reply") reaches the family but is
+    // not the practice's own attempt: it is no first touch (as the server's
+    // trigger, migration 20261203100000).
+    const familyReply = event.kind === 'text' && event.body === 'Confirmed two-way contact: family replied';
+    const isTouch = !familyReply && (event.kind === 'call' || event.kind === 'text' || event.kind === 'email' || event.kind === 'meeting');
     setCases((current) => current.map((item) => item.id === event.caseId
       ? { ...item, updatedAt: event.occurredAt, firstReachedAt: item.firstReachedAt || (event.contactId && ((event.kind === 'call' && event.body.endsWith(' — talked')) || (event.kind === 'text' && event.body === 'Confirmed two-way contact: family replied')) ? event.occurredAt : undefined), firstTouchAt: isTouch && !item.firstTouchAt ? event.occurredAt : item.firstTouchAt }
       : item));
@@ -1237,8 +1241,10 @@ export function useCaseTimeline(
         return;
       }
       // A browser says nothing about whether a mail app opened (a computer
-      // may have none): ask, as for a call or a text.
+      // may have none): ask, as for a call or a text, once ReferralFit is
+      // in front again (an alert shown behind Mail can be dropped on iOS).
       {
+        await untilAppInFront();
         if (!viewing()) return;
         const sent = await new Promise<boolean>((resolve) => {
           Alert.alert(`Email ${contact.name}`, `${target}\n\nYour email app should open. Log it here once it is sent.`, [

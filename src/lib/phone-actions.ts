@@ -29,12 +29,7 @@ export async function openCallOrText(kind: 'call' | 'text', phone: string, who: 
     if (!(await Linking.canOpenURL(url))) return 'failed';
     if (!current()) return 'declined';
     await Linking.openURL(url);
-    // The OS may still be showing Messages or the dialer. A background
-    // alert on iOS can be dropped, leaving the confirmation unresolved.
-    await new Promise<void>(resolve => {
-      const sub=AppState.addEventListener('change',state=>{if(state==='active'){sub.remove();resolve();}});
-      setTimeout(()=>{if(AppState.currentState==='active'||AppState.currentState==null){sub.remove();resolve();}},350);
-    });
+    await untilAppInFront();
     if (!current()) return 'declined';
     if (kind === 'call') return callOutcome();
     return new Promise(resolve => Alert.alert('Was the text sent?', who, [
@@ -45,6 +40,19 @@ export async function openCallOrText(kind: 'call' | 'text', phone: string, who: 
   } catch {
     return 'failed';
   }
+}
+
+/**
+ * After opening another app (dialer, Messages, Mail): resolves once
+ * ReferralFit is in front again. The OS may still be showing the other app,
+ * and a background alert on iOS can be dropped, leaving its question
+ * unresolved.
+ */
+export function untilAppInFront(): Promise<void> {
+  return new Promise<void>(resolve => {
+    const sub=AppState.addEventListener('change',state=>{if(state==='active'){sub.remove();resolve();}});
+    setTimeout(()=>{if(AppState.currentState==='active'||AppState.currentState==null){sub.remove();resolve();}},350);
+  });
 }
 
 function callOutcome(): Promise<PhoneActionResult> {
