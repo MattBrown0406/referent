@@ -1,3 +1,4 @@
+import PracticeHome from '../../lib/PracticeHome';
 import React from 'react';
 import { ScrollView, Text, TouchableOpacity, View } from 'react-native';
 import { partnerTypes, shortDate } from '../../data';
@@ -99,6 +100,7 @@ export function TodayCardRow(app: AppModel, { card, overdue }: { card: TodayCard
           <SampleBadge sample={todayCardIsSample(card, sampleIdx)} style={styles.sampleBadgeBelow} />
           {overdue ? <Text style={styles.todayOverdueBadge}>{card.daysOverdue} {card.daysOverdue === 1 ? 'day' : 'days'} overdue</Text> : null}
           {card.lead ? renderLeadClock(app, card.lead) : null}
+          {card.caseId && app.caseById.get(card.caseId)?.callbackPreference ? <Text style={styles.todayRowMeta}>{app.caseById.get(card.caseId)?.callbackPreference}</Text> : null}
           {card.subtitle ? <Text numberOfLines={1} style={styles.todayRowMeta}>{card.subtitle}</Text> : null}
           {teamWorkspace && cardAssigneeLabel(card) ? <Text style={styles.todayRowMeta}>{cardAssigneeLabel(card)}</Text> : null}
         </TouchableOpacity>
@@ -108,7 +110,7 @@ export function TodayCardRow(app: AppModel, { card, overdue }: { card: TodayCard
           </TouchableOpacity>
         ) : null}
         <View style={styles.todayActionRow}>
-          <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Call — ${card.title}`} onPress={() => cardContactAction(card, 'call')} style={card.lead ? styles.todayLeadCall : styles.todayIconButton}>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Call — ${card.title}`} onPress={() => card.followUp?.kind === 'promised_call' && (card.followUp.contactId || card.partnerId) ? openOutreachForCard(card) : cardContactAction(card, 'call')} style={card.lead ? styles.todayLeadCall : styles.todayIconButton}>
             <AppIcon name="call" size={15} color={COLORS.forest} />
             {card.lead ? <Text style={styles.todayLeadCallText}>Call</Text> : null}
           </TouchableOpacity>
@@ -408,6 +410,7 @@ export function HomeScreen({ app }: { app: AppModel }) {
           </View>
         ) : null}
 
+        <PracticeHome key={'practice-home:' + app.activeUserId} app={app}/>
         {PlacementsInProgressSection({ app })}
 
         {PlacementTodaySection({ app })}

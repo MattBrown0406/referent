@@ -57,6 +57,7 @@ import { outreachSendLabel, outreachSendLine, outreachUnknownLine } from './plat
 // (OutreachSent → App.recordOutreach). Nothing is ever sent from the server.
 
 export type OutreachSheetRequest = {
+  callbackPreference?: string;
   target: OutreachTarget;
   recipients: OutreachRecipient[];
   initialRecipientKey?: string;
@@ -419,6 +420,7 @@ export default function OutreachSheet({ request, userId, senderName, touches, ca
     const call = draft as CallDraft;
     return (
       <>
+        {request?.callbackPreference ? <Text style={styles.notice}>Caller’s instructions: {request.callbackPreference}</Text> : null}
         <Text style={styles.label}>OPENER</Text>
         <TextInput style={[styles.input, styles.multiline]} value={call.opener} onChangeText={(opener) => updateDraft({ ...call, opener })} multiline accessibilityLabel="Call opener" />
         <Text style={styles.label}>TALKING POINTS</Text>
@@ -430,8 +432,8 @@ export default function OutreachSheet({ request, userId, senderName, touches, ca
           accessibilityLabel="Talking points, one per line"
         />
         <Text style={styles.hint}>One per line. These are notes for you, not a script to read.</Text>
-        <Text style={styles.label}>IF IT GOES TO VOICEMAIL</Text>
-        <TextInput style={[styles.input, styles.multiline]} value={call.voicemail} onChangeText={(voicemail) => updateDraft({ ...call, voicemail })} multiline accessibilityLabel="Voicemail" />
+        {!request?.callbackPreference?.includes('No voicemail') && <><Text style={styles.label}>IF IT GOES TO VOICEMAIL</Text>
+        <TextInput style={[styles.input, styles.multiline]} value={call.voicemail} onChangeText={(voicemail) => updateDraft({ ...call, voicemail })} multiline accessibilityLabel="Voicemail" /></>}
       </>
     );
   }
@@ -528,8 +530,8 @@ export default function OutreachSheet({ request, userId, senderName, touches, ca
         </TouchableOpacity>
         <Text style={styles.footnote}>
           {channel === 'call'
-            ? `After the call, log how it went and the next follow-up is set ${OUTREACH_INTERVAL_HOURS} hours out.`
-            : `${outreachSendLine(channel, Platform.OS)} Once it is sent, it is logged and the next follow-up is set ${OUTREACH_INTERVAL_HOURS} hours out.`}
+            ? `After the call, log how it went and the next follow-up is set ${request?.target.kind === 'partner' && request.target.cadenceDays ? request.target.cadenceDays + ' days' : OUTREACH_INTERVAL_HOURS + ' hours'} out.`
+            : `${outreachSendLine(channel, Platform.OS)} Once it is sent, it is logged and the next follow-up is set ${request?.target.kind === 'partner' && request.target.cadenceDays ? request.target.cadenceDays + ' days' : OUTREACH_INTERVAL_HOURS + ' hours'} out.`}
         </Text>
       </>
     );
@@ -557,8 +559,8 @@ export default function OutreachSheet({ request, userId, senderName, touches, ca
         {logNotice ? <Text style={styles.notice}>{logNotice}</Text> : null}
         <Text style={styles.consentBody}>
           {composerSaidSent
-            ? `Your message went out. Log it to set the next follow-up ${OUTREACH_INTERVAL_HOURS} hours out — there is no need to send it again.`
-            : `${outreachUnknownLine(channel, Platform.OS)} If you did, it’s logged and the next follow-up is set ${OUTREACH_INTERVAL_HOURS} hours out.`}
+            ? `Your message went out. Log it to set the next follow-up ${request?.target.kind === 'partner' && request.target.cadenceDays ? request.target.cadenceDays + ' days' : OUTREACH_INTERVAL_HOURS + ' hours'} out — there is no need to send it again.`
+            : `${outreachUnknownLine(channel, Platform.OS)} If you did, it’s logged and the next follow-up is set ${request?.target.kind === 'partner' && request.target.cadenceDays ? request.target.cadenceDays + ' days' : OUTREACH_INTERVAL_HOURS + ' hours'} out.`}
         </Text>
         <TouchableOpacity accessibilityRole="button" onPress={() => { void record(); }} style={styles.primaryButton}>
           <Text style={styles.primaryButtonText}>{composerSaidSent ? 'Log it' : 'Yes, I sent it'}</Text>
@@ -580,7 +582,7 @@ export default function OutreachSheet({ request, userId, senderName, touches, ca
       <View>
         <Text style={styles.consentTitle}>How did the call go?</Text>
         {logNotice ? <Text style={styles.notice}>{logNotice}</Text> : null}
-        <Text style={styles.consentBody}>The call is logged and the next follow-up is set {OUTREACH_INTERVAL_HOURS} hours out. You can change that step afterward.</Text>
+        <Text style={styles.consentBody}>The call is logged and the next follow-up is set {request?.target.kind === 'partner' && request.target.cadenceDays ? request.target.cadenceDays + ' days' : OUTREACH_INTERVAL_HOURS + ' hours'} out. You can change that step afterward.</Text>
         {choices.map((choice) => {
           const selected = pendingCallResult === choice.value;
           return (

@@ -125,6 +125,15 @@ check('otherwise the earliest open outreach step for the same case, due by the n
   assert.equal(outreach.followUpToComplete(followUps, caseTarget, '2026-10-23').id, 'first');
 });
 
+check('only a completed conversation with the promised family member fulfills their callback', () => {
+  const steps=[open({id:'p',kind:'promised_call',caseId:'c1',contactId:'mother',dueOn:'2026-10-20'})];
+  for(const action of [{channel:'text',contactId:'mother'},{channel:'call',contactId:'father',callResult:'talked'},{channel:'call',contactId:'mother',callResult:'voicemail'}])
+    assert.equal(outreach.followUpToComplete(steps,caseTarget,'2026-10-23','p',action),null);
+  assert.equal(outreach.followUpToComplete(steps,caseTarget,'2026-10-23','p',{channel:'call',contactId:'mother',callResult:'talked'}).id,'p');
+  assert.equal(outreach.followUpToComplete(steps,caseTarget,'2026-10-23'),null);
+  assert.equal(outreach.followUpToComplete([open({id:'pp',kind:'promised_call',partnerId:'p1'})],partnerTarget,'2026-10-23','pp',{channel:'call',callResult:'talked'}).id,'pp');
+  assert.equal(outreach.nextOutreachFollowUp({id:'f',target:{...partnerTarget,cadenceDays:14},sentAt:new Date(2026,9,1,12)}).dueOn,'2026-10-15');
+});
 check('a promised call later than the new follow-up stays open', () => {
   const followUps = [open({ id: 'later', caseId: 'c1', dueOn: '2026-10-30', kind: 'promised_call' })];
   assert.equal(outreach.followUpToComplete(followUps, caseTarget, '2026-10-23'), null);

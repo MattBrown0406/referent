@@ -1,3 +1,4 @@
+import PracticeFinance from './PracticeFinance';
 import React, { useMemo, useState } from 'react';
 import {
   Linking,
@@ -152,8 +153,9 @@ export default function BusinessDashboard({
             </View>
           ) : null}
 
+          {visible && <PracticeFinance cases={cases} data={data} open={onOpenCase}/>}
           <Text style={styles.sectionTitle}>Financial snapshot</Text>
-          <Text style={styles.sectionNote}>The period selects cases by open date; dollar figures are their current totals. Invoices synced from Square take the place of a case's own quote and payments; an invoice linked by hand does not. Drafts are not counted, and a lost case owes nothing.</Text>
+          <Text style={styles.sectionNote}>The period selects cases by open date; dollar figures are their current totals. Invoices synced from Square take the place of a case's own quote and payments; an invoice linked by hand does not. Drafts and lost-case balances are excluded from this snapshot. Review unresolved balances, including lost cases, under Balance decisions.</Text>
           <View style={styles.metricGrid}>
             <View style={styles.metricCard}>
               <Text style={styles.metricLabel}>COLLECTED</Text>
@@ -188,14 +190,14 @@ export default function BusinessDashboard({
             <View style={styles.metricCard}>
               <Text style={styles.metricLabel}>MEDIAN RESPONSE</Text>
               <Text style={styles.metricValue}>{formatResponseMinutes(speed.medianMinutes)}</Text>
-              <Text style={styles.metricDetail}>{speed.answered} of {speed.leads} {speed.leads === 1 ? 'lead' : 'leads'} answered</Text>
+              <Text style={styles.metricDetail}>{speed.answered} of {speed.leads} {speed.leads === 1 ? 'lead' : 'leads'} attempted</Text>
             </View>
             <View style={styles.metricCard}>
               <Text style={styles.metricLabel}>WITHIN {speed.targetMinutes} MIN</Text>
               <Text style={[styles.metricValue, speed.withinTargetRate != null && speed.withinTargetRate < 0.5 && styles.overdueValue]}>
                 {speed.withinTargetRate == null ? '—' : percent(speed.withinTargetRate)}
               </Text>
-              <Text style={styles.metricDetail}>{speed.withinTarget} answered inside the target</Text>
+              <Text style={styles.metricDetail}>{speed.withinTarget} attempted inside the target</Text>
             </View>
           </View>
           {speed.leads === 0 ? (

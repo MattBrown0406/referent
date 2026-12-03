@@ -67,6 +67,10 @@ export async function logProgramReferral(referralId: string, referredOn: string)
   return { addedPartner: (data as { added_partner?: unknown } | null)?.added_partner === true };
 }
 
+export async function verifyProgramRelease(id:string, until:string) {
+  const {error,status}=await supabase.rpc('verify_program_release',{p_id:id,p_until:until});
+  if(error) throw failure(error,status,'Release could not be verified.');
+}
 export async function setProgramReferralSharing(referralId: string, share: boolean): Promise<boolean> {
   const { data, error, status } = await supabase.rpc('set_program_referral_sharing', { p_referral_id: referralId, p_share: share });
   if (error) throw failure(error, status, 'Sharing could not be changed.');

@@ -4,7 +4,7 @@ import { Alert, AppState } from 'react-native';
 import { Partner, shortDate } from '../../data';
 import { describeError, LeadTakenError } from '../../lib/errors';
 import { memberDisplayName } from '../../lib/org';
-import { openCallOrText } from '../../lib/phone-actions';
+import { openCallOrText, outcomeSuffix, type PhoneActionResult } from '../../lib/phone-actions';
 import { completeFollowUpWithNext, createFollowUp, FollowUp, FollowUpKind, logContactActivity, Touch, updateFollowUp } from '../../lib/store';
 import { countUse } from '../../lib/usage';
 import { todayLoad } from '../../lib/notifications';
@@ -58,10 +58,10 @@ export function useTodayState() {
   const [doneCard, setDoneCard] = useState<TodayCard | null>(null); // "Done — what's next?" sheet
   const [nextStepCard, setNextStepCard] = useState<TodayCard | null>(null); // Set-next-step sheet
   const [doneStatusPicker, setDoneStatusPicker] = useState(false); // Close-the-loop case status picker
-  const [stepForm, setStepForm] = useState<{ kind: FollowUpKind; when: WhenChoice; customDate: string; time: string; timePeriod: TimePeriod; waitingOn: string; note: string }>({ kind: 'follow_up', when: 'tomorrow', customDate: '', time: '', timePeriod: 'AM', waitingOn: '', note: '' });
+  const [stepForm, setStepForm] = useState<{ contactId?: string; kind: FollowUpKind; when: WhenChoice; customDate: string; time: string; timePeriod: TimePeriod; waitingOn: string; note: string }>({ kind: 'follow_up', when: 'tomorrow', customDate: '', time: '', timePeriod: 'AM', waitingOn: '', note: '' });
   const [snoozeCard, setSnoozeCard] = useState<TodayCard | null>(null);
   const [showQuickAdd, setShowQuickAdd] = useState(false);
-  const [quickAddForm, setQuickAddForm] = useState<{ kind: FollowUpKind; title: string; targetType: 'none' | 'case' | 'partner'; targetId: string; targetSearch: string; when: WhenChoice; customDate: string; time: string; timePeriod: TimePeriod; waitingOn: string }>({ kind: 'follow_up', title: '', targetType: 'none', targetId: '', targetSearch: '', when: 'today', customDate: '', time: '', timePeriod: 'AM', waitingOn: '' });
+  const [quickAddForm, setQuickAddForm] = useState<{ contactId?: string; kind: FollowUpKind; title: string; targetType: 'none' | 'case' | 'partner'; targetId: string; targetSearch: string; when: WhenChoice; customDate: string; time: string; timePeriod: TimePeriod; waitingOn: string }>({ kind: 'follow_up', title: '', targetType: 'none', targetId: '', targetSearch: '', when: 'today', customDate: '', time: '', timePeriod: 'AM', waitingOn: '' });
   const [contactPick, setContactPick] = useState<{ card: TodayCard; action: 'call' | 'text'; contacts: CaseContact[] } | null>(null);
   const [todayQuickNote, setTodayQuickNote] = useState<{ card: TodayCard; action: 'call' | 'text'; contact?: CaseContact } | null>(null);
   const [todayScopeChoice, setTodayScopeChoice] = useState<TodayScope | null>(null);
@@ -379,8 +379,13 @@ export function useTodayActions(
   // THE RULE: completing anything requires an outcome. Backed items always
   // open the "Done — what's next?" sheet; only virtual partner cards and
   // unlinked standalone items may complete plainly (cadence self-reschedules).
+  function validPromisePerson(kind: FollowUpKind, caseId?: string, personId?: string) {
+    if (kind !== 'promised_call' || !caseId || allCaseContacts.some(c => c.caseId === caseId && c.id === personId)) return true;
+    Alert.alert('Who did you promise to call?', 'Choose the person, or add their contact in the case first.');
+    return false;
+  }
   function validatedStepDueTime(): string | undefined | null {
-    if (stepForm.kind !== 'consult' || !stepForm.time.trim()) return undefined;
+    if (!['consult', 'promised_call'].includes(stepForm.kind) || !stepForm.time.trim()) return undefined;
     const dueTime = twelveHourToStoredTime(stepForm.time, stepForm.timePeriod);
     if (dueTime) return dueTime;
     Alert.alert('Check the time', 'Enter a time from 1:00 through 12:59, then choose AM or PM.');
@@ -418,6 +423,7 @@ export function useTodayActions(
       customDate: '',
       time: '',
       timePeriod: 'AM',
+      contactId: followUp?.contactId,
       waitingOn: followUp?.waitingOn || '',
       note: '',
     });
@@ -431,6 +437,7 @@ export function useTodayActions(
       kind: followUp?.kind || (card.virtual ? 'touch' : 'follow_up'),
       when: 'tomorrow',
       customDate: '',
+      contactId: followUp?.contactId,
       time: existingTime.time,
       timePeriod: existingTime.timePeriod,
       waitingOn: followUp?.waitingOn || '',
@@ -465,6 +472,7 @@ export function useTodayActions(
     if (!mutationSlotAvailable('The completed step and its next step')) return;
     const followUp = card.followUp;
     const now = new Date().toISOString();
+    if (!validPromisePerson(stepForm.kind, card.caseId, stepForm.contactId)) return;
     const dueOn = nextStepDate(stepForm.when, new Date(), stepForm.customDate);
     const dueTime = validatedStepDueTime();
     if (dueTime === null) return;
@@ -478,6 +486,7 @@ export function useTodayActions(
       // takes assigned_to in the next-step row).
       assignedTo: followUp.assignedTo,
       kind: stepForm.kind,
+      contactId: stepForm.kind === 'promised_call' ? stepForm.contactId : undefined,
       title: nextStepTitle(stepForm.kind, card),
       dueOn,
       dueTime,
@@ -512,7 +521,7 @@ export function useTodayActions(
   function nextStepTitle(kind: FollowUpKind, card: TodayCard): string {
     const anchor = card.context.caseTitle || card.context.partnerName || card.title;
     switch (kind) {
-      case 'promised_call': return `Call back — ${anchor}`;
+      case 'promised_call': return `Call back — ${allCaseContacts.find(c => c.caseId === card.caseId && c.id === stepForm.contactId)?.name || anchor}`;
       case 'consult': return `Consult — ${anchor}`;
       case 'waiting_on': return `Check — ${stepForm.waitingOn.trim() || anchor}`;
       case 'touch': return `Reach out — ${anchor}`;
@@ -649,7 +658,7 @@ export function useTodayActions(
   function confirmNextStep() {
     const card = nextStepCard;
     if (!card) return;
-    if (!mutationSlotAvailable('The next step')) return;
+    if (!mutationSlotAvailable('The next step') || !validPromisePerson(stepForm.kind, card.caseId, stepForm.contactId)) return;
     const dueOn = nextStepDate(stepForm.when, new Date(), stepForm.customDate);
     const dueTime = validatedStepDueTime();
     if (dueTime === null) return;
@@ -660,6 +669,7 @@ export function useTodayActions(
         id: makeId('f'),
         partnerId: card.virtual.partnerId,
         kind: stepForm.kind,
+      contactId: stepForm.kind === 'promised_call' ? stepForm.contactId : undefined,
         title: nextStepTitle(stepForm.kind, card),
         dueOn,
         dueTime,
@@ -680,7 +690,9 @@ export function useTodayActions(
     const followUp = card.followUp as FollowUp;
     const updated: FollowUp = {
       ...followUp,
+      title: nextStepTitle(stepForm.kind, card),
       kind: stepForm.kind,
+      contactId: stepForm.kind === 'promised_call' ? stepForm.contactId : undefined,
       dueOn,
       dueTime,
       waitingOn,
@@ -692,12 +704,12 @@ export function useTodayActions(
   }
 
   function saveCaseNextStep(record: CaseRecord) {
-    if (!mutationSlotAvailable('The case next step')) return;
+    if (!mutationSlotAvailable('The case next step') || !validPromisePerson(stepForm.kind, record.id, stepForm.contactId)) return;
     const dueOn = nextStepDate(stepForm.when, new Date(), stepForm.customDate);
     const dueTime = validatedStepDueTime();
     if (dueTime === null) return;
     const waitingOn = stepForm.kind === 'waiting_on' ? stepForm.waitingOn.trim() : undefined;
-    const titleAnchor = record.title;
+    const titleAnchor = allCaseContacts.find(c => c.caseId === record.id && c.id === stepForm.contactId)?.name || record.title;
     const title = stepForm.kind === 'promised_call' ? `Call back — ${titleAnchor}`
       : stepForm.kind === 'consult' ? `Consult — ${titleAnchor}`
         : stepForm.kind === 'waiting_on' ? `Check — ${waitingOn || titleAnchor}`
@@ -708,6 +720,7 @@ export function useTodayActions(
       id: makeId('f'),
       caseId: record.id,
       kind: stepForm.kind,
+      contactId: stepForm.kind === 'promised_call' ? stepForm.contactId : undefined,
       title,
       dueOn,
       dueTime,
@@ -766,10 +779,10 @@ export function useTodayActions(
   // → the partner's phone. Every completed action logs (case_event and/or
   // partner touch) and offers the same quick-note prompt the case file uses.
   function cardContactAction(card: TodayCard, action: 'call' | 'text') {
-    const launch = async (digits: string, who: string): Promise<boolean> => {
+    const launch = async (digits: string, who: string): Promise<PhoneActionResult> => {
       const opened = await openCallOrText(action, digits, who);
       if (opened === 'failed') Alert.alert('Unable to open', 'This device could not open that action. Nothing was logged.');
-      return opened === 'done';
+      return opened;
     };
     const clean = (phone: string) => phone.replace(/[^\d+]/g, '');
     if (card.caseId) {
@@ -781,13 +794,20 @@ export function useTodayActions(
         Alert.alert('No phone on file', `This case has no contact with a phone number.${record ? ' Add one in the case file.' : ''}`);
         return;
       }
+      const promised = card.followUp?.contactId && contacts.find(c => c.id === card.followUp?.contactId);
+      if (promised) {
+        launch(promised.phone, promised.name).then(result => {
+          if (result !== 'failed' && result !== 'declined') logCardContactRef.current(card, action, promised, {result});
+        });
+        return;
+      }
       const primary = contacts.find((item) => item.isPrimary) || contacts[0];
       if (contacts.length > 1) {
         setContactPick({ card, action, contacts });
         return;
       }
       launch(primary.phone, primary.name).then((opened) => {
-        if (opened) logCardContactRef.current(card, action, primary);
+        if (opened !== 'failed' && opened !== 'declined') logCardContactRef.current(card, action, primary, { result: opened });
       });
       return;
     }
@@ -799,7 +819,7 @@ export function useTodayActions(
         return;
       }
       launch(partner?.phone ?? digits, partner?.organization || 'this partner').then((opened) => {
-        if (opened) logCardContactRef.current(card, action, undefined);
+        if (opened !== 'failed' && opened !== 'declined') logCardContactRef.current(card, action, undefined, { result: opened });
       });
       return;
     }
@@ -813,7 +833,7 @@ export function useTodayActions(
   // never on the snapshot from the tap.
   const logCardContactRef = useRef(logCardContact);
   logCardContactRef.current = logCardContact;
-  function logCardContact(card: TodayCard, action: 'call' | 'text', contact?: CaseContact, options: { deferNoteSheet?: boolean } = {}) {
+  function logCardContact(card: TodayCard, action: 'call' | 'text', contact?: CaseContact, options: { deferNoteSheet?: boolean; result?: PhoneActionResult } = {}) {
     if (!mutationSlotAvailable('The contact log')) return;
     const now = new Date().toISOString();
     const verb = action === 'call' ? 'Called' : 'Texted';
@@ -823,7 +843,7 @@ export function useTodayActions(
       id: makeId('e'),
       caseId: card.caseId,
       kind: action,
-      body: `${verb} ${contact.name}${contact.relationship ? ` (${contact.relationship})` : ''} — ${card.title}`,
+      body: `${verb} ${contact.name}${contact.relationship ? ` (${contact.relationship})` : ''} — ${card.title}${outcomeSuffix(options.result ?? 'done')}`,
       contactId: contact.id,
       occurredAt: now,
     } : null;
@@ -896,19 +916,24 @@ export function useTodayActions(
       Alert.alert('Say what it is', 'One line is enough — "I promised Sarah I\'d call Thursday".');
       return;
     }
-    const quickDueTime = quickAddForm.kind === 'consult' && quickAddForm.time.trim()
+    const quickDueTime = ['consult', 'promised_call'].includes(quickAddForm.kind) && quickAddForm.time.trim()
       ? twelveHourToStoredTime(quickAddForm.time, quickAddForm.timePeriod)
       : undefined;
-    if (quickAddForm.kind === 'consult' && quickAddForm.time.trim() && !quickDueTime) {
+    if (['consult', 'promised_call'].includes(quickAddForm.kind) && quickAddForm.time.trim() && !quickDueTime) {
       Alert.alert('Check the time', 'Enter a time from 1:00 through 12:59, then choose AM or PM.');
       return;
     }
     if (!mutationSlotAvailable('The follow-up')) return;
     const linkedCase = quickAddForm.targetType === 'case' ? cases.find((item) => item.id === quickAddForm.targetId) : undefined;
     const linkedPartner = quickAddForm.targetType === 'partner' ? partners.find((item) => item.id === quickAddForm.targetId) : undefined;
+    if ((quickAddForm.targetType === 'case' && !linkedCase) || (quickAddForm.targetType === 'partner' && !linkedPartner)) {
+      Alert.alert('Choose who this is for', 'Select a search result before saving.'); return;
+    }
+    if (!validPromisePerson(quickAddForm.kind, linkedCase?.id, quickAddForm.contactId)) return;
     const followUp: FollowUp = {
       id: makeId('f'),
       caseId: linkedCase?.id,
+      contactId: linkedCase && quickAddForm.kind === 'promised_call' ? quickAddForm.contactId : undefined,
       partnerId: linkedPartner?.id,
       kind: quickAddForm.kind,
       title: quickAddForm.title.trim(),

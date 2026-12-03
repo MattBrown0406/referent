@@ -64,6 +64,7 @@ export type FollowUpStatus = 'open' | 'done' | 'skipped';
 export type FollowUpKind = 'follow_up' | 'first_call' | 'promised_call' | 'waiting_on' | 'consult' | 'touch' | 'check_in' | 'referral_handshake';
 
 export type FollowUp = {
+  contactId?: string;
   id: string;
   partnerId?: string;
   referralId?: string;
@@ -1930,6 +1931,7 @@ type BalanceRow = {
 };
 
 type FollowUpRow = {
+  contact_id?: string | null;
   id: string;
   partner_id: string | null;
   referral_id: string | null;
@@ -2149,6 +2151,7 @@ function mapFollowUpRow(row: FollowUpRow): FollowUp {
     // time columns come back as "HH:MM:SS" — keep HH:MM for display/compare.
     dueTime: row.due_time ? row.due_time.slice(0, 5) : undefined,
     waitingOn: row.waiting_on || undefined,
+    contactId: row.contact_id ?? undefined,
     snoozedUntil: row.snoozed_until || undefined,
     assignedTo: row.assigned_to ? String(row.assigned_to).toLowerCase() : undefined,
     completedBy: row.completed_by ? String(row.completed_by).toLowerCase() : undefined,
@@ -2336,6 +2339,7 @@ function followUpToRow(followUp: FollowUp): Record<string, unknown> {
     kind: followUp.kind ?? 'follow_up',
     due_time: followUp.dueTime ?? null,
     waiting_on: followUp.waitingOn ?? '',
+    contact_id: safeId(followUp.contactId),
     snoozed_until: followUp.snoozedUntil ?? null,
     // completed_by is stamped server-side from the signed-in member.
     ...(followUp.assignedTo === undefined ? {} : { assigned_to: followUp.assignedTo ? safeId(followUp.assignedTo) : null }),

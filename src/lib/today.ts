@@ -448,7 +448,7 @@ export function buildTodaySections(
     .filter((card) => !(card.kind === 'consult' && card.dueTime))
     .sort((a, b) => (TODAY_KIND_ORDER[a.kind] ?? 9) - (TODAY_KIND_ORDER[b.kind] ?? 9) || a.title.localeCompare(b.title));
 
-  return { newLeads, overdue, needsNextStep, today: [...timedConsults, ...rest], partnersDue: partnersDue.map(partnerDueToCard) };
+  return { newLeads, overdue, needsNextStep, today: [...timedConsults, ...rest], partnersDue: partnersDue.filter(p => !followUps.some(f => f.status === 'open' && !f.caseId && !f.referralId && f.kind === 'touch' && f.partnerId === p.partnerId)).map(partnerDueToCard) };
 }
 
 // ─── No next step ───────────────────────────────────────────────────────────────────────

@@ -1,0 +1,16 @@
+# Practice workflows
+Where to use the six changes:
+- **Today / Schedule / Quick Add:** Set a promised callback on the actual family contact. Calling another person, sending a message, or leaving a voicemail does not fulfill it. Explicitly reschedule or close older promises without a linked contact. Routine partner outreach follows the partner's cadence.
+- **Family intake and Today:** A caller can give a callback window and voicemail instructions. A confirmed attempt starts the response clock; a conversation or an explicitly logged family reply ends the “still haven’t reached” queue.
+- **Case file → Services for this family:** Create a coaching or intervention engagement; set the goal, sessions, and appointment. Assign individual dated receipts to services. Active paid coaching without a future appointment is surfaced on Today.
+- **Referred by a program:** An introduction is not permission for updates. New referrals have independent contact and destination permissions. The receiving practice must verify the applicable signed release and set a valid-through date before enabling updates. Turn sharing off immediately on withdrawal. Older already-sent referrals retain their existing permissions and can be paused. No signed release is obtained by this app; use the practice's normal process.
+- **Case file → Admission day:** Record the program, confirmer, bed-hold expiry, latest arrival in the program's zone, transport owner, and fallback call. An expired bed hold is flagged; the app does not confirm availability itself.
+- **Business → Cash received / Balance decisions:** Cash uses dated receipts and negative refunds, not case opening or quote dates. Invoice-only opening balances without transactions are not assigned an invented payment date. Reconcile potential manual duplicates in the case file. Assign receipts to services rather than inferring their purpose. Balance decisions are internal instructions, not Square invoice edits.
+
+## Rollout
+Apply the two 20261202 SQL migrations in order with the migration runner, then deploy the intake and Square webhook functions, partner portal, practice app and public intake site. Deploy neither public form before the intake function accepts the new fields. Validate an introduction, scoped release, and receipt in staging first. No change to partner ranking or referral compensation.
+
+## Web and phone parity
+The signed-in practice app at app.referralfit.com and the iPhone app share these screens, rules, and database records. Calls and messages still use the platform's own handoff; opening a composer is not recorded as successful contact. The separate referralfit-web repository owns the public site, request-a-call form and privacy text. Treatment programs use the portal, not the practice workspace.
+
+For regression testing, run the app quality suite, the portal build, the SQL suite on a disposable Supabase database and the website's check suite. The browser journey in scripts/intake-journey.mjs exercises public intake through confirmed attempts, engagement creation and admission-plan persistence. Run it both at desktop size and with REFERRALFIT_TEST_LAYOUT=phone. Device sign-off should include returning from the iPhone dialer, Messages and Mail. Confirm Square timing and reconciliation with a sandbox merchant before a production rollout.

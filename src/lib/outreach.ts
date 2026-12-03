@@ -27,7 +27,7 @@ const OUTREACH_KINDS: FollowUpKind[] = ['first_call', 'follow_up', 'promised_cal
 
 export type OutreachTarget =
   | { kind: 'case'; caseId: string; title: string; status: CaseStatus; assignedTo?: string }
-  | { kind: 'partner'; partnerId: string; organization: string; name: string; types: string[]; contactedAt?: string };
+  | { kind: 'partner'; partnerId: string; organization: string; name: string; types: string[]; contactedAt?: string; cadenceDays?: number };
 
 export type OutreachRecipient = {
   key: string; // contact id for a case contact, partner id for a partner
@@ -58,13 +58,14 @@ export function caseTarget(record: Pick<CaseRecord, 'id' | 'title' | 'status' | 
   return { kind: 'case', caseId: record.id, title: record.title, status: record.status, assignedTo: record.assignedTo };
 }
 
-export function partnerTarget(partner: Pick<Partner, 'id' | 'organization' | 'name' | 'type' | 'types' | 'contactedAt'>): OutreachTarget {
+export function partnerTarget(partner: Pick<Partner, 'id' | 'organization' | 'name' | 'type' | 'types' | 'contactedAt' | 'touchCadenceDays'>): OutreachTarget {
   return {
     kind: 'partner',
     partnerId: partner.id,
     organization: partner.organization,
     name: partner.name,
     types: partner.types?.length ? partner.types : [partner.type],
+    ...(partner.touchCadenceDays ? { cadenceDays: partner.touchCadenceDays } : {}),
     ...(partner.contactedAt ? { contactedAt: partner.contactedAt } : {}),
   };
 }
@@ -273,14 +274,18 @@ export function followUpToComplete(
   target: OutreachTarget,
   nextDueOn: string,
   startedFromId?: string,
+  action?: { channel: OutreachChannel; contactId?: string; callResult?: CallResult },
 ): FollowUp | null {
   if (startedFromId) {
     const started = followUps.find((item) => item.id === startedFromId);
-    if (started && isOutreachStep(started)) return started;
+    if (started && isOutreachStep(started) && targetMatches(started, target)) {
+      if (started.kind === 'promised_call') return action?.channel === 'call' && action.callResult === 'talked' && (target.kind === 'partner' || (started.contactId && started.contactId === action.contactId)) ? started : null;
+      return started;
+    }
   }
   const candidates = followUps
     .filter((item) => isOutreachStep(item)
-      && targetMatches(item, target)
+      && item.kind !== 'promised_call' && targetMatches(item, target)
       && item.dueOn <= nextDueOn)
     .sort((a, b) => `${a.dueOn} ${a.dueTime || ''}`.localeCompare(`${b.dueOn} ${b.dueTime || ''}`));
   return candidates[0] || null;
@@ -299,7 +304,7 @@ export function nextOutreachFollowUp(params: {
   sentAt: Date;
   assignedTo?: string;
 }): FollowUp {
-  const { dueOn, dueTime } = dueAfter(params.sentAt, OUTREACH_INTERVAL_HOURS);
+  const { dueOn, dueTime } = dueAfter(params.sentAt, params.target.kind === 'partner' && params.target.cadenceDays ? params.target.cadenceDays * 24 : OUTREACH_INTERVAL_HOURS);
   const base: FollowUp = {
     id: params.id,
     title: followUpTitle(params.target),
@@ -316,8 +321,8 @@ export function nextOutreachFollowUp(params: {
 }
 
 // First step for a partner added by hand or from the directory.
-export function initialPartnerFollowUp(id: string, partner: Pick<Partner, 'id' | 'organization' | 'name' | 'type' | 'types'>, now: Date): FollowUp {
-  const { dueOn, dueTime } = dueAfter(now, NEW_PARTNER_FIRST_FOLLOW_UP_HOURS);
+export function initialPartnerFollowUp(id: string, partner: Pick<Partner, 'id' | 'organization' | 'name' | 'type' | 'types' | 'touchCadenceDays'>, now: Date): FollowUp {
+  const { dueOn, dueTime } = dueAfter(now, partner.touchCadenceDays ? partner.touchCadenceDays * 24 : NEW_PARTNER_FIRST_FOLLOW_UP_HOURS);
   return {
     id,
     partnerId: partner.id,

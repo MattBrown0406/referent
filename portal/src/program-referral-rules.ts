@@ -61,6 +61,9 @@ export type ReferralForm = {
   danger: boolean;
   note: string;
   consent: boolean;
+  contactOK?: boolean;
+  destinationOK?: boolean;
+  authorizedBy?: string;
 };
 
 export type ReferralPayload = {
@@ -72,10 +75,13 @@ export type ReferralPayload = {
   p_urgency: 'none' | 'immediate_danger';
   p_note: string;
   p_consent: true;
+  p_contact_ok: boolean;
+  p_destination_ok: boolean;
+  p_authorized_by: string;
 };
 
 export const CONSENT_TEXT =
-  'The family asked us to share these details with this interventionist, and agreed we may be kept informed of their progress and placement.';
+  'The family asked us to introduce them to this interventionist.';
 
 export const SAFETY_TEXT =
   'If someone is in danger right now, call 911. For a mental health or substance use crisis, call or text 988.';
@@ -130,6 +136,7 @@ export function validateReferral(form: ReferralForm): { problem: string } | { pa
   }
   if (note.length > FIELD_LIMITS.note) return { problem: 'Keep the note to 1,000 characters.' };
   if (!form.consent) return { problem: 'Confirm that the family asked you to share their details.' };
+  if ((form.contactOK || form.destinationOK) && !form.authorizedBy?.trim()) return { problem: 'Name the person who authorized the selected disclosure.' };
   return {
     payload: {
       p_caller_first_name: callerName,
@@ -140,6 +147,9 @@ export function validateReferral(form: ReferralForm): { problem: string } | { pa
       p_urgency: form.danger ? 'immediate_danger' : 'none',
       p_note: note,
       p_consent: true,
+      p_contact_ok: !!form.contactOK,
+      p_destination_ok: !!form.destinationOK,
+      p_authorized_by: form.authorizedBy?.trim() || callerName,
     },
   };
 }

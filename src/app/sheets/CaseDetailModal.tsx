@@ -3,6 +3,7 @@ import { formatMoney, shortDate } from '../../data';
 import { caseTarget, describeDue, OUTREACH_INTERVAL_HOURS, outreachTimeline } from '../../lib/outreach';
 import { memberDisplayName } from '../../lib/org';
 import { admitCheckTitle } from '../../lib/today';
+import PracticeCasePanel from '../../lib/PracticeCasePanel';
 import CaseIntegrationPanel from '../../lib/CaseIntegrationPanel';
 import { planLabel, subscriberRelationshipLabel, vobStatusLabel } from '../../lib/insurance';
 import { DEFAULT_STAY_DAYS } from '../../lib/family-cost';
@@ -198,6 +199,7 @@ export function CaseDetailModal({ app }: { app: AppModel }) {
 
             {/* Placement: Find programs, the saved match, program answers, referrals and packets — in one place */}
             {CasePlacementSection(app, record)}
+            {!sampleCase && <PracticeCasePanel key={app.activeUserId + record.id} caseId={record.id} program={app.partnerById.get(app.casePlacements.get(record.id)?.referral?.partnerId || app.casePlacements.get(record.id)?.match?.assignedPartnerId || '')?.organization || ''}/>}
 
             <View style={styles.infoCard}>
               <View style={styles.caseSectionHeader}>
@@ -466,6 +468,8 @@ export function CaseDetailModal({ app }: { app: AppModel }) {
                         </View>
                         <Text style={styles.caseContactMeta}>{[contact.relationship, contact.phone, contact.email].filter(Boolean).join(' · ') || 'No details yet'}</Text>
                       </TouchableOpacity>
+                      {contact.isPrimary && !!record.callbackPreference && <Text style={styles.caseContactName}>Callback instructions: {record.callbackPreference}</Text>}
+                      {!record.firstReachedAt && <TouchableOpacity accessibilityRole="button" onPress={()=>Alert.alert('Confirm a reply', 'Did '+contact.name+' reply to your message?', [{text:'Cancel',style:'cancel'},{text:'Yes, log reply',onPress:()=>void app.confirmReply(contact)}])}><Text style={styles.saveText}>Log a reply from {contact.name}</Text></TouchableOpacity>}
                       <View style={styles.caseContactActions}>
                         <TouchableOpacity accessibilityLabel={`Call ${contact.name}`} onPress={() => contactAction(contact, 'call')} style={styles.caseContactAction}><AppIcon name="call" size={15} color={COLORS.forest} /><Text style={styles.caseContactActionText}>Call</Text></TouchableOpacity>
                         <TouchableOpacity accessibilityLabel={`Text ${contact.name}`} onPress={() => contactAction(contact, 'text')} style={styles.caseContactAction}><AppIcon name="chatbubble" size={14} color={COLORS.forest} /><Text style={styles.caseContactActionText}>Text</Text></TouchableOpacity>

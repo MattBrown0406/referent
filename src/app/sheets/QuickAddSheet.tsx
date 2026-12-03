@@ -45,7 +45,7 @@ export function QuickAddSheet({ app }: { app: AppModel }) {
             <Text style={styles.fieldLabel}>WHO (OPTIONAL)</Text>
             <View style={styles.cadenceRow}>
               {(['none', 'case', 'partner'] as const).map((targetType) => (
-                <Pill key={targetType} label={targetType === 'none' ? 'No one' : targetType === 'case' ? 'A case' : 'A partner'} active={quickAddForm.targetType === targetType} onPress={() => setQuickAddForm((current) => ({ ...current, targetType, targetId: '', targetSearch: '' }))} />
+                <Pill key={targetType} label={targetType === 'none' ? 'No one' : targetType === 'case' ? 'A case' : 'A partner'} active={quickAddForm.targetType === targetType} onPress={() => setQuickAddForm((current) => ({ ...current, targetType, targetId: '', targetSearch: '', contactId: undefined }))} />
               ))}
             </View>
             {quickAddForm.targetType !== 'none' ? (
@@ -60,7 +60,7 @@ export function QuickAddSheet({ app }: { app: AppModel }) {
                     const label = quickAddForm.targetType === 'case' ? (option as CaseRecord).title : `${(option as Partner).organization} — ${(option as Partner).name}`;
                     const active = quickAddForm.targetId === id;
                     return (
-                      <TouchableOpacity key={id} onPress={() => setQuickAddForm((current) => ({ ...current, targetId: id }))} style={[styles.dropdownOption, active && styles.dropdownOptionActive]}>
+                      <TouchableOpacity key={id} onPress={() => setQuickAddForm((current) => ({ ...current, targetId: id, contactId: undefined }))} style={[styles.dropdownOption, active && styles.dropdownOptionActive]}>
                         <Text numberOfLines={1} style={[styles.dropdownOptionText, active && styles.dropdownOptionTextActive, { flex: 1 }]}>{label}</Text>
                         <SampleBadge sample={quickAddForm.targetType === 'case' ? caseIsSample(option as CaseRecord, sampleIdx) : partnerIsSample(option as Partner, sampleIdx)} style={styles.sampleBadgeInRow} />
                         {active ? <AppIcon name="checkmark-circle" size={18} color={COLORS.forest} /> : null}
@@ -69,6 +69,9 @@ export function QuickAddSheet({ app }: { app: AppModel }) {
                   })}
                 </View>
               </>
+            ) : null}
+            {quickAddForm.kind === 'promised_call' && quickAddForm.targetType === 'case' && quickAddForm.targetId ? (
+              <DropdownField label="PERSON TO CALL" icon="person-outline" value={quickAddForm.contactId || ''} onChange={contactId=>setQuickAddForm(current=>({...current,contactId}))} options={[{value:'',label:'Choose a case contact'},...app.allCaseContacts.filter(c=>c.caseId===quickAddForm.targetId).map(c=>({value:c.id,label:c.name}))]}/>
             ) : null}
             <Text style={styles.fieldLabel}>WHEN</Text>
             <View style={styles.cadenceRow}>
@@ -79,7 +82,7 @@ export function QuickAddSheet({ app }: { app: AppModel }) {
             {quickAddForm.when === 'custom' ? (
               <DropdownField label="DATE" value={quickAddForm.customDate || customDateOptions[0]?.value || ''} icon="calendar-outline" onChange={(customDate) => setQuickAddForm((current) => ({ ...current, customDate }))} options={customDateOptions} />
             ) : null}
-            {quickAddForm.kind === 'consult' ? (
+            {['consult','promised_call'].includes(quickAddForm.kind) ? (
               <View style={styles.timeEntryRow}>
                 <View style={styles.timeInputField}>
                   <FormField label="TIME (OPTIONAL)" value={quickAddForm.time} onChangeText={(time) => setQuickAddForm((current) => ({ ...current, time: formatTwelveHourInput(time) }))} placeholder="9:00" keyboardType="number-pad" />
