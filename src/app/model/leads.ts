@@ -62,11 +62,27 @@ export function useLeadState(sessionState: SessionStateModel) {
   // keeps it) plus every lead waiting for its retry. One writer, in order.
   const inFlightPendingLeadsRef = useRef(new Map<string, LeadRetry>());
   const pendingLeadWriteChainRef = useRef<Promise<void>>(Promise.resolve());
+  // Every unsaved lead this app instance has held (by case id). On the web,
+  // another tab of the same account writes the same stored list: a lead
+  // stored there that this tab never held is the other tab's, and is kept
+  // rather than written over. One this tab held and no longer has was saved
+  // or dropped here, and goes.
+  const knownPendingLeadIdsRef = useRef(new Set<string>());
 
   function persistPendingLeads(userId: string): Promise<void> {
     const run = async () => {
       if (!userId || pendingLeadsLoadedForRef.current !== userId || activeUserIdRef.current !== userId) return;
-      const leads = mergePendingLeads(leadRetriesRef.current, Array.from(inFlightPendingLeadsRef.current.values()));
+      const mine = mergePendingLeads(leadRetriesRef.current, Array.from(inFlightPendingLeadsRef.current.values()));
+      mine.forEach((lead) => knownPendingLeadIdsRef.current.add(lead.ids.caseId));
+      let others: LeadRetry[] = [];
+      try {
+        others = parsePendingLeads(await AsyncStorage.getItem(pendingLeadsKey(userId)))
+          .filter((lead) => !knownPendingLeadIdsRef.current.has(lead.ids.caseId));
+      } catch {
+        others = [];
+      }
+      if (activeUserIdRef.current !== userId) return;
+      const leads = mergePendingLeads(mine, others);
       try {
         if (leads.length) await AsyncStorage.setItem(pendingLeadsKey(userId), serializePendingLeads(leads));
         else await AsyncStorage.removeItem(pendingLeadsKey(userId));
@@ -86,6 +102,7 @@ export function useLeadState(sessionState: SessionStateModel) {
 
   async function loadPendingLeads(userId: string): Promise<void> {
     inFlightPendingLeadsRef.current.clear();
+    knownPendingLeadIdsRef.current.clear();
     let stored: LeadRetry[] = [];
     try {
       stored = parsePendingLeads(await AsyncStorage.getItem(pendingLeadsKey(userId)));
@@ -95,6 +112,7 @@ export function useLeadState(sessionState: SessionStateModel) {
     if (activeUserIdRef.current !== userId) return;
     pendingLeadsLoadedForRef.current = userId;
     if (!stored.length) return;
+    stored.forEach((lead) => knownPendingLeadIdsRef.current.add(lead.ids.caseId));
     const merged = mergePendingLeads(leadRetriesRef.current, stored);
     leadRetriesRef.current = merged;
     setLeadRetries(merged);
@@ -237,6 +255,7 @@ export function useLeadActions(
         urgency: draft.urgency,
         dueOn,
         dueTime,
+        capturedAt,
       }, activeUserId),
       { partners, referrals, referralMatches, touches, followUps: nextFollowUps, scorecards },
       { partners, referrals, referralMatches, touches, followUps: previousFollowUps, scorecards },

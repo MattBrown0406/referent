@@ -35,7 +35,7 @@ const stub = (out, body) => {
 // (+ outcomes, insurance, paging), notifications. Stubs: the store's queue,
 // Supabase, the session, and the two native modules notifications.ts names.
 transpile('src/data.ts', 'data.js');
-for (const name of ['errors', 'sample-data', 'matching', 'beds', 'business', 'outcomes', 'insurance', 'paging', 'notifications']) {
+for (const name of ['errors', 'sample-data', 'matching', 'beds', 'business', 'outcomes', 'insurance', 'paging', 'notifications', 'pending-leads']) {
   transpile(`src/lib/${name}.ts`, `lib/${name}.js`);
 }
 const fake = { pending: [0], flushed: 0, flush: async () => 0, rpc: async () => ({ data: null, error: null, status: 200 }), rpcCalls: [] };
@@ -50,6 +50,7 @@ exports.supabase = { rpc: (name, args) => { globalThis.__sampleFake.rpcCalls.pus
 stub('lib/auth-session.js', 'exports.currentAuthSessionIdentity = async () => null;');
 stub('node_modules/expo-notifications/index.js', 'module.exports = {};');
 stub('node_modules/react-native/index.js', 'module.exports = { Platform: { OS: "ios" } };');
+stub('node_modules/@react-native-async-storage/async-storage/index.js', 'const api = { getItem: async () => null, setItem: async () => undefined, removeItem: async () => undefined }; module.exports = api; module.exports.default = api;');
 
 const sample = require(path.join(tmpDir, 'lib', 'sample-data.js'));
 const errors = require(path.join(tmpDir, 'lib', 'errors.js'));

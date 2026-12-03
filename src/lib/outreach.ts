@@ -281,8 +281,12 @@ export function followUpToComplete(
     // A saved conversation topic/promise is explicit: never substitute another task for it.
     if (started?.kind === 'partner_topic' || started?.kind === 'partner_promise') return null;
     if (started && isOutreachStep(started) && targetMatches(started, target)) {
-      if (started.kind === 'promised_call') return action?.channel === 'call' && action.callResult === 'talked' && (target.kind === 'partner' || (started.contactId && started.contactId === action.contactId)) ? started : null;
-      return started;
+      // A promised call is kept only by talking to that person. A send that
+      // doesn't keep it (a text, a voicemail, someone else) leaves it open
+      // and settles the case's ordinary step below instead, so retries from
+      // the promise card don't stack new follow-ups.
+      if (started.kind !== 'promised_call') return started;
+      if (action?.channel === 'call' && action.callResult === 'talked' && (target.kind === 'partner' || (started.contactId && started.contactId === action.contactId))) return started;
     }
   }
   const candidates = followUps

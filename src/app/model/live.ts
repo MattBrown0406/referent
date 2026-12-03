@@ -15,7 +15,7 @@ import { BedOptions, typesForPartner } from '../../lib/matching';
 import { describeError } from '../../lib/errors';
 import { overlayOpen } from '../../lib/overlay';
 import { caseIdForMatch } from '../../lib/case-hub';
-import { discardSharedFile, readSharedNote, useIncomingShare } from '../../lib/share-receiver';
+import { discardSharedFile, readSharedNote, sweepSharedCopies, useIncomingShare } from '../../lib/share-receiver';
 import { sweepConversationCopies } from '../../lib/conversation-file';
 import { shareKey, SHARE_UNREADABLE_MESSAGE, type SharedNote, type SharedPayload } from '../../lib/share-intake';
 import { fetchListingBeds } from '../../lib/directory';
@@ -165,7 +165,12 @@ export function useLiveData(
   shareAccountRef.current = { resolved: authResolved, userId: session?.user?.id ?? null };
   const lastShareRef = useRef<{ key: string; at: number; paths?: string[] } | null>(null);
   // Copies left from a file reading the app never finished: cleared once, as the app starts.
-  useEffect(() => { void sweepConversationCopies(); }, []);
+  // So are shared files the share extension left in the app group.
+  useEffect(() => {
+    void sweepConversationCopies();
+    const timer = setTimeout(() => { void sweepSharedCopies(); }, 2 * 60 * 1000);
+    return () => clearTimeout(timer);
+  }, []);
   const shareCountRef = useRef(0);
   const showDayReviewRef = useRef(false);
   showDayReviewRef.current = showDayReview;

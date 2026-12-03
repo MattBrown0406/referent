@@ -18,6 +18,20 @@ const js = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
 }).outputText;
 writeFileSync(path.join(tmpDir, 'notifications.js'), js);
+// Leads waiting on the phone to be saved (their first-call alarms still ring).
+writeFileSync(path.join(tmpDir, 'pending-leads.js'), ts.transpileModule(readFileSync(path.join(repoRoot, 'src/lib/pending-leads.ts'), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
+}).outputText);
+global.__notificationTestStorage = new Map();
+writeFileSync(path.join(tmpDir, 'async-storage.js'), `
+const store = global.__notificationTestStorage;
+const api = {
+  getItem: async (key) => (store.has(key) ? store.get(key) : null),
+  setItem: async (key, value) => { store.set(key, String(value)); },
+  removeItem: async (key) => { store.delete(key); },
+};
+module.exports = api; module.exports.default = api; module.exports.__esModule = true;
+`);
 
 const nativeState = {
   permission: { granted: false, canAskAgain: true, ios: { status: 0 } },
@@ -53,6 +67,7 @@ const originalResolve = Module._resolveFilename;
 Module._resolveFilename = function (request, ...args) {
   if (request === 'expo-notifications') return path.join(tmpDir, 'expo-notifications.js');
   if (request === 'react-native') return path.join(tmpDir, 'react-native.js');
+  if (request === '@react-native-async-storage/async-storage') return path.join(tmpDir, 'async-storage.js');
   return originalResolve.call(this, request, ...args);
 };
 
@@ -459,6 +474,22 @@ assert.equal(nativeState.scheduled.some((item) => /Teammate/.test(item.content.b
   // A teammate's lead does not ring this phone; an unassigned one does.
   await notifications.rescheduleNotifications({ partners: [], referrals: [], referralMatches: [], followUps: [{ ...firstCall, assignedTo: 'someone-else' }], cases: [{ id: 'c-lead' }] }, ME);
   assert.equal(nativeState.scheduled.filter((item) => item.content.title === notifications.FIRST_CALL_ALARM_TITLE).length, 0, 'a teammate’s lead does not ring');
+
+  // A lead whose save failed is off the list on screen but kept on the phone: its alarm still rings.
+  const pendingLeads = require(path.join(tmpDir, 'pending-leads.js'));
+  const WAIT_CASE = 'dddddddd-0000-4000-8000-000000000001';
+  const WAIT_STEP = 'dddddddd-0000-4000-8000-000000000003';
+  global.__notificationTestStorage.set(pendingLeads.pendingLeadsKey(ME), JSON.stringify({ version: 1, entries: [{
+    ids: { caseId: WAIT_CASE, contactId: 'dddddddd-0000-4000-8000-000000000002', followUpId: WAIT_STEP }, orgId: 'bbbbbbbb-2222-4222-8222-222222222222', capturedAt: now.toISOString(),
+    draft: { callerName: 'Caller', phone: '5550102000', email: '', aboutRelationship: 'son', aboutFirstName: 'Jake', leadSource: 'Inbound call', urgency: 'none' },
+    dueOn: firstCall.dueOn, dueTime: firstCall.dueTime, message: 'no connection', retryable: true,
+  }] }));
+  assert.equal(pendingLeads.parsePendingLeads(global.__notificationTestStorage.get(pendingLeads.pendingLeadsKey(ME))).length, 1, 'the stored test lead is well formed');
+  await notifications.rescheduleNotifications({ partners: [], referrals: [], referralMatches: [], followUps: [], cases: [] }, ME);
+  assert.equal(nativeState.scheduled.filter((item) => item.content.title === notifications.FIRST_CALL_ALARM_TITLE).length, 2, 'a lead waiting to save keeps its first-call alarm');
+  await notifications.rescheduleNotifications({ partners: [], referrals: [], referralMatches: [], followUps: [{ ...firstCall, id: WAIT_STEP, caseId: WAIT_CASE }], cases: [{ id: WAIT_CASE }] }, ME);
+  assert.equal(nativeState.scheduled.filter((item) => item.content.title === notifications.FIRST_CALL_ALARM_TITLE).length, 2, 'once saved it rings once, not twice');
+  global.__notificationTestStorage.clear();
 
   // App.tsx rebuilds the schedule when a lead is called (a timeline write alone does not).
   assert.match(appSource, /const firstCallAlarmKey = useMemo\(\(\) => followUps[\s\S]{0,400}firstTouchAt \? 'touched' : ''/, 'the alarm key follows first touches');

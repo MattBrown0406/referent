@@ -15,7 +15,7 @@ import {
   partnerRecipient,
   partnerTarget,
 } from '../../lib/outreach';
-import { createFollowUp, FollowUp, loadCaseFile, logContactActivity, recordOutreachSent, Snapshot, Touch } from '../../lib/store';
+import { createFollowUp, FollowUp, loadCaseFile, logContactActivity, recordOutreachSent, Snapshot, Touch, updateFollowUp } from '../../lib/store';
 import { countUse } from '../../lib/usage';
 import { TodayCard } from '../../lib/today';
 import { CaseEvent, CaseRecord } from '../../lib/cases';
@@ -113,7 +113,9 @@ export function useOutreachActions(
         .filter((row) => row.status === 'open' && row.kind === 'touch' && row.partnerId === (sent.target as { partnerId: string }).partnerId && !row.caseId && !row.referralId && row.dueOn <= planned.dueOn)
         .sort((a, b) => a.dueOn.localeCompare(b.dueOn))[0]
       : undefined;
-    const completed = sent.preserveOtherSteps ? null
+    // A send from a saved partner topic or promise leaves the partner's other
+    // steps alone, except their routine reach-out, which it still settles.
+    const completed = sent.preserveOtherSteps ? routineTouch ?? null
       : followUpToComplete(followUps, sent.target, dueAfter(sent.sentAt, OUTREACH_INTERVAL_HOURS).dueOn, sent.startedFromId, { channel: sent.channel, contactId: sent.recipient.contactId, callResult: sent.callResult })
         ?? routineTouch ?? null;
     // Keep the owner of the step it replaces, while they are still on the team.
@@ -146,9 +148,10 @@ export function useOutreachActions(
     const previousTouches = touches;
     const previousPartners = partners;
     const previousCases = cases;
-    const nextFollowUps = existing ? followUps : [next, ...followUps.map((item) => (item.id === completed?.id
+    const settle = (item: FollowUp) => (item.id === completed?.id
       ? { ...item, status: 'done' as const, completedAt: sentAtIso, snoozedUntil: undefined }
-      : item))];
+      : item);
+    const nextFollowUps = existing ? followUps.map(settle) : [next, ...followUps.map(settle)];
     const todayStamp = localDateStamp();
     const nextTouches = touch ? [touch, ...touches] : touches;
     const nextPartners = touch
@@ -162,7 +165,9 @@ export function useOutreachActions(
     }
     if (event) applyCaseEvent(event);
     const saved = await settleOptimisticWrite(
-      () => existing ? logContactActivity(event, touch, userId) : recordOutreachSent(completed?.id ?? null, next, event, touch, userId),
+      () => existing
+        ? logContactActivity(event, touch, userId).then(() => (completed ? updateFollowUp(settle(completed), userId) : undefined))
+        : recordOutreachSent(completed?.id ?? null, next, event, touch, userId),
       { partners: nextPartners, referrals, referralMatches, touches: nextTouches, followUps: nextFollowUps, scorecards },
       { partners: previousPartners, referrals, referralMatches, touches: previousTouches, followUps: previousFollowUps, scorecards },
       () => {
