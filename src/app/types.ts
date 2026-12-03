@@ -33,7 +33,7 @@ export type LeadRetry = PendingLead;
 // attachTarget: the case was being made for a match ("New case" on "Which
 // case is this for?"); the retry attaches it too.
 export type CaseRetry = CreateRetry & { form: CaseFormState; attachTarget?: AttachCaseTarget | null };
-export type TodayListSection = 'overdue' | 'needsNextStep' | 'today' | 'partnersDue';
+export type TodayListSection = 'partnerPromises' | 'overdue' | 'needsNextStep' | 'today' | 'partnersDue';
 
 // Where the case list / open case file on screen came from. 'cache' is the
 // saved offline copy (read-only until the server is reached again);

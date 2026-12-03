@@ -37,6 +37,29 @@ const PARTNER = { id: 'p1', organization: 'Cedar Ridge', name: 'Dana Holt', type
 const caseTarget = outreach.caseTarget(CASE);
 const partnerTarget = outreach.partnerTarget(PARTNER);
 
+const purposePath = path.join(tmpDir, 'partner-purpose.js');
+writeFileSync(purposePath, ts.transpileModule(readFileSync(path.join(repoRoot, 'src/lib/partner-purpose.ts'), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+}).outputText);
+const purpose = require(purposePath);
+check('optional partner reason: validated local date, owner, title and kind', () => {
+  const now = new Date(2026, 11, 31, 23, 50);
+  const draft = purpose.emptyPartnerPurpose(7, now);
+  assert.equal(draft.date, '2027-01-07');
+  assert.equal(purpose.makePartnerPurpose({ ...draft, date: 'bad' }, 'p1', 's', 'owner', now), null);
+  for (const date of ['2027-02-30','2026-12-30','01/07/2027']) assert.ok(purpose.purposeError({ ...draft, date, reason: 'Why' }, now));
+  assert.ok(purpose.purposeError({ ...draft, reason: 'x'.repeat(181) }, now));
+  const row = purpose.makePartnerPurpose({ ...draft, reason: '  Send outline  ', kind: 'partner_promise' }, 'p1', 's', 'owner', now);
+  assert.deepEqual(row, {id:'s',partnerId:'p1',kind:'partner_promise',title:'Send outline',dueOn:'2027-01-07',assignedTo:'owner',status:'open',note:''});
+});
+check('call prep prefers the chosen item or due promises, not future promises; no scope leaks or implicit completion', () => {
+  const base = {id:'due', partnerId:'p1', kind:'partner_topic', title:'Ask about group', dueOn:'2027-01-01',status:'open',note:''};
+  const rows = [base, {...base,id:'promised',kind:'partner_promise'}, {...base,id:'snoozed',kind:'partner_promise',snoozedUntil:'2027-01-10'},
+    {...base,id:'future',kind:'partner_promise',dueOn:'2027-02-01'}, {...base,id:'done',status:'done'}, {...base,id:'other',partnerId:'p2'}, {...base,id:'case',caseId:'c1'}, {...base,id:'referral',referralId:'r1'}];
+  assert.deepEqual(purpose.partnerAgenda(rows,'p1',undefined,'2027-01-01').map(r=>r.id), ['promised','due','snoozed','future']);
+  assert.equal(purpose.partnerAgenda(rows,'p1','due','2027-01-01')[0].id,'due');
+  for (const callResult of ['talked','voicemail','no_answer']) assert.equal(outreach.followUpToComplete(rows,partnerTarget,'2027-03-01','promised',{channel:'call',callResult}),null);
+});
 console.log('— the 48-hour rhythm —');
 
 check('a send at 3:15 PM is due 3:15 PM two days later', () => {

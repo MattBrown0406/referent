@@ -61,7 +61,7 @@ export type FollowUpStatus = 'open' | 'done' | 'skipped';
 // created by the server 7, 30 and 90 days after admission.
 // 'referral_handshake' (migration 20261106130000): a referral handoff's
 // reminder, written by the server as the program steps it forward.
-export type FollowUpKind = 'follow_up' | 'first_call' | 'promised_call' | 'waiting_on' | 'consult' | 'touch' | 'check_in' | 'referral_handshake';
+export type FollowUpKind = 'follow_up' | 'first_call' | 'promised_call' | 'waiting_on' | 'consult' | 'touch' | 'check_in' | 'referral_handshake' | 'partner_topic' | 'partner_promise';
 
 export type FollowUp = {
   contactId?: string;

@@ -1,3 +1,4 @@
+import { makePartnerPurpose, partnerAgenda } from '../../lib/partner-purpose';
 import { Alert } from 'react-native';
 import { Partner } from '../../data';
 import { type OutreachSent, type OutreachSheetRequest } from '../../lib/OutreachSheet';
@@ -53,13 +54,14 @@ export function useOutreachActions(
     setOutreach({ origin, target, callbackPreference: record.callbackPreference, recipients: caseRecipients(contacts), initialRecipientKey: contactId ?? startedFrom?.contactId, startedFrom: startedFrom ?? currentOutreachStep(target) });
   }
 
-  function openOutreachForPartner(partner: Partner, origin: 'root' | 'partner', startedFrom?: FollowUp) {
+  function openOutreachForPartner(partner: Partner, origin: 'root' | 'partner', startedFrom?: FollowUp, initialChannel?: 'call') {
     const recipient = partnerRecipient(partner);
     const target = partnerTarget(partner);
-    setOutreach({ origin, target, recipients: recipient ? [recipient] : [], startedFrom: startedFrom ?? currentOutreachStep(target) });
+    if (initialChannel === 'call' && !recipient?.phone) { Alert.alert('No phone on file', 'Add a phone number in Edit.'); return; }
+    setOutreach({ origin, target, initialChannel, prep: partnerAgenda(followUps, partner.id, startedFrom?.id)[0], recipients: recipient ? [recipient] : [], startedFrom: startedFrom ?? currentOutreachStep(target) });
   }
 
-  function openOutreachForCard(card: TodayCard) {
+  function openOutreachForCard(card: TodayCard, initialChannel?: 'call') {
     if (card.caseId) {
       const record = cases.find((item) => item.id === card.caseId);
       if (!record) {
@@ -75,7 +77,7 @@ export function useOutreachActions(
         Alert.alert('Partner not found', 'Pull down to refresh, then try again.');
         return;
       }
-      openOutreachForPartner(partner, 'root', card.followUp);
+      openOutreachForPartner(partner, 'root', card.followUp, initialChannel);
       return;
     }
     Alert.alert('No one to reach', 'Link this item to a case or partner to draft a follow-up.');
@@ -99,7 +101,9 @@ export function useOutreachActions(
     const owner = completed?.assignedTo && members.some((member) => member.userId === completed.assignedTo?.toLowerCase())
       ? completed.assignedTo
       : undefined;
-    const next: FollowUp = owner ? { ...planned, assignedTo: owner } : planned;
+    const purpose = sent.target.kind === 'partner' && sent.callResult === 'talked' && sent.partnerPurpose
+      ? makePartnerPurpose(sent.partnerPurpose, sent.target.partnerId, planned.id, userId, sent.sentAt) : null;
+    const next: FollowUp = purpose ?? (owner ? { ...planned, assignedTo: owner } : planned);
     const event: CaseEvent | null = sent.target.kind === 'case' ? {
       id: makeId('e'),
       caseId: sent.target.caseId,

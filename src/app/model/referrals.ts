@@ -1,3 +1,4 @@
+import { makePartnerPurpose, purposeError } from '../../lib/partner-purpose';
 import { useEffect, useState } from 'react';
 import { Alert } from 'react-native';
 import { Referral, ReferralDirection, ReferralMatch } from '../../data';
@@ -10,6 +11,7 @@ import {
   type ReferralOutcomePatch,
   createReferral,
   createTouch,
+  recordOutreachSent,
   FollowUp,
   logContactActivity,
   recordPlacementDecision,
@@ -205,7 +207,7 @@ export function useReferralActions(
   const {
     partners, setPartners, referrals, setReferrals, referralMatches, setReferralMatches, touches, setTouches, setSelectedPartner, showAddReferral,
     setShowAddReferral, activeReferralMatchId, setActiveReferralMatchId, touchPartner, setTouchPartner, touchKind, setTouchKind, touchNote,
-    setTouchNote, followUps, setFollowUps, scorecards,
+    setTouchNote, touchPurpose, followUps, setFollowUps, scorecards,
   } = networkState;
   const { cases, setCaseEvents, activeCaseIdRef } = caseState;
   const { placementReason } = packetState;
@@ -418,10 +420,15 @@ export function useReferralActions(
     });
   }
 
-  function saveTouch() {
+  async function saveTouch() {
     if (!touchPartner) return;
     if (!mutationSlotAvailable('The touch')) return;
     const now = new Date();
+    const issue = purposeError(touchPurpose, now);
+    if (issue) { Alert.alert('Check the reminder', issue); return; }
+    const next = makePartnerPurpose(touchPurpose, touchPartner.id, makeId('f'), activeUserId, now);
+    const nextFollowUps = next ? [next, ...followUps] : followUps;
+    if (next) setFollowUps(nextFollowUps);
     const touch: Touch = {
       id: makeId('t'),
       partnerId: touchPartner.id,
@@ -439,16 +446,14 @@ export function useReferralActions(
       : partner);
     setPartners(nextPartners);
     setSelectedPartner((current) => current?.id === touchPartner.id ? { ...current, lastContact: todayStamp } : current);
-    setTouchPartner(null);
-    setTouchNote('');
-    setTouchKind('call');
-    void settleOptimisticWrite(
-      () => createTouch(touch, activeUserId),
-      { partners: nextPartners, referrals, referralMatches, touches: nextTouches, followUps, scorecards },
+    const saved = await settleOptimisticWrite(
+      () => next ? recordOutreachSent(null, next, null, touch, activeUserId) : createTouch(touch, activeUserId),
+      { partners: nextPartners, referrals, referralMatches, touches: nextTouches, followUps: nextFollowUps, scorecards },
       { partners, referrals, referralMatches, touches, followUps, scorecards },
-      () => { setTouches(touches); setPartners(partners); setSelectedPartner((current) => current?.id === touch.partnerId ? partners.find((item) => item.id === touch.partnerId) || current : current); },
+      () => { if (next) setFollowUps(followUps); setTouches(touches); setPartners(partners); setSelectedPartner((current) => current?.id === touch.partnerId ? partners.find((item) => item.id === touch.partnerId) || current : current); },
       'The touch',
     );
+    if (saved) setTouchPartner(current => current?.id === touch.partnerId ? null : current);
   }
 
   function toggleFavorite(id: string) {

@@ -215,7 +215,7 @@ check('Today re-sorts when the local day changes',
   && /AppState\.addEventListener\('change', \(state\) => \{\s*if \(state !== 'active'\) return;\s*sync\(\);\s*scheduleMidnight\(\);/.test(appSource)
   && /timer = setTimeout\(\(\) => \{ sync\(\); scheduleMidnight\(\); \}/.test(appSource));
 check('Today has pull-to-refresh on its list',
-  /function HomeScreen\(\{ app \}: \{ app: AppModel \}\) \{\s*const \{[^}]*\} = app;[\s\S]{0,900}<ScrollView[^>]*refreshControl=\{renderRefreshControl\(\{ app \}\)\}/.test(appSource));
+  /<ScrollView[^>]*refreshControl=\{renderRefreshControl\(\{ app \}\)\}/.test(appSource.split('function HomeScreen(')[1].split('export function ')[0]));
 
 // ─── 7. NEW LEADS ───────────────────────────────────────────────────────────
 // A lead waits in NEW LEADS until it is touched: lead_captured_at set, no

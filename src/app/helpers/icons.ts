@@ -28,6 +28,8 @@ export function todayKindIcon(card: TodayCard): IconName {
   switch (card.kind) {
     case 'first_call': return 'call-outline';
     case 'promised_call': return 'call';
+    case 'partner_promise': return 'flag-outline';
+    case 'partner_topic': return 'chatbubble-outline';
     case 'consult': return 'calendar';
     case 'waiting_on': return 'hourglass-outline';
     case 'touch': return 'hand-left-outline';

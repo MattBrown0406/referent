@@ -376,6 +376,8 @@ const TODAY_KIND_ORDER: Record<string, number> = {
   waiting_on: 2,
   referral_handshake: 3, // a program is waiting on, or reporting, the family
   consult: 4,
+  partner_promise: 1,
+  partner_topic: 4,
   touch: 5,
   follow_up: 6,
   check_in: 7, // a scheduled outcome check-in; never more urgent than a call

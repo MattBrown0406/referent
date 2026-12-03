@@ -1,3 +1,4 @@
+import { PartnerPurposeFields } from '../components/PartnerPurposeFields';
 import { KeyboardAvoidingView, Modal, Platform, SafeAreaView, ScrollView, Text, TouchableOpacity, View } from 'react-native';
 import { TouchKind } from '../../lib/store';
 import { styles } from '../styles';
@@ -28,6 +29,7 @@ export function LogTouchModal({ app }: { app: AppModel }) {
               ))}
             </View>
             <FormField label="NOTE (OPTIONAL)" value={touchNote} onChangeText={setTouchNote} placeholder="Quick note about the conversation" multiline />
+            <PartnerPurposeFields draft={app.touchPurpose} onChange={app.setTouchPurpose} />
             <TouchableOpacity style={styles.primaryButton} onPress={saveTouch}><Text style={styles.primaryButtonText}>Save touch</Text></TouchableOpacity>
           </ScrollView>
         </KeyboardAvoidingView>

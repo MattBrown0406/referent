@@ -26,8 +26,9 @@ assert.match(read('src/lib/web-share.ts'), /if \(Platform\.OS !== 'web' \|\| ins
 const phone = read('src/lib/phone-actions.ts');
 assert.match(phone, /if \(Platform\.OS === 'web'\) \{[\s\S]*?'I called' : 'I texted'/);
 const app = readAppSource();
-assert.equal((app.match(/Linking\.openURL\(`?(tel|sms):/g) || []).length, 1, 'only the partner card opens tel: directly (behind IS_WEB)');
-assert.match(app, /else if \(IS_WEB\) Alert\.alert\(`Call \$\{selectedPartner\.organization\}`/);
+assert.equal((app.match(/Linking\.openURL\(`?(tel|sms):/g) || []).length, 0, 'profile and Today partner calls both use the prep and confirmation flow');
+assert.ok(app.includes("openOutreachForPartner(selectedPartner, 'partner', undefined, 'call')"));
+assert.ok(app.includes("openOutreachForCard(card, 'call')"));
 
 // Signing out of a browser leaves none of the practice's data behind.
 const signOut = app.slice(app.indexOf('function confirmSignOut()'), app.indexOf('\n  }\n', app.indexOf('function confirmSignOut()')));

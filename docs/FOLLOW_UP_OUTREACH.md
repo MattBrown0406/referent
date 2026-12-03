@@ -5,7 +5,7 @@ due, the practitioner taps **Follow up**, picks text, email, or call, starts
 from a ready draft (or asks the AI for one), edits it, and sends it from the
 phone's own Messages or Mail (or dials). Once it is sent, or the call is
 logged, the step is closed, the outreach is on the timeline, and the next
-follow-up is set for 48 hours later.
+follow-up is set for 48 hours later (or the partner’s cadence, if configured). A practitioner can choose a specific date and reason after a partner conversation.
 
 AI drafts are **bring your own key**: ReferralFit is free, so each
 practitioner adds their own Anthropic API key in the app, and drafts run on
@@ -54,6 +54,14 @@ The sheet:
    - A call asks **How did the call go?** (talked / voicemail / no answer)
      and logs the call with the result.
 6. The confirmation shows the next follow-up, e.g. "Sat, Oct 25 · 3:15 PM".
+
+## Partner topics and promises
+
+After **Log touch** or a partner call marked **We talked**, “What would make your next call useful?” is optional. Enter one sentence and a date. Choose **Something to ask** for a conversation topic, or **I promised to do this** for a commitment. Keep client and family information out of partner reminders.
+
+The partner profile shows open topics and promises, including future ones. **Call** on the profile or Today opens a short prep screen before dialing (on web, before displaying the number). The selected reminder takes precedence; otherwise due promises come first. The sentence is for the practice, not a draft instruction, and is not sent to the partner. Due promises appear above routine partner reminders on Today. Only explicit completion marks something discussed or kept; a voicemail, another call, and offline replay do not. Routing uses the date and kind, never referral volume or payments.
+
+Apply `20261202120000_partner_follow_up_purpose.sql` before releasing either client. A manual touch and its new reminder use the same durable, atomic save. No new service or external notification channel is required.
 
 ## The timeline rules (`src/lib/outreach.ts`)
 

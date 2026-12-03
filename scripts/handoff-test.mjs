@@ -110,6 +110,6 @@ assert.ok(/if \(card\.kind === 'referral_handshake'\) \{\s*setShowHandoffs\(true
 assert.ok(sheet.includes("handoffAliasProblem(alias, caseNamesFor(chosen.caseId), chosen.clientLabel || null)"), 'the alias is checked against the case and the client label before sending'); checks += 1;
 assert.ok(sheet.includes('if (!chosen || busyId || creatingRef.current) return;') && sheet.includes('creatingRef.current = true;\n    setBusyId(\'new\');'),
   'two fast taps create one handoff (the guard is set before the first await)'); checks += 1;
-assert.ok(read('src/lib/store.ts').includes("| 'check_in' | 'referral_handshake';"), 'the follow-up kinds include the handoff\'s'); checks += 1;
+assert.ok(/export type FollowUpKind\s*=[^;]*'referral_handshake'/.test(read('src/lib/store.ts')), 'the follow-up kinds include the handoff\'s'); checks += 1;
 
 console.log(`handoff-test: ${checks} checks passed`);

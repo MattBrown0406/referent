@@ -1,3 +1,4 @@
+import { emptyPartnerPurpose } from '../../lib/partner-purpose';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, AppState, Linking } from 'react-native';
@@ -211,7 +212,7 @@ export function useSnapshotSync(
   } = sessionState;
   const {
     partners, setPartners, referrals, setReferrals, referralMatches, setReferralMatches, touches, setTouches, setSelectedPartner, setShowAddPartner,
-    setEditingPartnerId, setShowAddReferral, setActiveReferralMatchId, setTouchPartner, setTouchNote, followUps, setFollowUps, scorecards,
+    setEditingPartnerId, setShowAddReferral, setActiveReferralMatchId, setTouchPartner, setTouchNote, setTouchPurpose, followUps, setFollowUps, scorecards,
     setScorecards,
   } = networkState;
   const {
@@ -479,7 +480,7 @@ export function useSnapshotSync(
     catchUpTriesRef.current = 0;
     setClosedCaseLimit(LIST_ROWS_SHOWN);
     setReferralRowLimit(LIST_ROWS_SHOWN);
-    setTodayRowLimits({ overdue: TODAY_ROWS_SHOWN, needsNextStep: TODAY_ROWS_SHOWN, today: TODAY_ROWS_SHOWN, partnersDue: TODAY_ROWS_SHOWN });
+    setTodayRowLimits({ partnerPromises: TODAY_ROWS_SHOWN, overdue: TODAY_ROWS_SHOWN, needsNextStep: TODAY_ROWS_SHOWN, today: TODAY_ROWS_SHOWN, partnersDue: TODAY_ROWS_SHOWN });
     setActiveCaseId(null);
     // Text still being typed into the previous account's case file is never saved under this one.
     pendingCaseFieldsRef.current = null;
@@ -487,6 +488,7 @@ export function useSnapshotSync(
     setSelectedPartner(null);
     setTouchPartner(null);
     setTouchNote('');
+    setTouchPurpose(emptyPartnerPurpose());
     setPartnerForm(makeEmptyPartnerForm());
     setReferralForm(emptyReferral);
     setCaseForm(makeEmptyCaseForm());

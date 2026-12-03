@@ -1,3 +1,5 @@
+import { PartnerPurposeFields } from '../app/components/PartnerPurposeFields';
+import { emptyPartnerPurpose, isPartnerPurpose, purposeDate, purposeError, purposeLabel, type PartnerPurposeDraft } from './partner-purpose';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -62,6 +64,8 @@ export type OutreachSheetRequest = {
   recipients: OutreachRecipient[];
   initialRecipientKey?: string;
   startedFrom?: FollowUp;
+  initialChannel?: 'call';
+  prep?: FollowUp;
 };
 
 export type OutreachSent = {
@@ -70,6 +74,7 @@ export type OutreachSent = {
   channel: OutreachChannel;
   sentAt: Date;
   startedFromId?: string;
+  partnerPurpose?: PartnerPurposeDraft;
   callResult?: CallResult;
 };
 
@@ -122,6 +127,8 @@ export default function OutreachSheet({ request, userId, senderName, touches, ca
   const visible = Boolean(request);
   const [stage, setStage] = useState<Stage>('compose');
   const [recipientKey, setRecipientKey] = useState<string>('');
+  const [showCallTools, setShowCallTools] = useState(false);
+  const [purpose, setPurpose] = useState(() => emptyPartnerPurpose());
   const [channel, setChannel] = useState<OutreachChannel>('text');
   const [drafts, setDrafts] = useState<Partial<Record<OutreachChannel, OutreachDraft>>>({});
   const [edited, setEdited] = useState<Partial<Record<OutreachChannel, boolean>>>({});
@@ -188,7 +195,9 @@ export default function OutreachSheet({ request, userId, senderName, touches, ca
     setComposerSaidSent(false);
     draftingRef.current = false; // a draft still in flight from before belongs to the old sheet
     setHistory(knownHistory);
-    setChannel(suggestedChannel(first, knownHistory, request.startedFrom?.kind));
+    setShowCallTools(false);
+    setPurpose(emptyPartnerPurpose(request.target.kind === 'partner' ? request.target.cadenceDays : undefined));
+    setChannel(request.initialChannel ?? suggestedChannel(first, knownHistory, request.startedFrom?.kind));
     sentAtRef.current = null;
 
     void fetchPracticeName().then((name) => {
@@ -301,6 +310,9 @@ export default function OutreachSheet({ request, userId, senderName, touches, ca
   async function record(callResult?: CallResult) {
     if (!request || !recipient || recordingRef.current) return;
     const generation = openGeneration.current;
+    const partnerPurpose = request.target.kind === 'partner' && callResult === 'talked' && purpose.reason.trim() ? purpose : undefined;
+    const issue = partnerPurpose && purposeError(partnerPurpose);
+    if (issue) { setLogNotice(issue); return; }
     recordingRef.current = true;
     setStage('saving');
     let next: FollowUp | null;
@@ -310,9 +322,12 @@ export default function OutreachSheet({ request, userId, senderName, touches, ca
         recipient,
         channel,
         sentAt: sentAtRef.current || new Date(),
+        partnerPurpose,
         startedFromId: request.startedFrom?.id,
         callResult,
       });
+    } catch {
+      next = null;
     } finally {
       recordingRef.current = false;
     }
@@ -358,13 +373,13 @@ export default function OutreachSheet({ request, userId, senderName, touches, ca
       Alert.alert('Unable to open', channel === 'email' ? 'This device has no way to send email. Nothing was logged.' : channel === 'text' ? 'This device cannot send texts. Nothing was logged.' : 'This device cannot place calls. Nothing was logged.');
       return;
     }
+    if (result === 'cancelled') {
+      setDraftNotice(channel === 'call' ? 'No call logged.' : 'Not sent, so nothing was logged. Your draft is still here.');
+      return;
+    }
     if (channel === 'call') {
       setPendingCallResult(null);
       setStage('call_result');
-      return;
-    }
-    if (result === 'cancelled') {
-      setDraftNotice('Not sent, so nothing was logged. Your draft is still here.');
       return;
     }
     if (result === 'sent') {
@@ -451,8 +466,21 @@ export default function OutreachSheet({ request, userId, senderName, touches, ca
         </View>
       );
     }
+    const prep = request?.prep && channel === 'call' ? <View style={styles.choice}>
+      <Text style={styles.label}>{purposeLabel(request.prep)} · {describeDue(purposeDate(request.prep), undefined, new Date())}</Text>
+      <Text style={styles.choiceTitle}>{request.prep.title}</Text>
+    </View> : null;
+    if (request?.initialChannel === 'call' && target?.kind === 'partner' && !showCallTools) return <>
+      {prep || <Text style={styles.consentBody}>No topic saved yet. You can add one after the call.</Text>}
+      <TouchableOpacity accessibilityRole="button" disabled={sending} onPress={() => { void send(); }} style={styles.primaryButton}>
+        <Text style={styles.primaryButtonText}>{sendLabel('call', recipient)}</Text>
+      </TouchableOpacity>
+      {draftNotice ? <Text style={styles.notice}>{draftNotice}</Text> : null}
+      <TouchableOpacity accessibilityRole="button" onPress={() => setShowCallTools(true)} style={styles.textButton}><Text style={styles.textButtonText}>Show script and other ways to reach out</Text></TouchableOpacity>
+    </>;
     return (
       <>
+        {prep}
         {recipients.length > 1 ? (
           <>
             <Text style={styles.label}>TO</Text>
@@ -530,7 +558,7 @@ export default function OutreachSheet({ request, userId, senderName, touches, ca
         </TouchableOpacity>
         <Text style={styles.footnote}>
           {channel === 'call'
-            ? `After the call, log how it went and the next follow-up is set ${request?.target.kind === 'partner' && request.target.cadenceDays ? request.target.cadenceDays + ' days' : OUTREACH_INTERVAL_HOURS + ' hours'} out.`
+            ? (target?.kind === 'partner' ? 'After you talk, you can save a question or a promise for the next call.' : `After the call, log how it went and the next follow-up is set ${OUTREACH_INTERVAL_HOURS} hours out.`)
             : `${outreachSendLine(channel, Platform.OS)} Once it is sent, it is logged and the next follow-up is set ${request?.target.kind === 'partner' && request.target.cadenceDays ? request.target.cadenceDays + ' days' : OUTREACH_INTERVAL_HOURS + ' hours'} out.`}
         </Text>
       </>
@@ -582,7 +610,7 @@ export default function OutreachSheet({ request, userId, senderName, touches, ca
       <View>
         <Text style={styles.consentTitle}>How did the call go?</Text>
         {logNotice ? <Text style={styles.notice}>{logNotice}</Text> : null}
-        <Text style={styles.consentBody}>The call is logged and the next follow-up is set {request?.target.kind === 'partner' && request.target.cadenceDays ? request.target.cadenceDays + ' days' : OUTREACH_INTERVAL_HOURS + ' hours'} out. You can change that step afterward.</Text>
+        <Text style={styles.consentBody}>{target?.kind === 'partner' ? 'Log the result below. A call by itself does not mark a partner promise kept.' : 'Log the result below to set your next follow-up.'}</Text>
         {choices.map((choice) => {
           const selected = pendingCallResult === choice.value;
           return (
@@ -598,6 +626,7 @@ export default function OutreachSheet({ request, userId, senderName, touches, ca
             </TouchableOpacity>
           );
         })}
+        {target?.kind === 'partner' && pendingCallResult === 'talked' ? <PartnerPurposeFields draft={purpose} onChange={setPurpose} /> : null}
         <TouchableOpacity
           accessibilityRole="button"
           disabled={!pendingCallResult}
@@ -619,7 +648,7 @@ export default function OutreachSheet({ request, userId, senderName, touches, ca
       <View>
         <Text style={styles.consentTitle}>{channel === 'call' ? 'Call logged' : 'Sent and logged'}</Text>
         <Text style={styles.consentBody}>
-          Next follow-up with {anchor}: {due}. It will be on Today when it comes due.
+          {nextFollowUp && isPartnerPurpose(nextFollowUp) ? purposeLabel(nextFollowUp) + ': ' + nextFollowUp.title : 'Next follow-up with ' + anchor} · {due}. It will be on Today when it comes due.
         </Text>
         <TouchableOpacity accessibilityRole="button" onPress={onClose} style={styles.primaryButton}>
           <Text style={styles.primaryButtonText}>Done</Text>

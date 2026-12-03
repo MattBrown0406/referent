@@ -82,6 +82,7 @@ export function TodayCardRow(app: AppModel, { card, overdue }: { card: TodayCard
     partners, setSelectedPartner, setSnoozeCard, openOutreachForCard, teamWorkspace, caseAssignee, cardAssigneeLabel, takeLead, openCaseById,
     openDoneSheet, cardContactAction, sampleIdx,
   } = app;
+  const doneLabel = card.kind === 'partner_promise' ? 'Mark promise kept' : card.kind === 'partner_topic' ? 'Mark discussed' : 'Done';
   const openLinked = () => {
     if (card.caseId) openCaseById(card.caseId);
     else if (card.partnerId) {
@@ -110,7 +111,7 @@ export function TodayCardRow(app: AppModel, { card, overdue }: { card: TodayCard
           </TouchableOpacity>
         ) : null}
         <View style={styles.todayActionRow}>
-          <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Call — ${card.title}`} onPress={() => card.followUp?.kind === 'promised_call' && (card.followUp.contactId || card.partnerId) ? openOutreachForCard(card) : cardContactAction(card, 'call')} style={card.lead ? styles.todayLeadCall : styles.todayIconButton}>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Call — ${card.title}`} onPress={() => !card.caseId && card.partnerId && !card.referralId ? openOutreachForCard(card, 'call') : card.followUp?.kind === 'promised_call' && (card.followUp.contactId || card.partnerId) ? openOutreachForCard(card) : cardContactAction(card, 'call')} style={card.lead ? styles.todayLeadCall : styles.todayIconButton}>
             <AppIcon name="call" size={15} color={COLORS.forest} />
             {card.lead ? <Text style={styles.todayLeadCallText}>Call</Text> : null}
           </TouchableOpacity>
@@ -122,8 +123,8 @@ export function TodayCardRow(app: AppModel, { card, overdue }: { card: TodayCard
               <AppIcon name="sparkles" size={15} color={COLORS.forest} />
             </TouchableOpacity>
           ) : null}
-          <TouchableOpacity accessibilityLabel={`Done — ${card.title}`} onPress={() => openDoneSheet(card)} style={styles.todayDoneButton}>
-            <Text style={styles.todayDoneButtonText}>Done</Text>
+          <TouchableOpacity accessibilityLabel={`${doneLabel} — ${card.title}`} onPress={() => openDoneSheet(card)} style={styles.todayDoneButton}>
+            <Text style={styles.todayDoneButtonText}>{card.kind === 'partner_promise' ? 'Kept' : card.kind === 'partner_topic' ? 'Discussed' : 'Done'}</Text>
           </TouchableOpacity>
           <TouchableOpacity accessibilityLabel={`More actions — ${card.title}`} onPress={() => setSnoozeCard(card)} style={styles.todayIconButton}>
             <AppIcon name="ellipsis-horizontal" size={16} color={COLORS.inkSoft} />
@@ -249,6 +250,9 @@ export function HomeScreen({ app }: { app: AppModel }) {
     lastReferralByPartner, credentialWatch, partnerById, recentReferrals, openReferral, openCase, teamWorkspace, todayScope, todaySections,
     openNewLeadSheet, todayCounts, openQuickMatch, activeUserId, sampleIdx, showSampleBanner, afterSamplesRemoved,
   } = app;
+  const duePromises = [...todaySections.overdue, ...todaySections.today].filter(card => card.kind === 'partner_promise');
+  const otherOverdue = todaySections.overdue.filter(card => card.kind !== 'partner_promise');
+  const otherToday = todaySections.today.filter(card => card.kind !== 'partner_promise');
   const loadLine = todayCounts.actions === 0
     ? 'Nothing on the list — enjoy the quiet, or add something below.'
     : `${todayCounts.actions} ${todayCounts.actions === 1 ? 'action' : 'actions'}${todayCounts.overdueCount > 0 ? ` · ${todayCounts.overdueCount} overdue` : ''}`;
@@ -325,11 +329,19 @@ export function HomeScreen({ app }: { app: AppModel }) {
           </View>
         ) : null}
 
-        {todaySections.overdue.length ? (
+        {duePromises.length ? (
+          <View style={styles.todaySection}>
+            <Text style={styles.todaySectionHeader}>PROMISES TO PARTNERS</Text>
+            {duePromises.slice(0, todayRowLimits.partnerPromises).map(card => <React.Fragment key={card.id}>{TodayCardRow(app, { card, overdue: card.daysOverdue > 0 })}</React.Fragment>)}
+            {TodayShowMore(app, 'partnerPromises', duePromises.length)}
+          </View>
+        ) : null}
+
+        {otherOverdue.length ? (
           <View style={styles.todaySection}>
             <Text style={[styles.todaySectionHeader, styles.todaySectionHeaderOverdue]}>🔴 OVERDUE</Text>
-            {todaySections.overdue.slice(0, todayRowLimits.overdue).map((card) => <React.Fragment key={card.id}>{TodayCardRow(app, { card, overdue: true })}</React.Fragment>)}
-            {TodayShowMore(app, 'overdue', todaySections.overdue.length)}
+            {otherOverdue.slice(0, todayRowLimits.overdue).map((card) => <React.Fragment key={card.id}>{TodayCardRow(app, { card, overdue: true })}</React.Fragment>)}
+            {TodayShowMore(app, 'overdue', otherOverdue.length)}
           </View>
         ) : null}
 
@@ -394,11 +406,11 @@ export function HomeScreen({ app }: { app: AppModel }) {
           <AppIcon name="chevron-forward" size={18} color={COLORS.gray} />
         </TouchableOpacity>
 
-        {todaySections.today.length ? (
+        {otherToday.length ? (
           <View style={styles.todaySection}>
             <Text style={styles.todaySectionHeader}>📞 TODAY</Text>
-            {todaySections.today.slice(0, todayRowLimits.today).map((card) => <React.Fragment key={card.id}>{TodayCardRow(app, { card })}</React.Fragment>)}
-            {TodayShowMore(app, 'today', todaySections.today.length)}
+            {otherToday.slice(0, todayRowLimits.today).map((card) => <React.Fragment key={card.id}>{TodayCardRow(app, { card })}</React.Fragment>)}
+            {TodayShowMore(app, 'today', otherToday.length)}
           </View>
         ) : null}
 

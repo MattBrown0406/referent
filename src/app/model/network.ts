@@ -1,3 +1,4 @@
+import { emptyPartnerPurpose } from '../../lib/partner-purpose';
 import { useRef, useState } from 'react';
 import { initialPartners, initialReferralMatches, initialReferrals, Partner, Referral, ReferralMatch } from '../../data';
 import { FollowUp, PartnerScorecard, Snapshot, Touch, TouchKind } from '../../lib/store';
@@ -17,6 +18,7 @@ export function useNetworkState() {
   const [activeReferralMatchId, setActiveReferralMatchId] = useState<string | null>(null);
   const [touchPartner, setTouchPartner] = useState<Partner | null>(null);
   const [touchKind, setTouchKind] = useState<TouchKind>('call');
+  const [touchPurpose, setTouchPurpose] = useState(() => emptyPartnerPurpose());
   const [touchNote, setTouchNote] = useState('');
   const [followUps, setFollowUps] = useState<FollowUp[]>([]);
   const [scorecards, setScorecards] = useState<Record<string, PartnerScorecard>>({});
@@ -26,6 +28,7 @@ export function useNetworkState() {
 
   function openTouchLogger(partner: Partner) {
     setTouchPartner(partner);
+    setTouchPurpose(emptyPartnerPurpose(partner.touchCadenceDays));
     setTouchKind('call');
     setTouchNote('');
   }
@@ -33,7 +36,7 @@ export function useNetworkState() {
   return {
     partners, setPartners, referrals, setReferrals, referralMatches, setReferralMatches, touches, setTouches, selectedPartner, setSelectedPartner,
     showAddPartner, setShowAddPartner, editingPartnerId, setEditingPartnerId, showAddReferral, setShowAddReferral, activeReferralMatchId,
-    setActiveReferralMatchId, touchPartner, setTouchPartner, touchKind, setTouchKind, touchNote, setTouchNote, followUps, setFollowUps, scorecards,
+    setActiveReferralMatchId, touchPurpose, setTouchPurpose, touchPartner, setTouchPartner, touchKind, setTouchKind, touchNote, setTouchNote, followUps, setFollowUps, scorecards,
     setScorecards, latestSnapshotRef, openTouchLogger,
   };
 }

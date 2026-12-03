@@ -69,8 +69,8 @@ assert.match(store, /if \(lastCacheWrite && lastCacheWrite\.userId === fence\.us
 assert.match(app, /function DirectoryScreen\(\{ app \}: \{ app: AppModel \}\) \{\s*const \{[^}]*\} = app;[\s\S]{0,4500}<FlatList\s+data=\{directoryPartners\}/, 'the Directory is a FlatList');
 assert.match(app, /closedCases\.slice\(0, closedCaseLimit\)/, 'closed cases show a page at a time');
 assert.match(app, /filteredReferrals\.slice\(0, referralRowLimit\)/, 'referral history shows a page at a time');
-for (const section of ['overdue', 'today', 'partnersDue']) {
-  assert.match(app, new RegExp(`todaySections\\.${section}\\.slice\\(0, todayRowLimits\\.${section}\\)`), `Today's ${section} shows a page at a time`);
+for (const [section, rows] of [['overdue','otherOverdue'], ['today','otherToday'], ['partnersDue','todaySections.partnersDue'], ['partnerPromises','duePromises']]) {
+  assert.ok(app.includes(rows + '.slice(0, todayRowLimits.' + section + ')'), 'Today paginates ' + section);
 }
 assert.match(app, /suggestions\.filter\(\(item, index\) => index < vobRowLimit \|\| item\.partnerId === vobForm\.partnerId\)/, 'the VOB program list shows a page, plus the chosen one');
 assert.match(app, /<FlatList\s+horizontal\s+data=\{partners\.slice\(\)\.sort\(/, 'the referral form partner picker is virtualized');

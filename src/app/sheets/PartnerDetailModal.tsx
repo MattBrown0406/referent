@@ -18,7 +18,7 @@ import SampleBadge from '../../lib/SampleBadge';
 import SampleGuardNotice from '../../lib/SampleGuardNotice';
 import { partnerIsSample, sampleSendBlock } from '../../lib/sample-data';
 import { countUse } from '../../lib/usage';
-import { IS_WEB } from '../../lib/web-layout';
+import { partnerAgenda, purposeDate, purposeLabel } from '../../lib/partner-purpose';
 import { localDayOf } from '../helpers/dates';
 import { partnerTypeLabel } from '../helpers/partners';
 import { styles } from '../styles';
@@ -38,6 +38,7 @@ export function PartnerDetailModal({ app }: { app: AppModel }) {
   if (!selectedPartner) return null;
   // Sample workspace: a fictional program. It is marked, is never invited to
   // claim a listing, and never goes to the shared Directory.
+  const agenda = partnerAgenda(followUps, selectedPartner.id);
   const samplePartner = partnerIsSample(selectedPartner, sampleIdx);
   return (
     <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setSelectedPartner(null)}>
@@ -58,7 +59,7 @@ export function PartnerDetailModal({ app }: { app: AppModel }) {
           </View>
 
           <View style={styles.profileActions}>
-            <TouchableOpacity style={styles.profileAction} onPress={() => { if (!selectedPartner.phone) Alert.alert('No phone on file', 'Add a phone number in Edit.'); else if (IS_WEB) Alert.alert(`Call ${selectedPartner.organization}`, `${selectedPartner.phone}\n\nA browser can't place calls. Use your phone.`); else Linking.openURL(`tel:${selectedPartner.phone.replace(/[^\d+]/g, '')}`).catch(() => Alert.alert('Unable to call', 'This device cannot place calls.')); }}><AppIcon name="call" size={20} color={COLORS.forest} /><Text style={styles.profileActionText}>Call</Text></TouchableOpacity>
+            <TouchableOpacity style={styles.profileAction} onPress={() => { if (!selectedPartner.phone) Alert.alert('No phone on file', 'Add a phone number in Edit.'); else openOutreachForPartner(selectedPartner, 'partner', undefined, 'call'); }}><AppIcon name="call" size={20} color={COLORS.forest} /><Text style={styles.profileActionText}>Call</Text></TouchableOpacity>
             <TouchableOpacity style={styles.profileAction} onPress={() => { if (selectedPartner.email) Linking.openURL(`mailto:${selectedPartner.email}`).catch(() => Alert.alert('Unable to email', 'Set up a mail account on this device to send email.')); else Alert.alert('No email on file', 'Add an email address in Edit.'); }}><AppIcon name="mail" size={20} color={COLORS.forest} /><Text style={styles.profileActionText}>Email</Text></TouchableOpacity>
             <TouchableOpacity style={styles.profileAction} onPress={() => openReferral('Outbound', selectedPartner.id)}><AppIcon name="paper-plane" size={20} color={COLORS.forest} /><Text style={styles.profileActionText}>Refer</Text></TouchableOpacity>
             <TouchableOpacity accessibilityLabel={`Draft a follow-up to ${selectedPartner.organization || selectedPartner.name}`} style={styles.profileAction} onPress={() => openOutreachForPartner(selectedPartner, 'partner')}><AppIcon name="sparkles" size={20} color={COLORS.forest} /><Text style={styles.profileActionText}>Follow up</Text></TouchableOpacity>
@@ -71,6 +72,16 @@ export function PartnerDetailModal({ app }: { app: AppModel }) {
             <View><Text style={styles.fieldLabel}>REFERRAL ACTIVITY</Text><Text style={styles.profileBalanceTitle}>{lastReferralByPartner[selectedPartner.id] ? `Last referral ${shortDate(lastReferralByPartner[selectedPartner.id])}` : 'No referrals yet'}</Text></View>
             <View style={styles.profileCounts}><Text style={styles.profileCount}><Text style={{ color: COLORS.forest }}>{selectedPartner.inbound}</Text> received</Text><Text style={styles.profileCount}><Text style={{ color: COLORS.blue }}>{selectedPartner.outbound}</Text> sent</Text></View>
           </View>
+          {agenda.length ? <View style={styles.infoCard}>
+            <Text style={styles.infoTitle}>Next conversations</Text>
+            {agenda.map(row => <View style={styles.infoLine} key={row.id}><View style={{ flex: 1 }}>
+              <Text style={styles.infoLabel}>{purposeLabel(row)} · {describeDue(purposeDate(row), undefined, new Date())}</Text>
+              <Text style={styles.infoValue}>{row.title}</Text>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel={'Complete: ' + row.title} onPress={() => app.completePartnerPurpose(row)}>
+                <Text style={styles.saveText}>{row.kind === 'partner_promise' ? 'Mark promise kept' : 'Mark discussed'}</Text>
+              </TouchableOpacity>
+            </View></View>)}
+          </View> : null}
           {hasFinancialRelationship(selectedPartner) ? (
             <View style={[styles.infoCard, { marginBottom: 12 }]}>
               <Text style={styles.infoTitle}>Disclosed relationship</Text>

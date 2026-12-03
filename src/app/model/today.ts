@@ -1,3 +1,4 @@
+import { isPartnerPurpose } from '../../lib/partner-purpose';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, AppState } from 'react-native';
@@ -50,7 +51,7 @@ import type { ReferralStateModel } from './referrals';
 // Today: the done, next-step, snooze, quick-add and note sheets, the clock
 // tick, and what a notification is waiting to open.
 export function useTodayState() {
-  const [todayRowLimits, setTodayRowLimits] = useState<Record<TodayListSection, number>>({ overdue: TODAY_ROWS_SHOWN, needsNextStep: TODAY_ROWS_SHOWN, today: TODAY_ROWS_SHOWN, partnersDue: TODAY_ROWS_SHOWN });
+  const [todayRowLimits, setTodayRowLimits] = useState<Record<TodayListSection, number>>({ partnerPromises: TODAY_ROWS_SHOWN, overdue: TODAY_ROWS_SHOWN, needsNextStep: TODAY_ROWS_SHOWN, today: TODAY_ROWS_SHOWN, partnersDue: TODAY_ROWS_SHOWN });
   const [pendingNotificationPartnerId, setPendingNotificationPartnerId] = useState<string | null>(null);
   // Today Command Center (v4)
   const [partnerSnoozes, setPartnerSnoozes] = useState<Record<string, string>>({});
@@ -447,6 +448,11 @@ export function useTodayActions(
   }
 
   // Complete with nothing after — allowed only for unlinked standalone items.
+  function completePartnerPurpose(row: FollowUp) {
+    const open = followUps.find(item => item.id === row.id && item.partnerId === row.partnerId && item.status === 'open');
+    if (open && isPartnerPurpose(open)) completePlainFollowUp(open);
+  }
+
   function completePlainFollowUp(followUp: FollowUp) {
     const updated: FollowUp = { ...followUp, status: 'done', completedAt: new Date().toISOString(), snoozedUntil: undefined };
     persistFollowUpChange(updated, followUps.map((item) => (item.id === followUp.id ? updated : item)));
@@ -521,6 +527,8 @@ export function useTodayActions(
   function nextStepTitle(kind: FollowUpKind, card: TodayCard): string {
     const anchor = card.context.caseTitle || card.context.partnerName || card.title;
     switch (kind) {
+      case 'partner_topic':
+      case 'partner_promise': return card.followUp?.title || card.title;
       case 'promised_call': return `Call back — ${allCaseContacts.find(c => c.caseId === card.caseId && c.id === stepForm.contactId)?.name || anchor}`;
       case 'consult': return `Consult — ${anchor}`;
       case 'waiting_on': return `Check — ${stepForm.waitingOn.trim() || anchor}`;
@@ -990,7 +998,7 @@ export function useTodayActions(
   });
 
   return {
-    todayCounts, openDoneSheet, openDoneNextStepFlow, openNextStepSheet, confirmDoneNextStep, confirmDoneCloseLoop, closeLoopWithStatus,
+    todayCounts, completePartnerPurpose, openDoneSheet, openDoneNextStepFlow, openNextStepSheet, confirmDoneNextStep, confirmDoneCloseLoop, closeLoopWithStatus,
     confirmNextStep, saveCaseNextStep, confirmSnooze, cardContactAction, logCardContactRef, saveTodayQuickNote, saveQuickAdd, snoozeFollowUp,
     WHEN_OPTIONS, STEP_KIND_OPTIONS, customDateOptions,
   };

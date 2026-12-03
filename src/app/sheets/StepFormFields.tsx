@@ -14,11 +14,14 @@ import type { AppModel } from '../useAppModel';
 // (reschedules/retypes current without completing).
 export function StepFormFields({ app }: { app: AppModel }) {
   const { stepForm, setStepForm, WHEN_OPTIONS, STEP_KIND_OPTIONS, customDateOptions } = app;
+  const currentPurpose = app.nextStepCard?.followUp;
+  const options = currentPurpose && (currentPurpose.kind === 'partner_topic' || currentPurpose.kind === 'partner_promise')
+    ? [{ label: currentPurpose.kind === 'partner_promise' ? 'Keep this promise' : 'Keep this topic', value: currentPurpose.kind, hint: currentPurpose.title }, ...STEP_KIND_OPTIONS] : STEP_KIND_OPTIONS;
   return (
     <>
       <Text style={styles.fieldLabel}>WHAT'S THE NEXT STEP?</Text>
       <View style={styles.dropdownOptions}>
-        {STEP_KIND_OPTIONS.map((option) => {
+        {options.map((option) => {
           const active = stepForm.kind === option.value;
           return (
             <TouchableOpacity key={option.value} onPress={() => setStepForm((current) => ({ ...current, kind: option.value }))} style={[styles.dropdownOption, active && styles.dropdownOptionActive]}>
