@@ -77,12 +77,15 @@ export async function readAdmission(caseId: string) {
 export function usePracticeRead<T>(
   load: () => Promise<T>,
   deps: readonly unknown[],
+  options: { keepWhileLoading?: boolean } = {},
 ) {
   const [state, setState] = useState<{ data?: T; error?: string }>({});
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     let current = true;
-    setState({});
+    // keepWhileLoading: what is on screen stays until the new answer comes
+    // (only where the data cannot belong to someone else: same account).
+    setState((previous) => (options.keepWhileLoading ? { data: previous.data } : {}));
     load().then(
       (data) => {
         if (current) setState({ data });

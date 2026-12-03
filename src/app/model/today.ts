@@ -696,9 +696,14 @@ export function useTodayActions(
       return;
     }
     const followUp = card.followUp as FollowUp;
+    // The item's own title stays (typed by hand, from a day review, a
+    // check-in, a partner topic). Only a title the app made for the old kind
+    // ("Follow up — …", "Reach out — …") follows a change of kind.
+    const generatedTitle = /^(Follow up|Reach out|First call|Consult|Check|Call back) — /.test(followUp.title)
+      && !['partner_topic', 'partner_promise', 'check_in', 'referral_handshake'].includes(followUp.kind as string);
     const updated: FollowUp = {
       ...followUp,
-      title: nextStepTitle(stepForm.kind, card),
+      title: stepForm.kind !== followUp.kind && generatedTitle ? nextStepTitle(stepForm.kind, card) : followUp.title,
       kind: stepForm.kind,
       contactId: stepForm.kind === 'promised_call' ? stepForm.contactId : undefined,
       dueOn,

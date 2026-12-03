@@ -60,7 +60,11 @@ export function useOutreachActions(
     const target = partnerTarget(partner);
     if (initialChannel === 'call' && !channelAvailable(recipient, 'call')) { Alert.alert('No usable phone number', 'Add a phone number in Edit.'); return; }
     const prep = partnerAgenda(followUps, partner.id, startedFrom?.id)[0];
-    setOutreach({ origin, target, initialChannel, prep, recipients: recipient ? [recipient] : [], startedFrom: startedFrom ?? (initialChannel === 'call' ? prep : undefined) ?? currentOutreachStep(target) });
+    // The call comes from the topic or promise only when it is due (one
+    // dated later is shown as something to bring up, not as the step this
+    // call settles: the routine reach-out due now is that).
+    const prepDue = prep && (prep.snoozedUntil || prep.dueOn) <= dueAfter(new Date(), 0).dueOn ? prep : undefined;
+    setOutreach({ origin, target, initialChannel, prep, recipients: recipient ? [recipient] : [], startedFrom: startedFrom ?? (initialChannel === 'call' ? prepDue : undefined) ?? currentOutreachStep(target) });
   }
 
   function openOutreachForCard(card: TodayCard, initialChannel?: 'call') {
@@ -98,7 +102,10 @@ export function useOutreachActions(
     const userId = activeUserId;
     const sentAtIso = sent.sentAt.toISOString();
     const planned = nextOutreachFollowUp({ id: makeId('f'), target: sent.target, sentAt: sent.sentAt });
-    const completed = sent.preserveOtherSteps ? null : followUpToComplete(followUps, sent.target, planned.dueOn, sent.startedFromId, { channel: sent.channel, contactId: sent.recipient.contactId, callResult: sent.callResult });
+    // What a send settles is picked in the same 48-hour window the sheet
+    // showed (currentOutreachStep), never the partner's whole cadence: a
+    // step due weeks out is not closed by today's text.
+    const completed = sent.preserveOtherSteps ? null : followUpToComplete(followUps, sent.target, dueAfter(sent.sentAt, OUTREACH_INTERVAL_HOURS).dueOn, sent.startedFromId, { channel: sent.channel, contactId: sent.recipient.contactId, callResult: sent.callResult });
     // Keep the owner of the step it replaces, while they are still on the team.
     const owner = completed?.assignedTo && members.some((member) => member.userId === completed.assignedTo?.toLowerCase())
       ? completed.assignedTo
