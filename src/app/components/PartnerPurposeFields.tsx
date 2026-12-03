@@ -6,9 +6,9 @@ import { Pill } from './Pill';
 
 export function PartnerPurposeFields({ draft, onChange }: { draft: PartnerPurposeDraft; onChange: (value: PartnerPurposeDraft) => void }) {
   return <View style={styles.formField}>
-    <FormField label="What would make your next call useful? (optional)" placeholder="Ask how the new family group is going" value={draft.reason} onChangeText={reason => onChange({ ...draft, reason: reason.slice(0, 180) })} />
+    <FormField label="What would make your next call useful? (optional)" placeholder="Ask how the new family group is going" value={draft.reason} onChangeText={reason => onChange({ ...draft, reason })} />
     {draft.reason.trim() ? <>
-      <Text style={styles.infoLabel}>Keep this about the partner, without family or client details.</Text>
+      <Text style={styles.infoLabel}>Keep this about the partner, without family or client details. {Array.from(draft.reason.trim()).length}/180 characters</Text>
       <View style={styles.cadenceRow}>
         <Pill label="Something to ask" active={draft.kind === 'partner_topic'} onPress={() => onChange({ ...draft, kind: 'partner_topic' })} />
         <Pill label="I promised to do this" active={draft.kind === 'partner_promise'} onPress={() => onChange({ ...draft, kind: 'partner_promise' })} />

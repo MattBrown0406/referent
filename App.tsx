@@ -105,7 +105,7 @@ export default function App() {
       {AddPartnerModal({ app })}
       {OrgProfileModal({ app })}
       {AddReferralModal({ app })}
-      {selectedPartner ? null : LogTouchModal({ app })}
+      {selectedPartner ? null : <LogTouchModal app={app} />}
       {WelcomeModal({ app })}
       {NotifPrePromptModal({ app })}
       {PacketComposeModal({ app })}

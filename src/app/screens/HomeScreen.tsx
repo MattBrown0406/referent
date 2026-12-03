@@ -254,8 +254,8 @@ export function HomeScreen({ app }: { app: AppModel }) {
   const otherOverdue = todaySections.overdue.filter(card => card.kind !== 'partner_promise');
   const otherToday = todaySections.today.filter(card => card.kind !== 'partner_promise');
   const loadLine = todayCounts.actions === 0
-    ? 'Nothing on the list — enjoy the quiet, or add something below.'
-    : `${todayCounts.actions} ${todayCounts.actions === 1 ? 'action' : 'actions'}${todayCounts.overdueCount > 0 ? ` · ${todayCounts.overdueCount} overdue` : ''}`;
+    ? 'No follow-up actions due in this view.'
+    : `${todayCounts.actions} ${todayCounts.actions === 1 ? 'follow-up action' : 'follow-up actions'}${todayCounts.overdueCount > 0 ? ` · ${todayCounts.overdueCount} overdue` : ''}`;
   // Recent partner activity, newest referral first. No tallies of who owes
   // whom: placement follows fit, and relationships run on their cadence.
   const recentPartners = partners
@@ -454,10 +454,10 @@ export function HomeScreen({ app }: { app: AppModel }) {
           </View>
         ) : null}
 
-        {todayCounts.actions === 0 && !todaySections.needsNextStep.length && !leadRetries.length ? (
-          <EmptyState icon="checkmark-circle-outline" title="List is clear" body="No actions due and no partners past cadence. Log a touch, or capture the next thing with + below." />
-        ) : teamWorkspace && todayScope === 'mine' && !todaySections.newLeads.length && !todaySections.overdue.length && !todaySections.needsNextStep.length && !todaySections.today.length && !todaySections.partnersDue.length ? (
-          <EmptyState icon="checkmark-circle-outline" title="Nothing of yours is due" body="Everything due today belongs to a teammate. Switch to Everyone to see the whole practice." />
+        {todayCounts.actions === 0 && !leadRetries.length ? (
+          teamWorkspace && todayScope === 'mine' && app.practiceHasDue
+            ? <EmptyState icon="checkmark-circle-outline" title="Nothing of yours is due" body="Switch to Everyone to see the practice’s follow-up actions." />
+            : <EmptyState icon="checkmark-circle-outline" title="Follow-ups are clear" body="No follow-ups are due in this view. Log a touch, or capture the next thing with + below." />
         ) : null}
 
         {/* The old home content lives down here, collapsed. */}

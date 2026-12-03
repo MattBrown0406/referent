@@ -103,7 +103,7 @@ assert.match(source, /local\.followUps\.filter\(\(row\) => row\.id && row\.statu
 assert.match(source, /from\('follow_ups'\)\.select\('\*'\)\.in\('id', chunk\)/, 'merge candidates must be verified against the server by id');
 assert.match(source, /openCandidates\.filter\(\(row\) => !serverById\.has\(row\.id\) && isPendingRow\(pending\.followUps, row\.id\)\)/, 'only ids unknown to the server AND still created by a pending op may survive');
 assert.match(source, /readQueueUnlocked\(fence\.userId\);\s*const rejected = await readRejectedUnlocked\(fence\.userId\);\s*return \[\.\.\.rejected\.flatMap\(\(entry\) => entry\.ops\), \.\.\.queued\]/, 'pending ops come from the rejected list (every held op) and the live queue');
-assert.match(source, /const pendingOps = await readPendingOps\(fence\);\s*const latestLocal = overlayPendingOps\(cachedLocal, pendingOps\);\s*const pending = pendingCreatedRows\(pendingOps\);/, 'the merge sees the saved copy with every pending change applied');
+assert.match(source, /const pendingOps = queued\.filter\([\s\S]*?const latestLocal = overlayPendingOps\(cachedLocal, pendingOps\);\s*const pending = pendingCreatedRows\(pendingOps\);/, 'the merge sees the saved copy with every pending change applied');
 
 // The case list and every case contact load workspace-wide (each case card
 // shows the family's primary name and phone without opening the file).

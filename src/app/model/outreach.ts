@@ -1,8 +1,9 @@
-import { makePartnerPurpose, partnerAgenda } from '../../lib/partner-purpose';
+import { isPartnerPurpose, makePartnerPurpose, partnerAgenda } from '../../lib/partner-purpose';
 import { Alert } from 'react-native';
 import { Partner } from '../../data';
 import { type OutreachSent, type OutreachSheetRequest } from '../../lib/OutreachSheet';
 import {
+  channelAvailable,
   caseRecipients,
   caseTarget,
   dueAfter,
@@ -14,7 +15,7 @@ import {
   partnerRecipient,
   partnerTarget,
 } from '../../lib/outreach';
-import { createFollowUp, FollowUp, loadCaseFile, recordOutreachSent, Snapshot, Touch } from '../../lib/store';
+import { createFollowUp, FollowUp, loadCaseFile, logContactActivity, recordOutreachSent, Snapshot, Touch } from '../../lib/store';
 import { countUse } from '../../lib/usage';
 import { TodayCard } from '../../lib/today';
 import { CaseEvent, CaseRecord } from '../../lib/cases';
@@ -57,8 +58,9 @@ export function useOutreachActions(
   function openOutreachForPartner(partner: Partner, origin: 'root' | 'partner', startedFrom?: FollowUp, initialChannel?: 'call') {
     const recipient = partnerRecipient(partner);
     const target = partnerTarget(partner);
-    if (initialChannel === 'call' && !recipient?.phone) { Alert.alert('No phone on file', 'Add a phone number in Edit.'); return; }
-    setOutreach({ origin, target, initialChannel, prep: partnerAgenda(followUps, partner.id, startedFrom?.id)[0], recipients: recipient ? [recipient] : [], startedFrom: startedFrom ?? currentOutreachStep(target) });
+    if (initialChannel === 'call' && !channelAvailable(recipient, 'call')) { Alert.alert('No usable phone number', 'Add a phone number in Edit.'); return; }
+    const prep = partnerAgenda(followUps, partner.id, startedFrom?.id)[0];
+    setOutreach({ origin, target, initialChannel, prep, recipients: recipient ? [recipient] : [], startedFrom: startedFrom ?? (initialChannel === 'call' ? prep : undefined) ?? currentOutreachStep(target) });
   }
 
   function openOutreachForCard(card: TodayCard, initialChannel?: 'call') {
@@ -96,14 +98,18 @@ export function useOutreachActions(
     const userId = activeUserId;
     const sentAtIso = sent.sentAt.toISOString();
     const planned = nextOutreachFollowUp({ id: makeId('f'), target: sent.target, sentAt: sent.sentAt });
-    const completed = followUpToComplete(followUps, sent.target, planned.dueOn, sent.startedFromId, { channel: sent.channel, contactId: sent.recipient.contactId, callResult: sent.callResult });
+    const completed = sent.preserveOtherSteps ? null : followUpToComplete(followUps, sent.target, planned.dueOn, sent.startedFromId, { channel: sent.channel, contactId: sent.recipient.contactId, callResult: sent.callResult });
     // Keep the owner of the step it replaces, while they are still on the team.
     const owner = completed?.assignedTo && members.some((member) => member.userId === completed.assignedTo?.toLowerCase())
       ? completed.assignedTo
       : undefined;
     const purpose = sent.target.kind === 'partner' && sent.callResult === 'talked' && sent.partnerPurpose
       ? makePartnerPurpose(sent.partnerPurpose, sent.target.partnerId, planned.id, userId, sent.sentAt) : null;
-    const next: FollowUp = purpose ?? (owner ? { ...planned, assignedTo: owner } : planned);
+    const partnerId = sent.target.kind === 'partner' ? sent.target.partnerId : undefined;
+    const existing = sent.preserveOtherSteps && partnerId && !purpose
+      ? followUps.find(row => row.id === sent.startedFromId && row.status === 'open' && isPartnerPurpose(row) && row.partnerId === partnerId)
+      : undefined;
+    const next: FollowUp = purpose ?? existing ?? (owner ? { ...planned, assignedTo: owner } : planned);
     const event: CaseEvent | null = sent.target.kind === 'case' ? {
       id: makeId('e'),
       caseId: sent.target.caseId,
@@ -123,7 +129,7 @@ export function useOutreachActions(
     const previousTouches = touches;
     const previousPartners = partners;
     const previousCases = cases;
-    const nextFollowUps = [next, ...followUps.map((item) => (item.id === completed?.id
+    const nextFollowUps = existing ? followUps : [next, ...followUps.map((item) => (item.id === completed?.id
       ? { ...item, status: 'done' as const, completedAt: sentAtIso, snoozedUntil: undefined }
       : item))];
     const todayStamp = localDateStamp();
@@ -139,13 +145,15 @@ export function useOutreachActions(
     }
     if (event) applyCaseEvent(event);
     const saved = await settleOptimisticWrite(
-      () => recordOutreachSent(completed?.id ?? null, next, event, touch, userId),
+      () => existing ? logContactActivity(event, touch, userId) : recordOutreachSent(completed?.id ?? null, next, event, touch, userId),
       { partners: nextPartners, referrals, referralMatches, touches: nextTouches, followUps: nextFollowUps, scorecards },
       { partners: previousPartners, referrals, referralMatches, touches: previousTouches, followUps: previousFollowUps, scorecards },
       () => {
         setFollowUps(previousFollowUps);
         setTouches(previousTouches);
         setPartners(previousPartners);
+        if (touch) setSelectedPartner(current => current?.id === touch.partnerId
+          ? previousPartners.find(p => p.id === touch.partnerId) ?? current : current);
         if (event) {
           setCaseEvents((current) => current.filter((item) => item.id !== event.id));
           setCases(previousCases); // undoes the first-touch / activity stamp too

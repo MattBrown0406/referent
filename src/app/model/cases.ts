@@ -1,3 +1,4 @@
+import { captureInteractionScope } from '../../lib/interaction-scope';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, AppState, Linking, Platform } from 'react-native';
 import { formatMoney } from '../../data';
@@ -7,7 +8,7 @@ import { initialCaseFollowUp } from '../../lib/outreach';
 import { parseWholeDollars, WHOLE_DOLLARS_HINT } from '../../lib/business';
 import { openCallOrText, outcomeSuffix } from '../../lib/phone-actions';
 import { IS_WEB } from '../../lib/web-layout';
-import { FollowUp, isServerUnreachable, loadCaseFile, loadCaseList } from '../../lib/store';
+import { FollowUp, isServerUnreachable, loadCaseFile, loadCaseList, logContactActivity } from '../../lib/store';
 import { countUse } from '../../lib/usage';
 import { blockedForSample } from '../../lib/SampleGuardNotice';
 import { openStepCount, skipFollowUpsOnCaseClose } from '../../lib/today';
@@ -1208,13 +1209,16 @@ export function useCaseTimeline(
   // One-tap contact action: open the dialer/messages/mail AND log the
   // timeline event, then offer the skippable quick note.
   async function confirmReply(contact: CaseContact) {
-    if(!activeCase)return;
+    if(!activeCase || activeCase.id !== contact.caseId)return;
+    const current = captureInteractionScope(sessionState);
     const event: CaseEvent = {id:makeId('e'),caseId:activeCase.id,kind:'text',body:'Confirmed two-way contact: family replied',contactId:contact.id,occurredAt:new Date().toISOString()};
-    try {await logCaseEvent(event.caseId,event.kind,event.body,{contactId:contact.id},event.id);applyCaseEvent(event);}
-    catch(e){Alert.alert('Reply not saved',(e as Error).message);}
+    try { await logContactActivity(event,null,sessionState.activeUserId); if (current()) applyCaseEvent(event); }
+    catch(e){ if (current()) Alert.alert('Reply not saved',describeError(e)); }
   }
   async function contactAction(contact: CaseContact, kind: 'call' | 'text' | 'email') {
-    if (!activeCase) return;
+    if (!activeCase || activeCase.id !== contact.caseId) return;
+    const current = captureInteractionScope(sessionState);
+    const viewing = () => current() && activeCaseIdRef.current === activeCase.id;
     const target = kind === 'call' ? contact.phone.replace(/[^\d+]/g, '') : kind === 'text' ? contact.phone.replace(/[^\d+]/g, '') : contact.email;
     if (!target) {
       Alert.alert('Nothing to send to', kind === 'email' ? 'This contact has no email address.' : 'This contact has no phone number.');
@@ -1225,6 +1229,7 @@ export function useCaseTimeline(
       try {
         const url = `mailto:${target}`;
         const supported = await Linking.canOpenURL(url);
+        if (!viewing()) return;
         if (!supported) throw new Error('Unsupported contact action');
         await Linking.openURL(url);
       } catch {
@@ -1234,6 +1239,7 @@ export function useCaseTimeline(
       // A browser says nothing about whether a mail app opened (a computer
       // may have none): ask, as for a call or a text.
       {
+        if (!viewing()) return;
         const sent = await new Promise<boolean>((resolve) => {
           Alert.alert(`Email ${contact.name}`, `${target}\n\nYour email app should open. Log it here once it is sent.`, [
             { text: 'Not now', style: 'cancel', onPress: () => resolve(false) },
@@ -1243,7 +1249,8 @@ export function useCaseTimeline(
         if (!sent) return;
       }
     } else {
-      const opened = await openCallOrText(kind, contact.phone, contact.name);
+      const opened = await openCallOrText(kind, contact.phone, contact.name, viewing);
+      if (!viewing()) return;
       suffix = outcomeSuffix(opened);
       if (opened === 'declined') return;
       if (opened === 'failed') {
@@ -1251,6 +1258,7 @@ export function useCaseTimeline(
         return;
       }
     }
+    if (!viewing()) return;
     const verbs = { call: 'Called', text: 'Texted', email: 'Emailed' } as const;
     const eventId = makeId('e');
     const event: CaseEvent = {
@@ -1261,11 +1269,12 @@ export function useCaseTimeline(
       contactId: contact.id,
       occurredAt: new Date().toISOString(),
     };
+    // Do not take a family off New Leads until the contact log is saved or durably queued.
+    try { await logContactActivity(event, null, sessionState.activeUserId); }
+    catch (error) { if (current()) Alert.alert('Contact not logged', describeError(error)); return; }
+    if (!current()) return;
     applyCaseEvent(event);
-    logCaseEvent(activeCase.id, kind, event.body, { contactId: contact.id }, eventId)
-      .catch((error) => failCaseChange(`The ${kind} could not be logged: ${error.message}`, () => {
-        setCaseEvents((current) => current.filter((item) => item.id !== eventId));
-      }));
+    if (!viewing()) return;
     setQuickNoteContact({ contact, kind });
     setQuickNoteText('');
   }

@@ -706,6 +706,24 @@ await check('a queued match insert replayed after an online assignment does not 
   assert.equal(state.db.match_profiles.find((row) => row.id === M).assigned_partner_id, P, 'insert-once never overwrites');
 });
 
+await check('an acknowledged outreach still in the local queue cannot hide a reopened step', async () => {
+  await freshAccount();
+  const [old,next,p,t] = Array.from({length:4},()=>globalThis.crypto.randomUUID());
+  const base = {org_id:ORG,owner_id:U,partner_id:p,kind:'touch',title:'Agenda',due_on:'2026-10-23',status:'open',created_at:new Date().toISOString()};
+  state.db.follow_ups.push({...base,id:old});
+  await store.hydrate(U);
+  state.offline=true;
+  await store.recordOutreachSent(old,followUp(next,{kind:'partner_topic',partnerId:p}),null,{id:t,partnerId:p,kind:'call',note:'',occurredAt:base.created_at},U);
+  state.offline=false;
+  // Another device sees the committed outreach, then reopens the original.
+  state.db.follow_ups.push({...base,id:next,kind:'partner_topic'});
+  state.db.touches.push({id:t,org_id:ORG,owner_id:U,partner_id:p,kind:'call',note:'',occurred_at:base.created_at});
+  const snap=await store.refreshSnapshot(U);
+  assert.equal(snap.followUps.find(r=>r.id===old)?.status,'open','server reopen wins over duplicate completion');
+  state.offline=true;
+  assert.equal((await store.hydrate(U)).snapshot.followUps.find(r=>r.id===old)?.status,'open','still open when reading offline again');
+});
+
 await check('an edit sends only the columns that changed, so a teammate’s edit survives', async () => {
   await freshAccount();
   const P = '46464646-4646-4646-8646-464646464646';

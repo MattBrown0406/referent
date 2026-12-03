@@ -1,3 +1,4 @@
+import { captureInteractionScope } from '../../lib/interaction-scope';
 import { isPartnerPurpose } from '../../lib/partner-purpose';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -8,9 +9,9 @@ import { memberDisplayName } from '../../lib/org';
 import { openCallOrText, outcomeSuffix, type PhoneActionResult } from '../../lib/phone-actions';
 import { completeFollowUpWithNext, createFollowUp, FollowUp, FollowUpKind, logContactActivity, Touch, updateFollowUp } from '../../lib/store';
 import { countUse } from '../../lib/usage';
-import { todayLoad } from '../../lib/notifications';
 import {
   buildTodaySections,
+  countTodayActions,
   cardAssignee,
   casesNeedingNextStep,
   defaultTodayScope,
@@ -335,7 +336,7 @@ export function useTodayData(
   }
 
   return {
-    teamWorkspace, todayScope, caseAssignee, todaySections, cardAssigneeLabel, takeLead, pickCaseAssignee, pickFollowUpAssignee,
+    teamWorkspace, todayScope, caseAssignee, todaySections, practiceHasDue: countTodayActions(allTodaySections).actions > 0, cardAssigneeLabel, takeLead, pickCaseAssignee, pickFollowUpAssignee,
     followUpAssigneeLabel, timelineMetaLine, persistFollowUpChange,
   };
 }
@@ -374,8 +375,7 @@ export function useTodayActions(
   const { applyCaseEvent } = caseFile;
   const { readBackReopenedCase } = caseEdits;
   const { persistFollowUpChange } = todayData;
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const todayCounts = useMemo(() => todayLoad(followUps, partners), [followUps, partners, todayStamp]);
+  const todayCounts = countTodayActions(todayData.todaySections);
 
   // THE RULE: completing anything requires an outcome. Backed items always
   // open the "Done — what's next?" sheet; only virtual partner cards and
@@ -787,8 +787,10 @@ export function useTodayActions(
   // → the partner's phone. Every completed action logs (case_event and/or
   // partner touch) and offers the same quick-note prompt the case file uses.
   function cardContactAction(card: TodayCard, action: 'call' | 'text') {
+    const current = captureInteractionScope(sessionState);
     const launch = async (digits: string, who: string): Promise<PhoneActionResult> => {
-      const opened = await openCallOrText(action, digits, who);
+      const opened = await openCallOrText(action, digits, who, current);
+      if (!current()) return 'declined';
       if (opened === 'failed') Alert.alert('Unable to open', 'This device could not open that action. Nothing was logged.');
       return opened;
     };
@@ -841,8 +843,9 @@ export function useTodayActions(
   // never on the snapshot from the tap.
   const logCardContactRef = useRef(logCardContact);
   logCardContactRef.current = logCardContact;
-  function logCardContact(card: TodayCard, action: 'call' | 'text', contact?: CaseContact, options: { deferNoteSheet?: boolean; result?: PhoneActionResult } = {}) {
+  async function logCardContact(card: TodayCard, action: 'call' | 'text', contact?: CaseContact, options: { deferNoteSheet?: boolean; result?: PhoneActionResult } = {}) {
     if (!mutationSlotAvailable('The contact log')) return;
+    const current = captureInteractionScope(sessionState);
     const now = new Date().toISOString();
     const verb = action === 'call' ? 'Called' : 'Texted';
     const previousTouches = touches;
@@ -858,7 +861,6 @@ export function useTodayActions(
     const touch: Touch | null = card.partnerId
       ? { id: makeId('t'), partnerId: card.partnerId, kind: action, note: card.title, occurredAt: now }
       : null;
-    if (event) applyCaseEvent(event);
     const nextTouches = touch ? [touch, ...previousTouches] : previousTouches;
     const todayStamp = localDateStamp();
     const nextPartners = touch
@@ -868,22 +870,23 @@ export function useTodayActions(
       setTouches(nextTouches);
       setPartners(nextPartners);
     }
-    setQuickNoteText('');
-    // From the contact picker, the note sheet waits for the picker to close.
-    if (options.deferNoteSheet) afterSheetCloses(() => setTodayQuickNote({ card, action, contact }));
-    else setTodayQuickNote({ card, action, contact });
     if (!event && !touch) return;
-    void settleOptimisticWrite(
+    const saved = await settleOptimisticWrite(
       () => logContactActivity(event, touch, activeUserId),
       { partners: nextPartners, referrals, referralMatches, touches: nextTouches, followUps, scorecards },
       { partners: previousPartners, referrals, referralMatches, touches: previousTouches, followUps, scorecards },
       () => {
-        if (event) setCaseEvents((current) => current.filter((item) => item.id !== event.id));
         setTouches(previousTouches);
         setPartners(previousPartners);
       },
       'The contact log',
     );
+    if (!saved || !current()) return;
+    if (event) applyCaseEvent(event);
+    setQuickNoteText('');
+    const offerNote = () => { if (current()) setTodayQuickNote({ card, action, contact }); };
+    if (options.deferNoteSheet) afterSheetCloses(offerNote);
+    else offerNote();
   }
 
   function saveTodayQuickNote() {

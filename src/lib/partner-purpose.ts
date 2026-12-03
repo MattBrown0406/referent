@@ -14,7 +14,7 @@ export function emptyPartnerPurpose(cadenceDays?: number, now = new Date()): Par
 
 export function purposeError(draft: PartnerPurposeDraft, now = new Date()): string | null {
   if (!draft.reason.trim()) return null;
-  if (draft.reason.trim().length > 180 || /[\u0000-\u001f\u007f]/.test(draft.reason)) return 'Use one sentence of 180 characters or less.';
+  if (Array.from(draft.reason.trim()).length > 180 || /[\u0000-\u001f\u007f]/.test(draft.reason)) return 'Use one sentence of 180 characters or less.';
   const [y, m, d] = draft.date.split('-').map(Number);
   const parsed = new Date(y, m - 1, d, 12);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(draft.date) || afterDays(0, parsed) !== draft.date || draft.date < afterDays(0, now)) return 'Choose today or a future date in YYYY-MM-DD format.';

@@ -49,6 +49,8 @@ check('optional partner reason: validated local date, owner, title and kind', ()
   assert.equal(purpose.makePartnerPurpose({ ...draft, date: 'bad' }, 'p1', 's', 'owner', now), null);
   for (const date of ['2027-02-30','2026-12-30','01/07/2027']) assert.ok(purpose.purposeError({ ...draft, date, reason: 'Why' }, now));
   assert.ok(purpose.purposeError({ ...draft, reason: 'x'.repeat(181) }, now));
+  assert.equal(purpose.purposeError({...draft,reason:'🗓'.repeat(180)}, now),null, 'count full Unicode characters like the database');
+  assert.ok(purpose.purposeError({...draft,reason:'🗓'.repeat(181)}, now));
   const row = purpose.makePartnerPurpose({ ...draft, reason: '  Send outline  ', kind: 'partner_promise' }, 'p1', 's', 'owner', now);
   assert.deepEqual(row, {id:'s',partnerId:'p1',kind:'partner_promise',title:'Send outline',dueOn:'2027-01-07',assignedTo:'owner',status:'open',note:''});
 });
@@ -59,6 +61,21 @@ check('call prep prefers the chosen item or due promises, not future promises; n
   assert.deepEqual(purpose.partnerAgenda(rows,'p1',undefined,'2027-01-01').map(r=>r.id), ['promised','due','snoozed','future']);
   assert.equal(purpose.partnerAgenda(rows,'p1','due','2027-01-01')[0].id,'due');
   for (const callResult of ['talked','voicemail','no_answer']) assert.equal(outreach.followUpToComplete(rows,partnerTarget,'2027-03-01','promised',{channel:'call',callResult}),null);
+});
+check('a call from an explicit partner topic never closes another independently scheduled task', () => {
+  const topic = {id:'topic',kind:'partner_topic',partnerId:'p1',dueOn:'2027-01-01',status:'open'};
+  const unrelated = {...topic,id:'routine',kind:'touch',title:'Discuss contract next month',dueOn:'2027-01-28'};
+  assert.equal(outreach.followUpToComplete([topic,unrelated],partnerTarget,'2027-01-31','topic',{channel:'call',callResult:'voicemail'}),null);
+});
+check('delayed device handoffs are bound to the original account, workspace, and sign-in', () => {
+  const file = path.join(tmpDir,'interaction-scope.js');
+  writeFileSync(file,ts.transpileModule(readFileSync(path.join(repoRoot,'src/lib/interaction-scope.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText);
+  const scope={activeUserIdRef:{current:'m'},activeOrgIdRef:{current:'org'},authGenerationRef:{current:1}};
+  const current=require(file).captureInteractionScope(scope);
+  assert.ok(current());
+  scope.activeUserIdRef.current='other'; assert.equal(current(),false);
+  scope.activeUserIdRef.current='m';scope.activeOrgIdRef.current='other'; assert.equal(current(),false);
+  scope.activeOrgIdRef.current='org';scope.authGenerationRef.current++; assert.equal(current(),false);
 });
 console.log('— the 48-hour rhythm —');
 

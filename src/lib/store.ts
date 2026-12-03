@@ -2766,6 +2766,8 @@ function overlayPendingOps(snapshot: Snapshot | null, ops: QueueOp[]): Snapshot 
       case 'contact.log_activity': createRow('touches', op.touch); break;
       case 'outreach.sent': {
         const completing = op.completedId ? tables.followUps.get(op.completedId.toLowerCase()) : undefined;
+        const receipt = tables.followUps.has(String(op.next.id).toLowerCase()) || (op.touch && tables.touches.has(String(op.touch.id).toLowerCase()));
+        if (receipt) break;
         if (completing && completing.status === 'open') patchRow('followUps', op.completedId, { status: 'done', completed_at: completing.completedAt ?? now });
         createRow('followUps', op.next);
         createRow('touches', op.touch);
@@ -2980,7 +2982,14 @@ async function mergeAndSave(fence: SessionFence, remote: Snapshot): Promise<Snap
   return withCacheLock(async () => {
     await assertSessionFence(fence);
     const cachedLocal = await readCacheUnlocked(fence);
-    const pendingOps = await readPendingOps(fence);
+    const queued = await readPendingOps(fence);
+    // A lost ACK is replayed later by the queue. If the server already
+    // returned its receipt, do not overlay the original completion on a
+    // teammate's newer reopen/edit. Other pending edits still overlay.
+    const nextIds = new Set(remote.followUps.map(row => row.id.toLowerCase()));
+    const touchIds = new Set(remote.touches.map(row => row.id.toLowerCase()));
+    const pendingOps = queued.filter(op => op.kind !== 'outreach.sent' ||
+      (!nextIds.has(String(op.next.id).toLowerCase()) && !(op.touch && touchIds.has(String(op.touch.id).toLowerCase()))));
     const latestLocal = overlayPendingOps(cachedLocal, pendingOps);
     const pending = pendingCreatedRows(pendingOps);
     const merged = await mergeUnsyncedLocal(remote, latestLocal, pending);

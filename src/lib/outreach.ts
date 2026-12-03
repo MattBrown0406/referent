@@ -278,6 +278,8 @@ export function followUpToComplete(
 ): FollowUp | null {
   if (startedFromId) {
     const started = followUps.find((item) => item.id === startedFromId);
+    // A saved conversation topic/promise is explicit: never substitute another task for it.
+    if (started?.kind === 'partner_topic' || started?.kind === 'partner_promise') return null;
     if (started && isOutreachStep(started) && targetMatches(started, target)) {
       if (started.kind === 'promised_call') return action?.channel === 'call' && action.callResult === 'talked' && (target.kind === 'partner' || (started.contactId && started.contactId === action.contactId)) ? started : null;
       return started;

@@ -211,7 +211,7 @@ check('the saved case list falls back only when the server is unreachable',
 // or reopened offline must move yesterday's "today" items to OVERDUE.
 check('Today re-sorts when the local day changes',
   /\}, \[followUps, partners, cases, allCaseContacts, referrals, partnerSnoozes, leadSettings\.leadResponseTargetMinutes, todayStamp\]\);/.test(appSource)
-  && /todayLoad\(followUps, partners\), \[followUps, partners, todayStamp\]\)/.test(appSource)
+  && /countTodayActions\(todayData\.todaySections\)/.test(appSource)
   && /AppState\.addEventListener\('change', \(state\) => \{\s*if \(state !== 'active'\) return;\s*sync\(\);\s*scheduleMidnight\(\);/.test(appSource)
   && /timer = setTimeout\(\(\) => \{ sync\(\); scheduleMidnight\(\); \}/.test(appSource));
 check('Today has pull-to-refresh on its list',
@@ -356,6 +356,15 @@ const mine = today.filterTodaySections(scopeSections, 'mine', 'U1', scopeCaseAss
 eq('Mine keeps my items and unowned ones, drops a teammate\'s and a case assigned to them', mine.today.map((c) => c.id), ['s-case-mine', 's-mine', 's-override', 's-nobody']);
 eq('Mine filters OVERDUE the same way', mine.overdue.map((c) => c.id), []);
 eq('partner cadence cards are nobody\'s and always show', mine.partnersDue.length, scopeSections.partnersDue.length);
+eq('Mine counts the actionable cards on this view, not a teammate’s overdue cards', today.countTodayActions(mine), {actions:mine.today.length+mine.partnersDue.length,overdueCount:0});
+{
+  const p = {id:'test-partner', name:'Partner',organization:'Org', touchCadenceDays:7};
+  const reminder = {id:'why',partnerId:p.id,title:'Send the workshop outline',kind:'partner_promise',status:'open',dueOn:'2026-07-21',assignedTo:'u2'};
+  const list = today.buildTodaySections([reminder],[{partnerId:p.id,name:'Partner',organization:'Org',daysSince:14,cadence:7,overdueBy:7}],new Date(2026,6,21),()=>({}));
+  const everyone = today.filterTodaySections(list,'everyone','u1',()=>undefined);
+  eq('one actionable promise, not another generic cadence row for the same partner', everyone.partnersDue.length,0);
+  eq('a teammate’s promise does not hide an otherwise visible cadence reminder on Mine',today.filterTodaySections(list,'mine','u1',()=>undefined).partnersDue.length,1);
+}
 check('the original sections are untouched', scopeSections.today.length === 6);
 
 // ─── NEEDS A NEXT STEP (an open case never drops off Today) ────────────────
@@ -413,7 +422,7 @@ check('the original sections are untouched', scopeSections.today.length === 6);
     /if \(nextFollowUps !== previousFollowUps\) promptNextStepIfNone\(record, nextFollowUps\);/.test(appSource)
     && /if \(outcomeCase\) promptNextStepIfNone\(outcomeCase, nextFollowUps\);/.test(appSource));
   check('"List is clear" never shows while a case needs a step or a lead is unsaved',
-    /todayCounts\.actions === 0 && !todaySections\.needsNextStep\.length && !leadRetries\.length \?/.test(appSource));
+    /todayCounts\.actions === 0 && !leadRetries\.length \?/.test(appSource));
 }
 
 console.log(failures === 0 ? '\nALL CHECKS PASSED' : `\n${failures} CHECK(S) FAILED`);

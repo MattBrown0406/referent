@@ -96,6 +96,16 @@ try {
   await app.getByPlaceholder('Your password').fill(password);
   await app.getByPlaceholder('Your password').press('Enter');
   await app.getByText('Got it', { exact: true }).click();
+  // Refused contact logs must not advance New Leads or offer a note for an unsaved call.
+  await app.route('**/rest/v1/rpc/log_contact_activity',route=>route.fulfill({status:400,contentType:'application/json',body:JSON.stringify({code:'23514',message:'Synthetic fixture: contact refused'})}),{times:1});
+  await app.getByRole('button',{name:'Call — '+caller,exact:true}).click();
+  await app.getByText('I called',{exact:true}).click();
+  await app.getByText('Talked',{exact:true}).click();
+  await app.getByText('Not saved',{exact:true}).waitFor();
+  await app.getByText('OK',{exact:true}).click();
+  await app.getByText('⚡ NEW LEADS',{exact:true}).waitFor();
+  assert.equal(await app.getByText('Skip',{exact:true}).count(),0);
+  assert.equal(data(await practice.from('cases').select('first_touch_at').eq('id',leads[0].id).single()).first_touch_at,null);
   // A real click also catches any second onboarding sheet covering Today.
   await app.getByRole('button', { name: 'Call — ' + caller, exact: true }).click();
   await app.getByText('I called', { exact: true }).click();
@@ -105,6 +115,20 @@ try {
   assert.equal(data(await practice.from('cases').select('first_reached_at').eq('id',leads[0].id).single()).first_reached_at,null);
   await app.getByText('Skip',{exact:true}).click();
   await app.getByRole('button',{name:caller+' · After 4 Pacific · No voicemail',exact:true}).click();
+  // The case-file route likewise advances actual contact only after a durable save.
+  await app.route('**/rest/v1/rpc/log_contact_activity',route=>route.fulfill({status:400,contentType:'application/json',body:JSON.stringify({code:'23514',message:'Synthetic fixture: contact refused'})}),{times:1});
+  async function callFromCase() {
+    await app.getByLabel('Call '+caller,{exact:true}).click();
+    await app.getByText('I called',{exact:true}).click();
+    await app.getByText('Talked',{exact:true}).click();
+  }
+  await callFromCase();
+  await app.getByText('Contact not logged',{exact:true}).waitFor();
+  await app.getByText('OK',{exact:true}).click();
+  assert.equal(data(await practice.from('cases').select('first_reached_at').eq('id',leads[0].id).single()).first_reached_at,null);
+  await callFromCase();
+  await app.getByText('Skip',{exact:true}).click();
+  assert.ok(data(await practice.from('cases').select('first_reached_at').eq('id',leads[0].id).single()).first_reached_at);
   await app.getByText('Add engagement',{exact:true}).click();
   await app.getByLabel('Family goal',{exact:true}).fill('Agree on a weekly check-in');
   await app.getByLabel('Sessions purchased',{exact:true}).fill('4');

@@ -6,7 +6,7 @@ export type PhoneActionResult = 'done' | 'talked' | 'voicemail' | 'no_answer' | 
 // caller then logs. A browser can do neither: it shows the number, and the
 // action counts as done only when the person says they did it from their
 // phone, so the timeline never claims a call or text that did not happen.
-export async function openCallOrText(kind: 'call' | 'text', phone: string, who: string): Promise<PhoneActionResult> {
+export async function openCallOrText(kind: 'call' | 'text', phone: string, who: string, current: () => boolean = () => true): Promise<PhoneActionResult> {
   const digits = phone.replace(/[^\d+]/g, '');
   if (!digits) return 'failed';
   if (Platform.OS === 'web') {
@@ -21,11 +21,13 @@ export async function openCallOrText(kind: 'call' | 'text', phone: string, who: 
         { cancelable: true, onDismiss: () => resolve('declined') },
       );
     });
+    if (!current()) return 'declined';
     return confirmed === 'done' && kind === 'call' ? callOutcome() : confirmed;
   }
   const url = `${kind === 'call' ? 'tel' : 'sms'}:${digits}`;
   try {
     if (!(await Linking.canOpenURL(url))) return 'failed';
+    if (!current()) return 'declined';
     await Linking.openURL(url);
     // The OS may still be showing Messages or the dialer. A background
     // alert on iOS can be dropped, leaving the confirmation unresolved.
@@ -33,6 +35,7 @@ export async function openCallOrText(kind: 'call' | 'text', phone: string, who: 
       const sub=AppState.addEventListener('change',state=>{if(state==='active'){sub.remove();resolve();}});
       setTimeout(()=>{if(AppState.currentState==='active'||AppState.currentState==null){sub.remove();resolve();}},350);
     });
+    if (!current()) return 'declined';
     if (kind === 'call') return callOutcome();
     return new Promise(resolve => Alert.alert('Was the text sent?', who, [
       { text: 'Cancel', style: 'cancel', onPress: () => resolve('declined') },

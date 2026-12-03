@@ -61,7 +61,7 @@ After **Log touch** or a partner call marked **We talked**, “What would make y
 
 The partner profile shows open topics and promises, including future ones. **Call** on the profile or Today opens a short prep screen before dialing (on web, before displaying the number). The selected reminder takes precedence; otherwise due promises come first. The sentence is for the practice, not a draft instruction, and is not sent to the partner. Due promises appear above routine partner reminders on Today. Only explicit completion marks something discussed or kept; a voicemail, another call, and offline replay do not. Routing uses the date and kind, never referral volume or payments.
 
-Apply `20261202120000_partner_follow_up_purpose.sql` before releasing either client. A manual touch and its new reminder use the same durable, atomic save. No new service or external notification channel is required.
+Apply `20261202120000_partner_follow_up_purpose.sql` and `20261202130000_outreach_replay_receipt.sql` before releasing either client. A call from an open topic or promise leaves that reminder in place unless you choose another next action; it does not consume an unrelated task or add a duplicate cadence reminder. A manual touch and its new reminder use the same durable, atomic save. No new service or external notification channel is required.
 
 ## The timeline rules (`src/lib/outreach.ts`)
 

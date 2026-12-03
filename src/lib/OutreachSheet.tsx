@@ -74,6 +74,7 @@ export type OutreachSent = {
   channel: OutreachChannel;
   sentAt: Date;
   startedFromId?: string;
+  preserveOtherSteps?: boolean;
   partnerPurpose?: PartnerPurposeDraft;
   callResult?: CallResult;
 };
@@ -256,7 +257,19 @@ export default function OutreachSheet({ request, userId, senderName, touches, ca
     }
     draftingRef.current = true;
     const generation = openGeneration.current;
-    const apiKey = savedKey || await getAnthropicKey(userId);
+    let apiKey: string | null;
+    try {
+      apiKey = savedKey || await getAnthropicKey(userId);
+    } catch {
+      if (generation === openGeneration.current) {
+        draftingRef.current = false;
+        setDraftNotice('Could not read your saved key. Try again, or use the starting draft.');
+      }
+      return;
+    }
+    // Closing the sheet or switching accounts during key retrieval cancels
+    // the request before it can send draft context or consume a draft.
+    if (generation !== openGeneration.current) return;
     if (!apiKey) {
       draftingRef.current = false;
       if (openGeneration.current === generation) setStage('setup');
@@ -294,8 +307,7 @@ export default function OutreachSheet({ request, userId, senderName, touches, ca
       setKeyProblem(error instanceof DraftUnavailableError && error.reason === 'key');
       setDraftNotice(error instanceof DraftUnavailableError ? error.message : 'Drafting is unavailable right now. The starting draft below is yours to edit.');
     } finally {
-      draftingRef.current = false;
-      if (openGeneration.current === generation) setDrafting(false);
+      if (openGeneration.current === generation) { draftingRef.current = false; setDrafting(false); }
     }
   }
 
@@ -324,6 +336,7 @@ export default function OutreachSheet({ request, userId, senderName, touches, ca
         sentAt: sentAtRef.current || new Date(),
         partnerPurpose,
         startedFromId: request.startedFrom?.id,
+        preserveOtherSteps: !!request.startedFrom && isPartnerPurpose(request.startedFrom),
         callResult,
       });
     } catch {

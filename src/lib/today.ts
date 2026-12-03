@@ -347,19 +347,25 @@ export function filterTodaySections(
   userId: string,
   caseAssignee: (caseId: string) => string | undefined,
 ): TodaySections {
-  if (scope === 'everyone') return sections;
+  // Filter by assignee before replacing a routine cadence row with the person's visible reminder.
   const me = userId.toLowerCase();
   const keep = (card: TodayCard) => {
     const assignee = cardAssignee(card, caseAssignee);
     return !assignee || assignee === me;
   };
-  return {
+  const scoped = scope === 'everyone' ? sections : {
     newLeads: sections.newLeads.filter(keep),
     overdue: sections.overdue.filter(keep),
     needsNextStep: sections.needsNextStep.filter(keep),
     today: sections.today.filter(keep),
     partnersDue: sections.partnersDue,
   };
+  const specific = new Set([...scoped.overdue, ...scoped.today].filter(c => c.kind === 'partner_promise' || c.kind === 'partner_topic').map(c => c.partnerId));
+  return specific.size ? { ...scoped, partnersDue: scoped.partnersDue.filter(c => !specific.has(c.partnerId)) } : scoped;
+}
+
+export function countTodayActions(sections: TodaySections) {
+  return { actions: sections.newLeads.length + sections.overdue.length + sections.needsNextStep.length + sections.today.length + sections.partnersDue.length, overdueCount: sections.overdue.length };
 }
 
 // ─── Section bucketing ──────────────────────────────────────────────────────

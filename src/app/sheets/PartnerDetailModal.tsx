@@ -309,7 +309,7 @@ export function PartnerDetailModal({ app }: { app: AppModel }) {
         </ScrollView>
         {outreach?.origin === 'partner' ? OutreachSheetView({ app }) : null}
         {/* Log touch opens over the profile (nested) so iOS can present it. */}
-        {LogTouchModal({ app })}
+        <LogTouchModal app={app} />
       </SafeAreaView>
     </Modal>
   );

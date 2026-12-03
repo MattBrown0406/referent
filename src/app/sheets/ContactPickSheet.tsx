@@ -1,3 +1,4 @@
+import { captureInteractionScope } from '../../lib/interaction-scope';
 import { Alert, Modal, Pressable, ScrollView, Text, TouchableOpacity, View } from 'react-native';
 import { openCallOrText } from '../../lib/phone-actions';
 import { styles } from '../styles';
@@ -19,9 +20,11 @@ export function ContactPickSheet({ app }: { app: AppModel }) {
             <Text style={styles.prePromptTitle}>{contactPick.action === 'call' ? 'Call' : 'Text'} who?</Text>
             {contactPick.contacts.map((contact) => (
               <TouchableOpacity key={contact.id} style={styles.contactPickRow} onPress={async () => {
+                const current = captureInteractionScope(app);
                 const pick = contactPick;
                 setContactPick(null);
-                const opened = await openCallOrText(pick.action, contact.phone, contact.name);
+                const opened = await openCallOrText(pick.action, contact.phone, contact.name, current);
+                if (!current()) return;
                 if (opened !== 'declined' && opened !== 'failed') logCardContactRef.current(pick.card, pick.action, contact, { deferNoteSheet: true, result: opened });
                 else if (opened === 'failed') Alert.alert('Unable to open', 'This device could not open that action. Nothing was logged.');
               }}>
