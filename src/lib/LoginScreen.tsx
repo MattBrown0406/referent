@@ -381,7 +381,7 @@ export default function LoginScreen({ onSignedIn }: Props) {
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll}>
           <View style={styles.card}>
-            <Image accessibilityLabel="ReferralFit partner network logo" source={require('../../assets/icon-referent-symbiosis.png')} style={styles.brandMark} />
+            <Image accessibilityLabel="ReferralFit logo" source={require('../../assets/icon-referralfit.png')} style={styles.brandMark} />
             <Text style={styles.brandName}>ReferralFit</Text>
             <Text style={styles.tagline}>{notice ? ' ' : TAGLINES[mode]}</Text>
 

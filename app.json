@@ -4,12 +4,12 @@
     "slug": "referralfit",
     "version": "1.5.0",
     "orientation": "portrait",
-    "icon": "./assets/icon-referent-symbiosis.png",
+    "icon": "./assets/icon-referralfit.png",
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.mattbrown.referralfit",
-      "buildNumber": "2",
+      "buildNumber": "3",
       "entitlements": {
         "aps-environment": "production"
       },
@@ -19,7 +19,7 @@
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#11342D",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -27,7 +27,7 @@
       "predictiveBackGestureEnabled": false
     },
     "web": {
-      "favicon": "./assets/icon-referent-symbiosis.png",
+      "favicon": "./assets/icon-referralfit.png",
       "bundler": "metro",
       "output": "single",
       "name": "ReferralFit",
